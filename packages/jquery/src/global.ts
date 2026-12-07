@@ -28,7 +28,6 @@ import type {
   ComponentFn,
   CssBindings,
   CssValue,
-  FormOptions,
   ListOptions,
   PrimitiveValue,
   ValOptions,
@@ -435,30 +434,6 @@ declare global {
      * @returns The original jQuery collection for chaining.
      */
     atomChecked(atom: WritableAtom<boolean>): this;
-
-    /**
-     * Orchestrates two-way binding for an entire form element.
-     *
-     * When to use:
-     * - Recommended for synchronizing complex data models with HTML forms.
-     *
-     * Logic: Field Mapping
-     * Maps form fields (via `name` attributes) to nested properties within a
-     * reactive object atom using structural lenses.
-     *
-     * @param atom The writable atom containing the form's data model.
-     * @param options Configuration for validation or submission handling.
-     * @returns The original jQuery collection for chaining.
-     *
-     * @example
-     * ```typescript
-     * $('form').atomForm(userProfileAtom);
-     * ```
-     */
-    atomForm<T extends object>(
-      atom: WritableAtom<T> | WritableAtom<unknown>[],
-      options?: FormOptions<T>
-    ): this;
 
     /**
      * Binds a reactive event listener to elements.

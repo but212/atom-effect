@@ -9,14 +9,88 @@
 
 import type { EffectObject } from '@but212/atom-effect';
 import { SlotBuffer } from '@but212/atom-effect-utils';
-import { SYSTEM_BINDING, SYSTEM_CORE, SYSTEM_MOUNT } from '@/constants';
-import { getNodeType, getSelector } from '@/utils';
+import { SYSTEM_BINDING } from '@/constants';
+import { getLocalName, getNodeType, getParentNode, getSelector, isNodeConnected } from '@/utils';
 import { debug } from '@/utils/debug';
-import { getOrCreateRootObserver, type RootObserver, rootObserversMap } from './observer';
+
+class AutoCleanupObserver {
+  #observer: MutationObserver | null;
+  #deliverySignal: Text | undefined;
+  #bufferedRecords: MutationRecord[] | undefined;
+  #activeRemovalDelivery: readonly MutationRecord[] | undefined;
+  readonly #onNodeRemoved: (node: Node, record: MutationRecord) => void;
+
+  constructor(root: Node, onNodeRemoved: (node: Node, record: MutationRecord) => void) {
+    this.#onNodeRemoved = onNodeRemoved;
+    this.#observer = new MutationObserver((records) => this.#deliver(records));
+    this.#observer.observe(root, { childList: true, subtree: true });
+  }
+
+  /** Records already in delivery and therefore absent from takeRecords(). */
+  get activeRemovalDelivery(): readonly MutationRecord[] | undefined {
+    return this.#activeRemovalDelivery;
+  }
+
+  /** Takes a snapshot for synchronous detach tracking, without dropping observer notifications. */
+  collectPendingRecords(): readonly MutationRecord[] {
+    const observer = this.#observer;
+    if (!observer) return [];
+
+    const records = observer.takeRecords();
+    if (records.length > 0) {
+      let signal = this.#deliverySignal;
+      this.#bufferedRecords ??= [];
+      for (const record of records) {
+        if (record.target !== signal) this.#bufferedRecords.push(record);
+      }
+      if (!signal) {
+        signal = new Text();
+        observer.observe(signal, { characterData: true });
+        this.#deliverySignal = signal;
+      }
+      // Keep the already-queued native delivery alive after takeRecords() empties its queue.
+      // The signal is detached and its characterData record is not dispatched to subscribers.
+      signal.data = '';
+    }
+    return this.#bufferedRecords ?? [];
+  }
+
+  #deliver(records: MutationRecord[]): void {
+    const signal = this.#deliverySignal;
+    const visible = signal ? records.filter((record) => record.target !== signal) : records;
+    const mutations = this.#bufferedRecords?.concat(visible) ?? visible;
+    this.#bufferedRecords = undefined;
+    if (mutations.length === 0) return;
+    this.#activeRemovalDelivery = mutations;
+    try {
+      for (const mutation of mutations) {
+        if (mutation.type !== 'childList') continue;
+        for (const node of mutation.removedNodes) {
+          try {
+            this.#onNodeRemoved(node, mutation);
+          } catch (error) {
+            console.error('Error in onNodeRemoved callback:', error);
+          }
+        }
+      }
+    } finally {
+      this.#activeRemovalDelivery = undefined;
+    }
+  }
+
+  /** Disconnects the MutationObserver. */
+  disconnect(): void {
+    if (this.#observer) {
+      this.#observer.disconnect();
+      this.#observer = null;
+    }
+    this.#deliverySignal = undefined;
+    this.#bufferedRecords = undefined;
+  }
+}
 
 type CleanupRoot = Element | ShadowRoot | DocumentFragment;
-type CleanupReason = 'dispose' | 'unbind';
-type CleanupTask = (reason: CleanupReason) => void;
+type CleanupTask = () => void;
 
 // HTML's built-in attachShadow() hosts; autonomous custom elements are also eligible.
 const SHADOW_HOST_TAGS = new Set([
@@ -39,41 +113,6 @@ const SHADOW_HOST_TAGS = new Set([
   'section',
   'span',
 ]);
-
-const parentNodeGetter = Object.getOwnPropertyDescriptor(Node.prototype, 'parentNode')?.get as
-  | ((this: Node) => Node | null)
-  | undefined;
-const isConnectedGetter = Object.getOwnPropertyDescriptor(Node.prototype, 'isConnected')?.get as
-  | ((this: Node) => boolean)
-  | undefined;
-const localNameGetter = Object.getOwnPropertyDescriptor(Element.prototype, 'localName')?.get as
-  | ((this: Element) => string)
-  | undefined;
-
-/** @internal */
-export function getParentNode(node: Node): Node | null {
-  try {
-    return parentNodeGetter ? parentNodeGetter.call(node) : node.parentNode;
-  } catch {
-    return null;
-  }
-}
-
-function isNodeConnected(node: Node): boolean {
-  try {
-    return isConnectedGetter ? isConnectedGetter.call(node) : node.isConnected;
-  } catch {
-    return false;
-  }
-}
-
-function getLocalName(element: Element): string {
-  try {
-    return (localNameGetter ? localNameGetter.call(element) : element.localName) ?? '';
-  } catch {
-    return '';
-  }
-}
 
 function isShadowRoot(node: Node): node is ShadowRoot {
   return getNodeType(node) === 11 && 'host' in node;
@@ -107,10 +146,8 @@ interface BindingRecord {
    * collections (1-4 items), which represents the vast majority of use cases.
    */
   tasks?: SlotBuffer<CleanupTask>;
-  /** The roots that observe removal of a bound target, keyed by cleanup task. */
-  removalRoots?: Map<CleanupTask, () => readonly Node[]>;
-  /** An optional component-level teardown function. */
-  teardown?: (() => void) | undefined;
+  /** Optional component-level teardown executed before element cleanup tasks. */
+  teardown?: () => void;
 }
 
 /** Internal WeakMap for Single Source of Truth */
@@ -123,7 +160,7 @@ interface NodeState {
 
 interface RemovalCheckpoint {
   readonly root: Node;
-  readonly observer: RootObserver;
+  readonly observer: AutoCleanupObserver;
   start: number;
 }
 
@@ -161,7 +198,7 @@ function removesOnly(record: MutationRecord | undefined, parent: Node, target: N
  * @internal
  */
 class BindingRegistry {
-  readonly #autoCleanupRoots = new Map<Node, { observer: RootObserver; unsubscribe: () => void }>();
+  readonly #autoCleanupRoots = new Map<Node, AutoCleanupObserver>();
   readonly #preservedRemovals = new WeakMap<MutationRecord, Set<Node>>();
   readonly #bufferedRemovals = new WeakMap<readonly MutationRecord[], BufferedRemovals>();
   readonly #pendingShadowMarkers = new Set<Element>();
@@ -283,7 +320,7 @@ class BindingRegistry {
     }
 
     const checkpoints: RemovalCheckpoint[] = [];
-    for (const [root, { observer }] of this.#autoCleanupRoots) {
+    for (const [root, observer] of this.#autoCleanupRoots) {
       const records = observer.collectPendingRecords();
       // A pending or delivering removal may need per-target move reconciliation.
       if (
@@ -361,8 +398,7 @@ class BindingRegistry {
   /** Preserves pending removals of a target that was already parentless at detach entry. */
   preserveDetached(target: Node, preserveSubtree: boolean): void {
     if (getNodeType(target) !== 1) return;
-    if (preserveSubtree) this.#localDetachCheckpoints(null, target);
-    for (const { observer } of this.#autoCleanupRoots.values()) {
+    for (const observer of this.#autoCleanupRoots.values()) {
       this.#preserveEarlierMoves(observer.activeRemovalDelivery, target, preserveSubtree);
       this.#preserveEarlierMoves(observer.collectPendingRecords(), target, preserveSubtree);
     }
@@ -372,83 +408,24 @@ class BindingRegistry {
     return this.#preservedRemovals.get(record)?.has(node) ?? false;
   }
 
-  // Form observers track ownership even when auto-cleanup is off or the form is disconnected.
-  #localDetachCheckpoints(parent: Node | null, target: Node): RemovalCheckpoint[] {
-    const observers = new Map<Node, RootObserver>();
-    const add = (root: Node) => {
-      if (observers.has(root) || this.#autoCleanupRoots.has(root)) return;
-      const observer = rootObserversMap.get(root);
-      if (observer?.hasRemovalCallbacks) observers.set(root, observer);
-    };
-    for (let root = parent; root; root = getParentNode(root)) add(root);
-
-    // Native moves may already have taken the control out of the form observer's subtree.
-    if (getNodeType(target) === 1) {
-      const addOwner = (element: Element) => {
-        const removalRoots = nodeStates.get(element)?.record?.removalRoots;
-        if (!removalRoots) return;
-        for (const getRoots of removalRoots.values()) {
-          for (const root of getRoots()) add(root);
-        }
-      };
-      const roots: Node[] = [target];
-      const visit = (element: Element) => {
-        addOwner(element);
-        const shadow = this.getShadow(element);
-        if (shadow && isShadowRoot(shadow)) roots.push(shadow);
-      };
-      for (const currentRoot of roots) {
-        if (getNodeType(currentRoot) === 1) visit(currentRoot as Element);
-        if (Node.prototype.hasChildNodes.call(currentRoot)) {
-          const walker = document.createTreeWalker(currentRoot, NodeFilter.SHOW_ELEMENT);
-          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-            visit(node as Element);
-          }
-        }
-      }
-    }
-    return Array.from(observers, ([root, observer]) => {
-      const records = observer.collectPendingRecords();
-      this.#preserveEarlierMoves(observer.activeRemovalDelivery, target, true);
-      this.#preserveEarlierMoves(records, target, true);
-      return { root, observer, start: records.length };
-    });
-  }
-
   /** Skips the jQuery removal, but not later native removals of the same node. */
   preserveDuringRemoval(target: Node, remove: () => void, preserveSubtree: boolean): void {
     const parent = getParentNode(target);
-    if (!parent) {
+    if (!parent || this.#autoCleanupRoots.size === 0) {
       remove();
       return;
     }
-
-    const local = preserveSubtree ? this.#localDetachCheckpoints(parent, target) : [];
-    const run =
-      local.length === 0
-        ? remove
-        : () => {
-            try {
-              remove();
-            } finally {
-              this.#preserveFromCheckpoints(local, parent, target);
-            }
-          };
-    if (this.#autoCleanupRoots.size === 0) {
-      run();
-      return;
-    }
-    if (this.#tryBatchedRemoval(parent, target, run)) return;
+    if (this.#tryBatchedRemoval(parent, target, remove)) return;
 
     // Overlapping roots receive distinct records for the same DOM mutation.
-    const checkpoints = Array.from(this.#autoCleanupRoots, ([root, { observer }]) => {
+    const checkpoints = Array.from(this.#autoCleanupRoots, ([root, observer]) => {
       const records = observer.collectPendingRecords();
       this.#preserveEarlierMoves(observer.activeRemovalDelivery, target, preserveSubtree);
       this.#preserveEarlierMoves(records, target, preserveSubtree);
       return { root, observer, start: records.length };
     });
     try {
-      run();
+      remove();
     } finally {
       this.#preserveFromCheckpoints(checkpoints, parent, target);
     }
@@ -457,6 +434,11 @@ class BindingRegistry {
   /** @internal */
   isAutoCleanupScheduled(): boolean {
     return this.#isAutoCleanupScheduled;
+  }
+
+  /** @internal */
+  hasAutoCleanupRoot(root: Node): boolean {
+    return this.#autoCleanupRoots.has(root);
   }
 
   /** @internal */
@@ -473,7 +455,7 @@ class BindingRegistry {
   /** @internal */
   disableAutoCleanup(): void {
     if (this.#removalBatch) this.#removalBatch.invalid = true;
-    for (const { unsubscribe } of this.#autoCleanupRoots.values()) unsubscribe();
+    for (const observer of this.#autoCleanupRoots.values()) observer.disconnect();
     this.#autoCleanupRoots.clear();
     this.#isAutoCleanupScheduled = false;
   }
@@ -508,8 +490,7 @@ class BindingRegistry {
     if (this.#removalBatch) this.#removalBatch.invalid = true;
 
     this.registerShadowAncestors(root);
-    const observer = getOrCreateRootObserver(root);
-    const unsubscribe = observer.onNodeRemoved((node, record) => {
+    const observer = new AutoCleanupObserver(root, (node, record) => {
       if (getNodeType(node) !== 1) return;
       if (isNodeConnected(node) || this.isInObservedTree(node)) {
         // A native move into a closed root must remain reachable when its host is removed.
@@ -520,14 +501,14 @@ class BindingRegistry {
       this.cleanupTree(node);
     });
 
-    this.#autoCleanupRoots.set(root, { observer, unsubscribe });
+    this.#autoCleanupRoots.set(root, observer);
   }
 
   #disableAutoCleanupFor(root: Node): void {
-    const entry = this.#autoCleanupRoots.get(root);
-    if (entry) {
+    const observer = this.#autoCleanupRoots.get(root);
+    if (observer) {
       if (this.#removalBatch) this.#removalBatch.invalid = true;
-      entry.unsubscribe();
+      observer.disconnect();
       this.#autoCleanupRoots.delete(root);
     }
   }
@@ -647,22 +628,13 @@ class BindingRegistry {
   }
 
   /** Logic: Task Aggregation @internal */
-  #addCleanup(
-    element: Element,
-    task: CleanupTask,
-    getRemovalRoots?: () => readonly Node[]
-  ): () => void {
+  #addCleanup(element: Element, task: CleanupTask): () => void {
     const { record, isNew } = this.#getOrCreateRecord(element);
     record.tasks ??= new SlotBuffer<CleanupTask>();
     record.tasks.push(task);
-    if (getRemovalRoots) {
-      record.removalRoots ??= new Map();
-      record.removalRoots.set(task, getRemovalRoots);
-    }
     if (isNew) this.#safeMark(element, MARK_BOUND);
     return () => {
       if (!record.tasks?.remove(task)) return;
-      record.removalRoots?.delete(task);
       if (record.tasks.size !== 0 || record.teardown) return;
       const state = nodeStates.get(element);
       if (state?.record !== record) return;
@@ -670,6 +642,16 @@ class BindingRegistry {
       else nodeStates.delete(element);
       if (element.classList.contains(MARK_BOUND)) element.classList.remove(MARK_BOUND);
     };
+  }
+
+  /**
+   * Registers a component teardown callback that runs before element cleanup tasks.
+   * @internal
+   */
+  setTeardown(element: Element, teardown: () => void): void {
+    const { record, isNew } = this.#getOrCreateRecord(element);
+    record.teardown = teardown;
+    if (isNew) this.#safeMark(element, MARK_BOUND);
   }
 
   /**
@@ -687,7 +669,7 @@ class BindingRegistry {
       } catch (error) {
         debug.error(
           SYSTEM_BINDING.PREFIX,
-          SYSTEM_CORE.ERRORS.EFFECT_DISPOSE_ERROR(selector),
+          selector ? `Dispose error: ${selector}` : 'Dispose error',
           error
         );
       }
@@ -699,30 +681,19 @@ class BindingRegistry {
    * Registers a generic cleanup callback for manual resource management.
    * @internal
    */
-  onCleanup(
-    element: Element,
-    cleanupFunction: CleanupTask,
-    getRemovalRoots?: () => readonly Node[]
-  ): () => void {
+  onCleanup(element: Element, cleanupFunction: CleanupTask): () => void {
     const selector = getSelector(element);
-    return this.#addCleanup(
-      element,
-      (reason) => {
-        try {
-          cleanupFunction(reason);
-        } catch (error) {
-          debug.error(SYSTEM_BINDING.PREFIX, SYSTEM_BINDING.ERRORS.CLEANUP_ERROR(selector), error);
-        }
-      },
-      getRemovalRoots
-    );
-  }
-
-  /** Assigns a component-level teardown function to an element. @internal */
-  setTeardown(element: Element, teardownFunction: (() => void) | undefined): void {
-    const { record, isNew } = this.#getOrCreateRecord(element);
-    record.teardown = teardownFunction;
-    if (isNew) this.#safeMark(element, MARK_BOUND);
+    return this.#addCleanup(element, () => {
+      try {
+        cleanupFunction();
+      } catch (error) {
+        debug.error(
+          SYSTEM_BINDING.PREFIX,
+          selector ? `Binding cleanup error: ${selector}` : 'Binding cleanup error',
+          error
+        );
+      }
+    });
   }
 
   /** Determines if an element has any active bindings. */
@@ -735,7 +706,7 @@ class BindingRegistry {
    *
    * @param node The node to clean up.
    */
-  cleanup(node: Node, reason: CleanupReason = 'dispose'): void {
+  cleanup(node: Node): void {
     const state = nodeStates.get(node);
     this.#disableAutoCleanupFor(node);
 
@@ -758,24 +729,23 @@ class BindingRegistry {
     if (element.classList.contains(MARK_BOUND)) element.classList.remove(MARK_BOUND);
 
     if (record) {
-      // Logic: Component Teardown
-      // Releases higher-level component resources (e.g., states, store connections).
       if (record.teardown) {
         try {
           record.teardown();
         } catch (error) {
           const selector = getSelector(element);
-          debug.error(SYSTEM_MOUNT.PREFIX, SYSTEM_MOUNT.ERRORS.CLEANUP_ERROR(selector), error);
+          debug.error(
+            '[atom-mount]',
+            selector ? `Cleanup error in <${selector}>` : 'Cleanup error',
+            error
+          );
         }
       }
 
-      // Logic: Atomic Cleanup Tasks
-      // Disposes of individual effects and low-level reactive bindings.
       if (record.tasks) {
-        record.tasks.forEach((cleanupFunction) => cleanupFunction(reason));
+        record.tasks.forEach((cleanupFunction) => cleanupFunction());
         record.tasks.clear();
       }
-      record.removalRoots?.clear();
     }
   }
 
@@ -787,7 +757,7 @@ class BindingRegistry {
    * Uses `querySelectorAll` to obtain a static snapshot, preventing missed
    * nodes if the DOM structure shifts during the iteration cycle.
    */
-  cleanupDescendants(root: Element | DocumentFragment | ShadowRoot, reason?: CleanupReason): void {
+  cleanupDescendants(root: Element | DocumentFragment | ShadowRoot): void {
     // Markers alone cannot rule out descendants while a host marker is pending.
     if (this.#pendingShadowMarkers.size === 0) {
       if (getNodeType(root) === 1) {
@@ -804,7 +774,7 @@ class BindingRegistry {
 
     for (const hostElement of nodes) {
       if (hostElement) {
-        this.cleanup(hostElement, reason);
+        this.cleanup(hostElement);
       }
     }
 
@@ -822,7 +792,7 @@ class BindingRegistry {
     for (const host of shadowHosts) {
       const shadowRoot = this.getShadow(host);
       if (shadowRoot) {
-        this.cleanupTree(shadowRoot, reason);
+        this.cleanupTree(shadowRoot);
       }
     }
   }
@@ -831,22 +801,22 @@ class BindingRegistry {
    * Performs a deep recursive cleanup of a node and all its internal subtrees (including Shadow DOM).
    * @internal
    */
-  cleanupTree(node: Node, reason?: CleanupReason): void {
+  cleanupTree(node: Node): void {
     const nodeType = getNodeType(node);
     if (nodeType === 1 || nodeType === 11) {
       const root = node as Element | DocumentFragment | ShadowRoot;
-      this.cleanupDescendants(root, reason);
+      this.cleanupDescendants(root);
 
       // Constraint: Shadow DOM trees must be cleaned recursively as they are
       // isolated from standard query selectors.
       if (nodeType === 1) {
         const shadowRoot = this.getShadow(node as Element);
         if (shadowRoot) {
-          this.cleanupTree(shadowRoot, reason);
+          this.cleanupTree(shadowRoot);
         }
       }
     }
-    this.cleanup(node, reason);
+    this.cleanup(node);
   }
 }
 

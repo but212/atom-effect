@@ -2,8 +2,7 @@
  * @module AEJUtilities
  *
  * Responsibility:
- * Provides low-level utility primitives for DOM inspection, path normalization,
- * and object serialization.
+ * Provides low-level utility primitives for DOM inspection.
  *
  * Design Intent:
  * Provides stateless, high-performance helpers that abstract away browser
@@ -49,24 +48,18 @@ export function getSelector(element: Element): string {
   return selectorResult;
 }
 
-/**
- * Logic: Path Normalization
- * Normalizes an HTML field name (e.g., 'user[profile][name]') into a
- * dot-separated path (e.g., 'user.profile.name') compatible with lens-based
- * state access.
- *
- * @param name The field name to normalize.
- * @returns A dot-separated path string.
- *
- * @internal
- */
-export function formNameToPath(name: string): string {
-  return name.replace(/\[(\w+)\]/g, '.$1').replace(/^\./, '');
-}
+const getPrototypeGetter = <T extends object, R>(proto: T | undefined, prop: string) =>
+  proto
+    ? (Object.getOwnPropertyDescriptor(proto, prop)?.get as ((this: T) => R) | undefined)
+    : undefined;
 
-const nodeTypeGetter = Object.getOwnPropertyDescriptor(Node.prototype, 'nodeType')?.get as
-  | ((this: Node) => number)
-  | undefined;
+const nodeProto = typeof Node === 'undefined' ? undefined : Node.prototype;
+const elementProto = typeof Element === 'undefined' ? undefined : Element.prototype;
+
+const nodeTypeGetter = getPrototypeGetter<Node, number>(nodeProto, 'nodeType');
+const parentNodeGetter = getPrototypeGetter<Node, Node | null>(nodeProto, 'parentNode');
+const isConnectedGetter = getPrototypeGetter<Node, boolean>(nodeProto, 'isConnected');
+const localNameGetter = getPrototypeGetter<Element, string>(elementProto, 'localName');
 
 /** Reads the native node type even when an element shadows the instance property. @internal */
 export function getNodeType(node: Node): number {
@@ -74,6 +67,35 @@ export function getNodeType(node: Node): number {
     return nodeTypeGetter ? nodeTypeGetter.call(node) : node.nodeType;
   } catch {
     return -1;
+  }
+}
+
+/** Reads the native parentNode even when an element shadows the instance property. @internal */
+export function getParentNode(node: Node): Node | null {
+  try {
+    return parentNodeGetter ? parentNodeGetter.call(node) : node.parentNode;
+  } catch {
+    return null;
+  }
+}
+
+/** Reads the native isConnected even when an element shadows the instance property. @internal */
+export function isNodeConnected(node: Node): boolean {
+  try {
+    return isConnectedGetter ? isConnectedGetter.call(node) : node.isConnected;
+  } catch {
+    return false;
+  }
+}
+
+/** Reads the lowercase native localName even when an element shadows the instance property. @internal */
+export function getLocalName(element: Element): string {
+  try {
+    return (
+      (localNameGetter ? localNameGetter.call(element) : element.localName) ?? ''
+    ).toLowerCase();
+  } catch {
+    return '';
   }
 }
 

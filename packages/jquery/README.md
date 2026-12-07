@@ -8,7 +8,7 @@ Reactive DOM bindings and integration layer for jQuery, built upon the `atom-eff
 
 ## Overview
 
-This package enables declarative synchronization between reactive state and the DOM using jQuery collections and chainable methods. It features automated resource management via `MutationObserver` and provides specialized support for complex state flows, including form synchronization, list reconciliation, and SPA routing.
+This package enables declarative synchronization between reactive state and the DOM using jQuery collections and chainable methods. It features automated resource management via `MutationObserver` and provides specialized support for complex state flows, including form input synchronization and list reconciliation.
 
 ### Key Characteristics
 
@@ -26,7 +26,7 @@ pnpm add @but212/atom-effect-jquery jquery
 ```
 
 > [!IMPORTANT]
-> This package requires `@but212/atom-effect` as a peer dependency.
+> This package requires `jquery` (`>= 4.0.0`) as a peer dependency (`@but212/atom-effect` is installed as a direct dependency).
 
 ### CDN (UMD)
 

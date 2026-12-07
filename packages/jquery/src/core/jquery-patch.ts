@@ -8,9 +8,16 @@
 
 import { batch } from '@but212/atom-effect';
 import $ from 'jquery';
-import { getParentNode, registry } from '@/core/registry';
+import { registry } from '@/core/registry';
 import type { PatchOptions } from '@/types';
-import { INTERNAL_HANDLER } from './symbols';
+import { getParentNode } from '@/utils';
+
+const INTERNAL_HANDLER = Symbol.for('atom-effect-internal');
+
+/** Marks a function as an internal handler to bypass the `$.fn.on` batching wrapper. @internal */
+export const markInternal = (callback: (...args: never[]) => unknown): void => {
+  Object.assign(callback, { [INTERNAL_HANDLER]: true });
+};
 
 /** Alias for common jQuery event handler types. @internal */
 type EventHandler = JQuery.EventHandlerBase<unknown, JQuery.TriggeredEvent>;

@@ -1,5 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { getOrCreateRootObserver, rootObserversMap } from '@/core/observer';
+import {
+  registerMapEffect,
+  registerReactiveEffect,
+  withBatchCollection,
+} from '@/core/effect-factory';
 import { registry } from '@/core/registry';
 import $, { cleanup, disableAutoCleanup, enableAutoCleanup } from '@/index';
 import { castTo, setupDOMCleanup } from '../utils/test-helpers';
@@ -234,7 +238,7 @@ describe('Binding Registry', () => {
       await vi.waitFor(() => expect(source.subscriberCount()).toBe(0));
 
       disableAutoCleanup();
-      for (const root of roots) expect(rootObserversMap.has(root)).toBe(false);
+      for (const root of roots) expect(registry.hasAutoCleanupRoot(root)).toBe(false);
     });
 
     it.each(['outside', 'separate root', 'same root', 'a disconnected tree'])(
@@ -533,7 +537,7 @@ describe('Binding Registry', () => {
         ancestor.remove();
         await Promise.resolve();
         expect(source.subscriberCount()).toBe(0);
-        expect(rootObserversMap.has(shadow)).toBe(false);
+        expect(registry.hasAutoCleanupRoot(shadow)).toBe(false);
       }
     );
 
@@ -796,14 +800,19 @@ describe('Binding Registry', () => {
       }
     });
 
-    it('still delivers removals to other subscribers when auto-cleanup protects a detach', async () => {
+    it('still delivers removals to external MutationObservers when auto-cleanup protects a detach', async () => {
       const root = document.createElement('section');
       appendToBody(root);
       enableAutoCleanup(root);
       const native = root.appendChild(document.createElement('span'));
       const detached = root.appendChild(document.createElement('span'));
       const removed: Node[] = [];
-      const unsubscribe = getOrCreateRootObserver(root).onNodeRemoved((node) => removed.push(node));
+      const externalObserver = new MutationObserver((records) => {
+        for (const record of records) {
+          for (const node of record.removedNodes) removed.push(node);
+        }
+      });
+      externalObserver.observe(root, { childList: true, subtree: true });
 
       try {
         native.remove();
@@ -811,45 +820,9 @@ describe('Binding Registry', () => {
         await Promise.resolve();
         expect(removed).toEqual([native, detached]);
       } finally {
-        unsubscribe();
+        externalObserver.disconnect();
       }
     });
-
-    it.each(['queued', 'delivering'] as const)(
-      'preserves an earlier detach when auto-cleanup starts while its removal is %s',
-      async (phase) => {
-        $.initAEJ({ autoCleanup: false });
-        const $form = appendToBody('<form><input name="field"></form>');
-        const form = $form.get(0) as HTMLFormElement;
-        const source = $.atom({ field: 'initial' });
-        $form.atomForm(source);
-        const $input = $form.find('input');
-        const input = $input.get(0) as HTMLInputElement;
-        const removed: Node[] = [];
-        const unsubscribe = getOrCreateRootObserver(form).onNodeRemoved((node) => {
-          if (removed.length === 0 && phase === 'delivering') enableAutoCleanup(form);
-          removed.push(node);
-        });
-        try {
-          $input.detach();
-          if (phase === 'queued') enableAutoCleanup(form);
-          await Promise.resolve();
-          expect(removed).toEqual([input]);
-          expect(source.subscriberCount()).toBe(1);
-          source.value = { field: 'detached update' };
-          await $.nextTick();
-          expect(input.value).toBe('detached update');
-
-          form.append(input);
-          input.remove();
-          await Promise.resolve();
-          expect(source.subscriberCount()).toBe(0);
-        } finally {
-          unsubscribe();
-          $form.atomUnbind();
-        }
-      }
-    );
 
     it('delivers a pending native removal before a queued auto-cleanup disable', async () => {
       const source = $.atom('active');
@@ -1071,42 +1044,6 @@ describe('Binding Registry', () => {
       expect($element.text()).toBe('leaked');
     });
 
-    it('should not disconnect active node addition observers when auto-cleanup is disabled', async () => {
-      const root = document.createElement('div');
-      appendToBody(root);
-
-      // 1. Initialize auto-cleanup on root
-      $.initAEJ({ autoCleanup: { root } });
-
-      // 2. Register an unrelated addition observer on the same root
-      const observer = getOrCreateRootObserver(root);
-      const addedList: Element[] = [];
-      const unsubscribeCallback = observer.onNodeAdded('.test-node', (element) => {
-        addedList.push(element);
-      });
-
-      // 3. Disable auto-cleanup globally (this should only unsubscribe auto-cleanup)
-      $.initAEJ({ autoCleanup: false });
-
-      // 4. Verify that the RootObserver is still alive in the map
-      expect(rootObserversMap.has(root)).toBe(true);
-
-      // 5. Verify that addition callback still fires when target element is added
-      const target = document.createElement('div');
-      target.className = 'test-node';
-      root.appendChild(target);
-
-      await vi.waitFor(() => {
-        return addedList.length > 0;
-      });
-
-      expect(addedList).toContain(target);
-
-      // Cleanup
-      unsubscribeCallback();
-      expect(rootObserversMap.has(root)).toBe(false);
-    });
-
     it('should schedule auto-cleanup when binding triggers and document.body is present', () => {
       registry.disableAutoCleanup();
       expect(registry.isAutoCleanupScheduled()).toBe(false);
@@ -1145,18 +1082,99 @@ describe('Binding Registry', () => {
       $parent.remove();
     });
 
-    it('should release ShadowRoot from rootObserversMap during cleanup', async () => {
+    it('should release ShadowRoot auto-cleanup observer during cleanup', async () => {
       const $host = $('<div>').appendTo(document.body);
       const shadow = $host[0]?.attachShadow({ mode: 'open' });
       if (!shadow) throw new Error('Shadow root not available');
       $.initAEJ({ autoCleanup: { root: shadow } });
 
-      expect(rootObserversMap.has(shadow)).toBe(true);
+      expect(registry.hasAutoCleanupRoot(shadow)).toBe(true);
 
       cleanup($host);
 
-      expect(rootObserversMap.has(shadow)).toBe(false);
+      expect(registry.hasAutoCleanupRoot(shadow)).toBe(false);
       $host.remove();
+    });
+
+    it('runs setTeardown before element cleanup tasks and retains record until cleanup', () => {
+      const el = document.body.appendChild(document.createElement('div'));
+      const order: string[] = [];
+
+      const unregister = registry.onCleanup(el, () => order.push('task-1'));
+      registry.onCleanup(el, () => order.push('task-2'));
+      registry.setTeardown(el, () => order.push('teardown'));
+
+      // Unregistering a task while teardown is present must not drop the record or marker.
+      unregister();
+      expect(registry.hasBind(el)).toBe(true);
+
+      registry.cleanup(el);
+      expect(order).toEqual(['teardown', 'task-2']);
+      expect(registry.hasBind(el)).toBe(false);
+    });
+
+    it('runs cleanup tasks even if setTeardown throws', () => {
+      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const el = document.body.appendChild(document.createElement('div'));
+      const task = vi.fn();
+
+      registry.onCleanup(el, task);
+      registry.setTeardown(el, () => {
+        throw new Error('teardown failed');
+      });
+
+      try {
+        registry.cleanup(el);
+        expect(task).toHaveBeenCalledTimes(1);
+        expect(consoleSpy).toHaveBeenCalledWith(
+          expect.stringContaining('[atom-mount] Cleanup error'),
+          expect.any(Error)
+        );
+      } finally {
+        consoleSpy.mockRestore();
+      }
+    });
+
+    it('scopes withBatchCollection to the target element so other elements are not hijacked', () => {
+      const target = document.body.appendChild(document.createElement('div'));
+      const other = document.body.appendChild(document.createElement('div'));
+      const source = $.atom('v1');
+      const targetUpdates: string[] = [];
+      const otherUpdates: string[] = [];
+
+      const tasks = withBatchCollection(target, () => {
+        registerReactiveEffect(target, source, (v) => targetUpdates.push(v), 'text');
+        registerReactiveEffect(other, source, (v) => otherUpdates.push(v), 'text');
+      });
+
+      expect(tasks).toHaveLength(1);
+      expect(registry.hasBind(other)).toBe(true);
+      expect(otherUpdates).toEqual(['v1']);
+      expect(targetUpdates).toEqual([]);
+
+      registry.cleanup(other);
+      expect(source.subscriberCount()).toBe(0);
+    });
+
+    it('preserves own __proto__ keys in registerMapEffect resolvedMap', () => {
+      const el = document.body.appendChild(document.createElement('div'));
+      const source = $.atom('safe-val');
+      const protoKey = '__proto__';
+      const map: Record<string, typeof source> = Object.create(null);
+      map[protoKey] = source;
+      let captured: string | undefined;
+
+      registerMapEffect(
+        el,
+        map,
+        (resolved) => {
+          captured = resolved[protoKey];
+        },
+        'attr'
+      );
+
+      expect(captured).toBe('safe-val');
+      registry.cleanup(el);
     });
 
     it.each(['connected', 'already removed natively'])(
@@ -1321,15 +1339,15 @@ describe('Binding Registry', () => {
       const form = document.body.appendChild(document.createElement('form'));
       const input = form.appendChild(document.createElement('input'));
       input.name = 'parentNode';
-      const model = $.atom({ parentNode: 'initial' });
-      $(form).atomForm(model);
+      const model = $.atom('initial');
+      $(input).atomVal(model);
 
       const wrapper = document.body.appendChild(document.createElement('div'));
       const wrappedForm = wrapper.appendChild(document.createElement('form'));
       const wrappedInput = wrappedForm.appendChild(document.createElement('input'));
       wrappedInput.name = 'parentNode';
-      const wrappedModel = $.atom({ parentNode: 'wrapped' });
-      $(wrappedForm).atomForm(wrappedModel);
+      const wrappedModel = $.atom('wrapped');
+      $(wrappedInput).atomVal(wrappedModel);
       await $.nextTick();
 
       try {
@@ -1337,7 +1355,7 @@ describe('Binding Registry', () => {
         await Promise.resolve();
         expect(model.subscriberCount()).toBe(1);
 
-        model.value = { parentNode: 'updated' };
+        model.value = 'updated';
         await $.nextTick();
         expect(input.value).toBe('updated');
 
@@ -1350,7 +1368,7 @@ describe('Binding Registry', () => {
         await Promise.resolve();
         expect(wrappedModel.subscriberCount()).toBe(1);
 
-        wrappedModel.value = { parentNode: 'wrapped-updated' };
+        wrappedModel.value = 'wrapped-updated';
         await $.nextTick();
         expect(wrappedInput.value).toBe('wrapped-updated');
 
@@ -1361,87 +1379,6 @@ describe('Binding Registry', () => {
       } finally {
         registry.cleanupTree(form);
         registry.cleanupTree(wrapper);
-      }
-    });
-
-    it('preserves destination removal roots when a form-associated custom element moves forms re-entrantly during onCleanup', async () => {
-      $.initAEJ({ autoCleanup: false });
-      const tagName = 'aej-reentrant-form-control';
-      let nextForm: HTMLFormElement | undefined;
-      let nextModel: ReturnType<typeof $.atom<{ field: string }>> | undefined;
-      if (!customElements.get(tagName)) {
-        customElements.define(
-          tagName,
-          class extends HTMLElement {
-            static formAssociated = true;
-            static observedAttributes = ['class'];
-            value = '';
-
-            constructor() {
-              super();
-              this.attachInternals();
-            }
-
-            attributeChangedCallback(
-              name: string,
-              _previous: string | null,
-              current: string | null
-            ): void {
-              if (
-                name === 'class' &&
-                current?.split(/\s+/).includes('_aes-bound') &&
-                nextForm &&
-                nextModel
-              ) {
-                const targetForm = nextForm;
-                const targetModel = nextModel;
-                nextForm = undefined;
-                nextModel = undefined;
-                targetForm.appendChild(this);
-                $(targetForm).atomForm(targetModel);
-              }
-            }
-          }
-        );
-      }
-
-      const formA = document.body.appendChild(document.createElement('form'));
-      const formB = document.body.appendChild(document.createElement('form'));
-      const control = formA.appendChild(document.createElement(tagName)) as HTMLElement & {
-        value: string;
-      };
-      control.setAttribute('name', 'field');
-      const modelA = $.atom({ field: 'fromA' });
-      const modelB = $.atom({ field: 'fromB' });
-      nextForm = formB;
-      nextModel = modelB;
-
-      try {
-        $(formA).atomForm(modelA);
-        await $.nextTick();
-        expect(control.parentNode).toBe(formB);
-        expect(modelA.subscriberCount()).toBe(0);
-        expect(modelB.subscriberCount()).toBe(1);
-
-        control.remove();
-        $(control).detach();
-        await Promise.resolve();
-        expect(modelB.subscriberCount()).toBe(1);
-
-        modelB.value = { field: 'detachedB' };
-        await $.nextTick();
-        expect(control.value).toBe('detachedB');
-
-        formB.appendChild(control);
-        control.remove();
-        await Promise.resolve();
-        expect(modelB.subscriberCount()).toBe(0);
-      } finally {
-        nextForm = undefined;
-        nextModel = undefined;
-        $(formA).atomUnbind();
-        $(formB).atomUnbind();
-        $(control).atomUnbind();
       }
     });
 
@@ -1471,46 +1408,6 @@ describe('Binding Registry', () => {
           expect(source.subscriberCount()).toBe(0);
         } finally {
           $(child).atomUnbind();
-        }
-      }
-    );
-
-    it.each(['direct host', 'unmarked ancestor'] as const)(
-      'preserves form binding when a bound control moves natively into an open shadow root before .detach() (%s)',
-      async (mode) => {
-        const form = document.createElement('form');
-        const input = form.appendChild(document.createElement('input'));
-        input.name = 'field';
-        const model = $.atom({ field: 'initial' });
-        $(form).atomForm(model);
-        await $.nextTick();
-
-        const container = document.createElement('div');
-        const wrapper =
-          mode === 'unmarked ancestor'
-            ? container.appendChild(document.createElement('div'))
-            : undefined;
-        const host = (wrapper ?? container).appendChild(document.createElement('div'));
-        const shadow = host.attachShadow({ mode: 'open' });
-        const detachTarget = wrapper ?? host;
-
-        try {
-          shadow.appendChild(input);
-          $(detachTarget).detach();
-          await Promise.resolve();
-
-          expect(model.subscriberCount()).toBe(1);
-          model.value = { field: 'updated' };
-          await $.nextTick();
-          expect(input.value).toBe('updated');
-
-          document.body.appendChild(detachTarget);
-          detachTarget.remove();
-          await Promise.resolve();
-          expect(model.subscriberCount()).toBe(0);
-        } finally {
-          $(form).atomUnbind();
-          $(detachTarget).atomUnbind();
         }
       }
     );

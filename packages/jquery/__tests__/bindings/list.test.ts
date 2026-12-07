@@ -1,12 +1,12 @@
 import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
+import { injectKeyToHtml } from '@/bindings/list/dom';
 import {
+  applyListBinding,
   commitRemoval,
   createListContext,
   removeNode,
   resolveEventTarget,
-} from '@/bindings/list/context';
-import { applyListBinding } from '@/bindings/list/index';
-import { injectKeyToHtml } from '@/bindings/list/utils';
+} from '@/bindings/list/index';
 import { registry } from '@/core/registry';
 import $ from '@/index';
 import { castTo, setupDOMCleanup } from '../utils/test-helpers';
@@ -898,6 +898,118 @@ describe('$.atomList (Integration)', () => {
       list.value = [undefined, { id: 1 }, { id: 2 }];
       await $.nextTick();
       expect($container.find('span').length).toBe(2);
+    });
+
+    it('preserves all items when reordering a list that previously contained undefined entries', async () => {
+      const list = $.atom<({ id: number } | undefined)[]>([{ id: 1 }, undefined, { id: 2 }]);
+
+      $container.atomList(list, {
+        key: (item) => item?.id ?? 'empty',
+        render: (item) => `<span>${item?.id ?? 'empty'}</span>`,
+      });
+      await $.nextTick();
+
+      list.value = [{ id: 2 }, { id: 1 }];
+      await $.nextTick();
+
+      const texts = $container
+        .find('span')
+        .map((_, element) => $(element).text())
+        .get();
+      expect(texts).toEqual(['2', '1']);
+    });
+
+    it('routes delegated events to the right item when list contains undefined entries', async () => {
+      const list = $.atom<({ id: number } | undefined)[]>([undefined, { id: 1 }, { id: 2 }]);
+      const handler = vi.fn();
+
+      $container.atomList(list, {
+        key: (item) => item?.id ?? 'empty',
+        render: (item) => `<button class="btn">${item?.id ?? 'empty'}</button>`,
+        events: { 'click .btn': handler },
+      });
+      await $.nextTick();
+
+      const buttons = $container.find('.btn').get();
+      expect(buttons).toHaveLength(2);
+      const firstBtn = buttons[0];
+      const secondBtn = buttons[1];
+      if (!firstBtn || !secondBtn) throw new Error('Expected both buttons to exist');
+
+      click(firstBtn);
+      click(secondBtn);
+
+      expect(handler).toHaveBeenCalledTimes(2);
+      expect(handler.mock.calls[0]?.[0]).toEqual({ id: 1 });
+      expect(handler.mock.calls[0]?.[1]).toBe(0);
+      expect(handler.mock.calls[1]?.[0]).toEqual({ id: 2 });
+      expect(handler.mock.calls[1]?.[1]).toBe(1);
+    });
+
+    it('inserts nodes when ForceReplace transitions an item from empty output to non-empty DOM', async () => {
+      const list = $.atom([
+        { id: 1, text: 'a' },
+        { id: 2, text: '' },
+      ]);
+
+      $container.atomList(list, {
+        key: 'id',
+        render: (item) => (item.text ? `<span>${item.text}</span>` : ''),
+      });
+      await $.nextTick();
+      expect($container.find('span').length).toBe(1);
+
+      list.value = [
+        { id: 3, text: 'new' },
+        { id: 2, text: 'shown' },
+      ];
+      await $.nextTick();
+
+      const texts = $container
+        .find('span')
+        .map((_, element) => $(element).text())
+        .get();
+      expect(texts).toEqual(['new', 'shown']);
+
+      // Single-item empty -> non-empty ForceReplace without preceding inserts
+      const single = $.atom([{ id: 10, text: '' }]);
+      const $single = appendToBody('<div>');
+      $single.atomList(single, {
+        key: 'id',
+        render: (item) => (item.text ? `<span>${item.text}</span>` : ''),
+      });
+      await $.nextTick();
+      expect($single.find('span').length).toBe(0);
+
+      single.value = [{ id: 10, text: 'visible' }];
+      await $.nextTick();
+      expect($single.find('span').text()).toBe('visible');
+      $single.remove();
+    });
+
+    it('does not misalign nodes in cold-start fast path when empty and multi-root items share total count', async () => {
+      const list = $.atom([
+        { id: 1, html: '' },
+        { id: 2, html: '<i>x</i><b>y</b>' },
+      ]);
+
+      $container.atomList(list, {
+        key: 'id',
+        render: (item) => item.html,
+      });
+      await $.nextTick();
+
+      const $initial = $container.children();
+      expect($initial.length).toBe(2);
+      expect($initial.eq(0).attr('data-atom-key')).toBe('2');
+      expect($initial.eq(1).attr('data-atom-key')).toBe('2');
+
+      // Removing empty item 1 must not delete item 2's <i>x</i> node
+      list.value = [{ id: 2, html: '<i>x</i><b>y</b>' }];
+      await $.nextTick();
+
+      expect($container.children().length).toBe(2);
+      expect($container.text()).toBe('xy');
     });
 
     it('should handle list with null or undefined items when key is a string property selector', async () => {

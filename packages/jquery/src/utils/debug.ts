@@ -8,7 +8,6 @@
  * Enables real-time feedback for DOM mutations triggered by reactive state changes.
  */
 
-import { SYSTEM_DEBUG } from '@/constants';
 import { getSelector } from '@/utils';
 
 const ATTR_MARKER = 'data-atom-debug';
@@ -49,7 +48,7 @@ function triggerVisualHighlight(element: Element): void {
       { outline: '0px solid transparent', outlineOffset: '1px' },
     ],
     {
-      duration: SYSTEM_DEBUG.DEFAULTS.HIGHLIGHT_DURATION_MS,
+      duration: 500,
       easing: 'ease-out',
     }
   );

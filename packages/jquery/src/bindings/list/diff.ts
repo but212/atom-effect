@@ -14,8 +14,37 @@ import { shallowEqual } from '@but212/atom-effect-utils';
 import { SYSTEM_LIST } from '@/constants';
 import type { ListKey, ListKeyFn, ListOptions } from '@/types';
 import { debug } from '@/utils/debug';
-import type { ListSnapshot } from './context';
-import { type DiffSlot, ItemState, type PreparedDiff } from './types';
+
+export interface ListSnapshot<T> {
+  key: ListKey;
+  item: T;
+  /** The actual raw DOM nodes representing this item. */
+  node: Node[];
+}
+
+export const ItemState = {
+  Unchanged: 0,
+  Existing: 1,
+  New: 2,
+  ForceReplace: 3,
+} as const;
+
+export type ItemState = (typeof ItemState)[keyof typeof ItemState];
+
+export interface DiffSlot<T> {
+  key: ListKey;
+  item: T;
+  state: ItemState;
+  oldIndex: number;
+  targetIndex: number;
+  nodes: Node[] | undefined;
+  oldNodes?: Node[] | undefined;
+}
+
+export interface PreparedDiff<T> {
+  slots: DiffSlot<T>[];
+  toRender: DiffSlot<T>[];
+}
 
 /**
  * Generates a reconciliation plan between the previous and next state of a list.
@@ -45,7 +74,7 @@ export function buildIndices<T>(
   isEqual: ListOptions<T>['isEqual']
 ): PreparedDiff<T> {
   const previousLength = snapshots.length;
-  const newIndexMap = new Map<ListKey, number>();
+  const seenKeys = new Set<ListKey>();
   const isEqualFunction = isEqual || shallowEqual;
 
   let startIndex = 0;
@@ -60,7 +89,7 @@ export function buildIndices<T>(
     const item = items[startIndex];
     if (item === undefined) break;
     const itemKey = getKey(item, startIndex);
-    if (newIndexMap.has(itemKey)) break;
+    if (seenKeys.has(itemKey)) break;
     const previousSnapshot = snapshots[startIndex];
     if (
       !previousSnapshot ||
@@ -77,7 +106,8 @@ export function buildIndices<T>(
       targetIndex: startIndex,
       nodes: previousSnapshot.node,
     };
-    newIndexMap.set(itemKey, startIndex++);
+    seenKeys.add(itemKey);
+    startIndex++;
   }
 
   // Logic: PASS 2 — Tail Fast-Forward
@@ -85,7 +115,7 @@ export function buildIndices<T>(
     const item = items[newEndIndex];
     if (item === undefined) break;
     const itemKey = getKey(item, newEndIndex);
-    if (newIndexMap.has(itemKey)) break;
+    if (seenKeys.has(itemKey)) break;
     const previousSnapshot = snapshots[oldEndIndex];
     if (
       !previousSnapshot ||
@@ -102,7 +132,8 @@ export function buildIndices<T>(
       targetIndex: newEndIndex,
       nodes: previousSnapshot.node,
     };
-    newIndexMap.set(itemKey, newEndIndex--);
+    seenKeys.add(itemKey);
+    newEndIndex--;
     oldEndIndex--;
   }
 
@@ -115,10 +146,10 @@ export function buildIndices<T>(
 
     // A duplicate renders fresh without claiming the key or a previous snapshot.
     let previousIndex: number | undefined;
-    if (newIndexMap.has(itemKey)) {
-      debug.warn(SYSTEM_LIST.PREFIX, SYSTEM_LIST.ERRORS.DUPLICATE_KEY(itemKey, i));
+    if (seenKeys.has(itemKey)) {
+      debug.warn(SYSTEM_LIST.PREFIX, `Duplicate key "${itemKey}" at index ${i}.`);
     } else {
-      newIndexMap.set(itemKey, i);
+      seenKeys.add(itemKey);
       previousIndex = oldIndexMap.get(itemKey);
     }
 
@@ -154,5 +185,5 @@ export function buildIndices<T>(
     }
   }
 
-  return { slots, toRender, keyToIndex: newIndexMap };
+  return { slots, toRender };
 }

@@ -10,14 +10,110 @@
  * injection with a multi-pass reconciliation algorithm for updates.
  */
 
+import type { EffectObject } from '@but212/atom-effect';
 import $ from 'jquery';
 import { SYSTEM_LIST } from '@/constants';
-import type { ListOptions } from '@/types';
+import { registry } from '@/core/registry';
+import type { ListKey, ListOptions } from '@/types';
 import { debug } from '@/utils/debug';
 import { sanitizeHtml } from '@/utils/sanitize';
-import { type ListContext, removeNode } from './context';
-import { ItemState, type PreparedDiff } from './types';
-import { injectKeyToHtml, replaceDomNodes } from './utils';
+import { ItemState, type ListSnapshot, type PreparedDiff } from './diff';
+
+export interface ListContext<T> {
+  snapshots: ListSnapshot<T>[];
+  readonly removingNodes: Set<Node[]>;
+  keyToIndex: Map<ListKey, number>;
+  $emptyElement: JQuery<Element> | null;
+  reactiveEffect: EffectObject | undefined;
+  readonly $container: JQuery;
+  readonly onRemove: (($element: JQuery) => Promise<void> | void) | undefined;
+}
+
+export function cleanupNodes(nodes: Node[]): void {
+  for (let i = 0; i < nodes.length; i++) {
+    const element = nodes[i];
+    if (element) registry.cleanupTree(element);
+  }
+}
+
+/** Marks an item's nodes as "in transit" and starts the removal lifecycle. */
+export function removeNode<T>(listContext: ListContext<T>, nodes: Node[]): void {
+  for (let i = 0; i < nodes.length; i++) {
+    const element = nodes[i];
+    if (element instanceof Element) element.removeAttribute('data-atom-key');
+  }
+  listContext.removingNodes.add(nodes);
+  const $element = $(nodes as HTMLElement[]);
+  const removalResult = listContext.onRemove?.($element);
+
+  if (removalResult instanceof Promise) {
+    const commit = () => commitRemoval(listContext, nodes);
+    removalResult.then(commit, commit);
+  } else {
+    commitRemoval(listContext, nodes);
+  }
+}
+
+/** Finalizes DOM removal and state cleanup. */
+export function commitRemoval<T>(listContext: ListContext<T>, nodes: Node[]): void {
+  try {
+    if (listContext.reactiveEffect?.isDisposed) return;
+
+    // Re-bind backstop: if any of these exact nodes was re-bound live while the
+    // async removal was pending (re-carrying data-atom-key), do NOT tear it down.
+    for (let i = 0; i < nodes.length; i++) {
+      const element = nodes[i];
+      if (element instanceof Element && element.hasAttribute('data-atom-key')) return;
+    }
+
+    cleanupNodes(nodes);
+
+    const container = listContext.$container[0];
+    for (const node of nodes) {
+      const parent = node.parentNode;
+      // A list still owns its children while detached from the document.
+      if (parent && (parent === container || node.isConnected)) parent.removeChild(node);
+    }
+  } finally {
+    listContext.removingNodes.delete(nodes);
+  }
+}
+
+const HTML_TAG_START_REGEXP = /^\s*<([a-zA-Z][^\s/>]*)/;
+
+/** Injects 'data-atom-key' attribute directly into an HTML string's root element. */
+export function injectKeyToHtml(html: string, key: string): string {
+  const match = html.match(HTML_TAG_START_REGEXP);
+  if (!match) return html;
+
+  const insertIndex = match[0].length;
+  const escapedKey = key
+    .replace(/&/g, '&amp;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
+  return `${html.slice(0, insertIndex)} data-atom-key="${escapedKey}"${html.slice(insertIndex)}`;
+}
+
+/** Swaps old DOM nodes with new DOM nodes in place and cleans up reactive resources. */
+function replaceDomNodes(oldNodes: Node[], newNodes: Node[]): void {
+  cleanupNodes(oldNodes);
+  const firstPreviousNode = oldNodes[0];
+  if (firstPreviousNode?.parentNode) {
+    const parent = firstPreviousNode.parentNode;
+    for (let i = 0; i < newNodes.length; i++) {
+      const element = newNodes[i];
+      if (element) parent.insertBefore(element, firstPreviousNode);
+    }
+    for (let i = 0; i < oldNodes.length; i++) {
+      const element = oldNodes[i];
+      if (element?.parentNode) {
+        element.parentNode.removeChild(element);
+      }
+    }
+  }
+}
 
 /**
  * Extracts raw Nodes from a render result.
@@ -137,7 +233,11 @@ export function renderItems<T>(
     if (
       allNodes &&
       allNodes.length === renderCount &&
-      allNodes.every((node) => node.nodeType === 1)
+      allNodes.every(
+        (node, i) =>
+          node.nodeType === 1 &&
+          (node as Element).getAttribute('data-atom-key') === String(toRender[i]?.key)
+      )
     ) {
       return allNodes;
     }
@@ -250,7 +350,7 @@ export function placeItems<T>(
 
       const first = node[0];
       if (first) {
-        if (oldIndex !== -1 && oldIndex < minimumIndex) {
+        if (oldIndex !== -1 && oldIndex < minimumIndex && first.parentNode === container) {
           minimumIndex = oldIndex;
         } else {
           insertOrAppend(node, next, container);

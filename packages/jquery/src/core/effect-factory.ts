@@ -13,33 +13,17 @@ import { registry } from '@/core/registry';
 import type { AsyncReactiveValue } from '@/types';
 import { debug } from '@/utils/debug';
 
-/**
- * Enumeration of binding types for debugging and performance tracking.
- * @internal
- */
-export type BindingDebugType =
-  | 'text'
-  | 'html'
-  | 'show'
-  | 'hide'
-  | 'checked'
-  | `class.${string & {}}`
-  | `css.${string & {}}`
-  | `attr.${string & {}}`
-  | `prop.${string & {}}`
-  | (string & {});
-
 export interface BatchedTask {
   isReactive: boolean;
-  run: (element: Element) => () => void;
+  run: () => void;
 }
 
-let activeBatchCollector: BatchedTask[] | null = null;
+let activeBatchCollector: { element: Element; tasks: BatchedTask[] } | null = null;
 
-export function withBatchCollection(callback: () => void): BatchedTask[] {
+export function withBatchCollection(element: Element, callback: () => void): BatchedTask[] {
   const previous = activeBatchCollector;
   const current: BatchedTask[] = [];
-  activeBatchCollector = current;
+  activeBatchCollector = { element, tasks: current };
   try {
     callback();
   } finally {
@@ -67,11 +51,7 @@ const getSourceValue = <T>(source: AsyncReactiveValue<T>): T | Promise<T> => {
  *
  * @internal
  */
-function createAsyncRunner<T>(
-  element: Element,
-  debugType: BindingDebugType,
-  updater: (value: T) => void
-) {
+function createAsyncRunner<T>(element: Element, debugType: string, updater: (value: T) => void) {
   let activeVersion = 0;
   let isDisposed = false;
   let isCleanupRegistered = false;
@@ -153,22 +133,19 @@ function trackOrRun(element: Element, hasReactive: boolean, fn: () => void, name
 function registerEffect<T>(
   element: Element,
   hasReactive: boolean,
-  debugType: BindingDebugType,
+  debugType: string,
   updater: (value: T) => void,
   read: () => T | Promise<T>
 ): void {
-  if (activeBatchCollector) {
-    activeBatchCollector.push({
+  const runner = createAsyncRunner(element, debugType, updater);
+
+  if (activeBatchCollector && activeBatchCollector.element === element) {
+    activeBatchCollector.tasks.push({
       isReactive: hasReactive,
-      run: (element) => {
-        const runner = createAsyncRunner(element, debugType, updater);
-        return () => runner(read());
-      },
+      run: () => runner(read()),
     });
     return;
   }
-
-  const runner = createAsyncRunner(element, debugType, updater);
 
   trackOrRun(element, hasReactive, () => runner(read()), debugType);
 }
@@ -187,7 +164,7 @@ export function registerReactiveEffect<T>(
   element: Element,
   source: AsyncReactiveValue<T>,
   updater: (value: T) => void,
-  debugType: BindingDebugType
+  debugType: string
 ): void {
   const hasReactive = isReactiveSource(source);
 
@@ -208,14 +185,14 @@ export function registerMapEffect<T>(
   element: Element,
   sourceMap: Record<string, AsyncReactiveValue<T>>,
   updater: (map: Record<string, T>) => void,
-  debugType: BindingDebugType
+  debugType: string
 ): void {
   const keys = Object.keys(sourceMap);
 
   const hasReactive = keys.some((key) => isReactiveSource(sourceMap[key]));
 
   const collect = () => {
-    const resolvedMap: Record<string, T> = {};
+    const resolvedMap: Record<string, T> = Object.create(null);
     const promises: Promise<{ key: string; value: T }>[] = [];
 
     for (const key of keys) {
@@ -247,7 +224,7 @@ export function registerMapEffect<T>(
 export function registerBatchedEffects(element: Element, tasks: BatchedTask[]): void {
   const hasReactive = tasks.some((task) => task.isReactive);
 
-  const runners = tasks.map((task) => task.run(element));
+  const runners = tasks.map((task) => task.run);
 
   // Constraint: Binding Isolation
   // A source that throws while being read must not stop its siblings, matching

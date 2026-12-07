@@ -15,69 +15,51 @@
  */
 
 import { SYSTEM_SECURITY } from '@/constants';
+import { getLocalName, getNodeType, getParentNode } from '@/utils';
 
-/**
- * Configuration for the HTML sanitization engine.
- *
- * When to use:
- * - Defining custom whitelists/blacklists for specific component requirements.
- * - Restricting URI-carrying attributes beyond the default set.
- */
-export interface SanitizationPolicy {
-  /** List of attribute names whose values should be validated as URIs. */
-  readonly urlAttributes: string[];
-  /** List of element local names that should be neutralized or stripped. */
-  readonly blacklistedTags: string[];
-}
+const URL_ATTRIBUTES = new Set([
+  'href',
+  'src',
+  'action',
+  'formaction',
+  'xlink:href',
+  'data',
+  'poster',
+  'background',
+  'cite',
+  'longdesc',
+  'profile',
+  'usemap',
+  'classid',
+  'codebase',
+  'fill',
+  'filter',
+  'mask',
+  'marker-start',
+  'marker-mid',
+  'marker-end',
+  'clip-path',
+]);
 
-/**
- * The standard sanitization policy used by the library.
- *
- * Logic: Strict Isolation
- * Targets executable elements (script, iframe), metadata (base, meta),
- * and layout-breaking tags (body, title).
- */
-export const DEFAULT_POLICY: SanitizationPolicy = {
-  urlAttributes: [
-    'href',
-    'src',
-    'action',
-    'formaction',
-    'xlink:href',
-    'data',
-    'poster',
-    'background',
-    'cite',
-    'longdesc',
-    'profile',
-    'usemap',
-    'classid',
-    'codebase',
-    'fill',
-    'filter',
-    'mask',
-    'marker-start',
-    'marker-mid',
-    'marker-end',
-    'clip-path',
-  ],
-  blacklistedTags: [
-    'script',
-    'iframe',
-    'object',
-    'embed',
-    'base',
-    'meta',
-    'applet',
-    'noscript',
-    'form',
-    'style',
-    'link',
-    'title',
-    'isindex',
-    'body',
-  ],
-};
+const BLACKLISTED_TAGS = new Set([
+  'script',
+  'iframe',
+  'object',
+  'embed',
+  'base',
+  'meta',
+  'applet',
+  'noscript',
+  'form',
+  'style',
+  'link',
+  'title',
+  'isindex',
+  'body',
+]);
+
+const BLACKLISTED_TEXT_TAG_REGEX =
+  /<(?:script|iframe|object|embed|base|meta|applet|noscript|form|style|link|title|isindex|body)/i;
 
 /**
  * Map of safe replacements for common HTML entities.
@@ -156,146 +138,55 @@ const REGEX = {
  * Uses Function.prototype.call to invoke methods directly from the prototype,
  * preventing attackers from shadowing these methods on the instance.
  */
-const _call = Function.prototype.call.bind(Function.prototype.call);
-const _get = <T extends object>(prototypeObject: T, propertyName: string) =>
-  Object.getOwnPropertyDescriptor(prototypeObject, propertyName)?.get;
-const _set = <T extends object>(prototypeObject: T, propertyName: string) =>
-  Object.getOwnPropertyDescriptor(prototypeObject, propertyName)?.set;
-const _native = {
-  documentCreateElement:
-    typeof Document === 'undefined' ? undefined : Document.prototype.createElement,
-  documentCreateTreeWalker:
-    typeof Document === 'undefined' ? undefined : Document.prototype.createTreeWalker,
-  elementAttributes:
-    typeof Element === 'undefined' ? undefined : _get(Element.prototype, 'attributes'),
-  elementInnerHtmlGet:
-    typeof Element === 'undefined' ? undefined : _get(Element.prototype, 'innerHTML'),
-  elementInnerHtmlSet:
-    typeof Element === 'undefined' ? undefined : _set(Element.prototype, 'innerHTML'),
-  elementLocalName:
-    typeof Element === 'undefined' ? undefined : _get(Element.prototype, 'localName'),
-  elementRemoveAttribute:
-    typeof Element === 'undefined' ? undefined : Element.prototype.removeAttribute,
-  elementSetAttribute: typeof Element === 'undefined' ? undefined : Element.prototype.setAttribute,
-  nodeAppendChild: typeof Node === 'undefined' ? undefined : Node.prototype.appendChild,
-  nodeFirstChild: typeof Node === 'undefined' ? undefined : _get(Node.prototype, 'firstChild'),
-  nodeNodeType: typeof Node === 'undefined' ? undefined : _get(Node.prototype, 'nodeType'),
-  nodeParentNode: typeof Node === 'undefined' ? undefined : _get(Node.prototype, 'parentNode'),
-  nodeReplaceChild: typeof Node === 'undefined' ? undefined : Node.prototype.replaceChild,
-  nodeTextContentGet: typeof Node === 'undefined' ? undefined : _get(Node.prototype, 'textContent'),
-  nodeTextContentSet: typeof Node === 'undefined' ? undefined : _set(Node.prototype, 'textContent'),
-  templateContent:
-    typeof HTMLTemplateElement === 'undefined'
-      ? undefined
-      : _get(HTMLTemplateElement.prototype, 'content'),
-  treeWalkerNextNode: typeof TreeWalker === 'undefined' ? undefined : TreeWalker.prototype.nextNode,
-};
-const _requiredNative = <T>(value: T | undefined, operation: string): T => {
-  if (value === undefined) throw new TypeError(`Native DOM operation unavailable: ${operation}`);
-  return value;
+const getAccessor = <T extends object>(proto: T | undefined, prop: string) =>
+  proto ? Object.getOwnPropertyDescriptor(proto, prop) : undefined;
+
+const docProto = typeof Document === 'undefined' ? undefined : Document.prototype;
+const elProto = typeof Element === 'undefined' ? undefined : Element.prototype;
+const nodeProto = typeof Node === 'undefined' ? undefined : Node.prototype;
+const templateProto =
+  typeof HTMLTemplateElement === 'undefined' ? undefined : HTMLTemplateElement.prototype;
+const walkerProto = typeof TreeWalker === 'undefined' ? undefined : TreeWalker.prototype;
+
+const docCreateElement = docProto?.createElement;
+const docCreateTreeWalker = docProto?.createTreeWalker;
+const elAttributesGet = getAccessor(elProto, 'attributes')?.get;
+const elInnerHtml = getAccessor(elProto, 'innerHTML');
+const elSetAttribute = elProto?.setAttribute;
+const elRemoveAttribute = elProto?.removeAttribute;
+const nodeAppendChild = nodeProto?.appendChild;
+const nodeFirstChildGet = getAccessor(nodeProto, 'firstChild')?.get;
+const nodeReplaceChild = nodeProto?.replaceChild;
+const nodeTextContent = getAccessor(nodeProto, 'textContent');
+const templateContentGet = getAccessor(templateProto, 'content')?.get;
+const walkerNextNode = walkerProto?.nextNode;
+const hasNativeDom = Boolean(
+  docCreateElement &&
+    docCreateTreeWalker &&
+    elAttributesGet &&
+    elInnerHtml?.get &&
+    elInnerHtml?.set &&
+    elSetAttribute &&
+    elRemoveAttribute &&
+    nodeAppendChild &&
+    nodeFirstChildGet &&
+    nodeReplaceChild &&
+    nodeTextContent?.get &&
+    nodeTextContent?.set &&
+    templateContentGet &&
+    walkerNextNode
+);
+
+const getAttributes = (element: Element): { name: string; value: string }[] => {
+  const attrs = elAttributesGet?.call(element) as NamedNodeMap | undefined;
+  return attrs ? Array.from(attrs, ({ name, value }) => ({ name, value })) : [];
 };
 
-/**
- * Logic: Prototype-Bound Bridge
- * Provides deterministic access to native DOM methods and accessors, bypassing
- * instance-level shadowing (DOM Clobbering) for sanitizer security operations.
- * @internal
- */
-const DOM = {
-  /** Retrieves all attributes from the prototype to ensure integrity. */
-  getAttributes: (element: Element) => {
-    const attrs = _call(
-      _requiredNative(_native.elementAttributes, 'Element.attributes'),
-      element
-    ) as NamedNodeMap;
-    return Array.from(attrs, ({ name, value }) => ({ name, value }));
-  },
-  /** Sets an attribute bypassing instance-level shadowing. */
-  setAttribute: (element: Element, key: string, value: string) =>
-    _call(
-      _requiredNative(_native.elementSetAttribute, 'Element.setAttribute'),
-      element,
-      key,
-      value
-    ),
-  /** Removes an attribute bypassing instance-level shadowing. */
-  removeAttribute: (element: Element, key: string) =>
-    _call(_requiredNative(_native.elementRemoveAttribute, 'Element.removeAttribute'), element, key),
-  /** Retrieves HTML through the native prototype accessor. */
-  getInnerHtml: (element: Element) =>
-    _call(
-      _requiredNative(_native.elementInnerHtmlGet, 'Element.innerHTML getter'),
-      element
-    ) as string,
-  /** Sets HTML through the native prototype accessor. */
-  setInnerHtml: (element: Element, html: string) =>
-    _call(_requiredNative(_native.elementInnerHtmlSet, 'Element.innerHTML setter'), element, html),
-  /** Appends a node through the native prototype method. */
-  appendChild: (parent: Node, child: Node) =>
-    _call(_requiredNative(_native.nodeAppendChild, 'Node.appendChild'), parent, child),
-  /** Retrieves the first child through the native prototype accessor. */
-  getFirstChild: (node: Node) =>
-    _call(_requiredNative(_native.nodeFirstChild, 'Node.firstChild'), node) as Node | null,
-  /** Retrieves the node type through the native prototype accessor. */
-  getNodeType: (node: Node) =>
-    _call(_requiredNative(_native.nodeNodeType, 'Node.nodeType'), node) as number,
-  /** Retrieves the parent through the native prototype accessor. */
-  getParentNode: (node: Node) =>
-    _call(_requiredNative(_native.nodeParentNode, 'Node.parentNode'), node) as Node | null,
-  /** Retrieves text through the native prototype accessor. */
-  getTextContent: (node: Node) =>
-    _call(_requiredNative(_native.nodeTextContentGet, 'Node.textContent getter'), node) as
-      | string
-      | null,
-  /** Sets text through the native prototype accessor. */
-  setTextContent: (node: Node, text: string) =>
-    _call(_requiredNative(_native.nodeTextContentSet, 'Node.textContent setter'), node, text),
-  /** Replaces a child through the native prototype method. */
-  replaceChild: (parent: Node, newNode: Node, oldNode: Node) =>
-    _call(_requiredNative(_native.nodeReplaceChild, 'Node.replaceChild'), parent, newNode, oldNode),
-  /** Replaces one node with another in the DOM tree. */
-  replaceNode: (oldNode: Node, newNode: Node) => {
-    const parent = DOM.getParentNode(oldNode);
-    if (parent) {
-      DOM.replaceChild(parent, newNode, oldNode);
-      return true;
-    }
-    return false;
-  },
-  /** Retrieves the lowercase local name reliably via the prototype. */
-  getLocalName: (node: Node) => {
-    if (DOM.getNodeType(node) !== Node.ELEMENT_NODE) return '';
-    return (
-      _call(_requiredNative(_native.elementLocalName, 'Element.localName'), node) as string
-    ).toLowerCase();
-  },
-  /** Creates an HTMLElement in the current document context. */
-  createElement: <T extends HTMLElement>(tag: string) =>
-    _call(
-      _requiredNative(_native.documentCreateElement, 'Document.createElement'),
-      document,
-      tag
-    ) as T,
-  /** Creates a tree walker through the native document method. */
-  createTreeWalker: (root: Node, whatToShow: number) =>
-    _call(
-      _requiredNative(_native.documentCreateTreeWalker, 'Document.createTreeWalker'),
-      document,
-      root,
-      whatToShow
-    ) as TreeWalker,
-  /** Retrieves inert template content through its native prototype accessor. */
-  getTemplateContent: (template: HTMLTemplateElement) =>
-    _call(
-      _requiredNative(_native.templateContent, 'HTMLTemplateElement.content'),
-      template
-    ) as DocumentFragment,
-  /** Advances traversal through the native TreeWalker method. */
-  nextNode: (walker: TreeWalker) =>
-    _call(
-      _requiredNative(_native.treeWalkerNextNode, 'TreeWalker.nextNode'),
-      walker
-    ) as Node | null,
+const replaceNode = (oldNode: Node, newNode: Node): boolean => {
+  const parent = getParentNode(oldNode);
+  if (!parent || !nodeReplaceChild) return false;
+  nodeReplaceChild.call(parent, newNode, oldNode);
+  return true;
 };
 
 /**
@@ -365,17 +256,28 @@ const Guard = {
  * recursive calls (e.g., for srcdoc) do not corrupt the state of
  * outer sanitization cycles.
  */
-function _sanitize(html: string, policy: SanitizationPolicy): string {
-  const parser = DOM.createElement<HTMLTemplateElement>('template');
-  const serializer = DOM.createElement('div');
+function _sanitize(html: string): string {
+  if (!hasNativeDom) {
+    throw new TypeError('Native DOM operations unavailable for sanitization.');
+  }
+  const parser = docCreateElement?.call(document, 'template') as HTMLTemplateElement;
+  const serializer = docCreateElement?.call(document, 'div') as HTMLDivElement;
+  const content = templateContentGet?.call(parser) as DocumentFragment;
 
-  DOM.setInnerHtml(parser, html);
-  walkTree(DOM.getTemplateContent(parser), policy);
+  elInnerHtml?.set?.call(parser, html);
+  walkTree(content);
 
-  DOM.setInnerHtml(serializer, '');
-  DOM.appendChild(serializer, DOM.getTemplateContent(parser));
-  return DOM.getInnerHtml(serializer);
+  elInnerHtml?.set?.call(serializer, '');
+  nodeAppendChild?.call(serializer, content);
+  return (elInnerHtml?.get?.call(serializer) as string) ?? '';
 }
+
+const parseSrcsetPart = (part: string): [url: string, ...metadata: string[]] | null => {
+  const trimmed = part.trim();
+  if (!trimmed) return null;
+  const parts = trimmed.split(/\s+/);
+  return parts[0] === undefined ? null : (parts as [string, ...string[]]);
+};
 
 /**
  * @internal
@@ -383,35 +285,34 @@ function _sanitize(html: string, policy: SanitizationPolicy): string {
  */
 const SPECIAL_ATTRIBUTES: Record<
   string,
-  (element: HTMLElement, name: string, value: string, policy: SanitizationPolicy) => void
-> = {
-  style(element, name, value) {
+  (element: HTMLElement, name: string, value: string) => void
+> = Object.assign(Object.create(null), {
+  style(element: HTMLElement, name: string, value: string) {
     const safeStyles = value
       .split(';')
       .map((declaration) => declaration.trim())
       .filter((declaration) => declaration && !Guard.isDangerousCss(declaration));
-    DOM.setAttribute(
+    elSetAttribute?.call(
       element,
       name,
       safeStyles.length ? `${safeStyles.join('; ')};` : 'data-unsafe-css:'
     );
   },
-  srcdoc(element, name, value, policy) {
-    DOM.setAttribute(element, name, _sanitize(value, policy));
+  srcdoc(element: HTMLElement, name: string, value: string) {
+    elSetAttribute?.call(element, name, _sanitize(value));
   },
-  srcset(element, name, value) {
+  srcset(element: HTMLElement, name: string, value: string) {
     const parts = value.split(',').map((part) => {
-      const trimmed = part.trim();
-      if (!trimmed) return part;
-      const [url, ...metadata] = trimmed.split(/\s+/);
-      if (url === undefined) return part;
+      const parsed = parseSrcsetPart(part);
+      if (!parsed) return part;
+      const [url, ...metadata] = parsed;
       return Guard.isDangerousUri(url)
         ? ['data-unsafe-protocol:', ...metadata].join(' ')
         : [Guard.normalize(url), ...metadata].join(' ');
     });
-    DOM.setAttribute(element, name, parts.join(', '));
+    elSetAttribute?.call(element, name, parts.join(', '));
   },
-};
+});
 
 /**
  * @internal
@@ -438,8 +339,8 @@ const isDangerousContent = (key: string, value: string, lowerCaseValue: string) 
  * Logic: Attribute Scrubbing
  * Iterates through all attributes of an element and applies defense rules.
  */
-function scrubElement(elementToScrub: HTMLElement, policy: SanitizationPolicy): void {
-  const attrs = DOM.getAttributes(elementToScrub);
+function scrubElement(elementToScrub: HTMLElement): void {
+  const attrs = getAttributes(elementToScrub);
   let detectedEvents: string[] | null = null;
 
   for (const { name, value } of attrs) {
@@ -450,21 +351,21 @@ function scrubElement(elementToScrub: HTMLElement, policy: SanitizationPolicy): 
     if (key.startsWith('on')) {
       if (!detectedEvents) detectedEvents = [];
       detectedEvents.push(name);
-      DOM.removeAttribute(elementToScrub, name);
+      elRemoveAttribute?.call(elementToScrub, name);
       continue;
     }
 
     // 2. Special attributes (style, srcdoc, srcset)
     const specialHandler = SPECIAL_ATTRIBUTES[key];
     if (specialHandler) {
-      specialHandler(elementToScrub, name, value, policy);
+      specialHandler(elementToScrub, name, value);
       continue;
     }
 
     // 3. Registered URL attributes
-    if (policy.urlAttributes.includes(key)) {
+    if (URL_ATTRIBUTES.has(key)) {
       if (Guard.isDangerousUri(value)) {
-        DOM.setAttribute(elementToScrub, name, 'data-unsafe-protocol:');
+        elSetAttribute?.call(elementToScrub, name, 'data-unsafe-protocol:');
       }
       continue;
     }
@@ -475,12 +376,12 @@ function scrubElement(elementToScrub: HTMLElement, policy: SanitizationPolicy): 
       isSensitiveSvg(key, value) ||
       isDangerousContent(key, value, lowerCaseValue)
     ) {
-      DOM.removeAttribute(elementToScrub, name);
+      elRemoveAttribute?.call(elementToScrub, name);
     }
   }
 
   if (detectedEvents?.length) {
-    DOM.setAttribute(elementToScrub, 'data-unsafe-attr', detectedEvents.join(','));
+    elSetAttribute?.call(elementToScrub, 'data-unsafe-attr', detectedEvents.join(','));
   }
 }
 
@@ -489,17 +390,13 @@ function scrubElement(elementToScrub: HTMLElement, policy: SanitizationPolicy): 
  * Logic: Node Processing
  * Analyzes and transforms a node into its safe representation.
  */
-function processNode(node: Node, policy: SanitizationPolicy): Node {
+function processNode(node: Node): Node {
   // 1. Logic: Text Node Sanitization
   // Detects and neutralizes encoded tags hidden within text content to prevent bypasses.
-  if (DOM.getNodeType(node) === Node.TEXT_NODE) {
-    const content = DOM.getTextContent(node) ?? '';
-    if (
-      policy.blacklistedTags.some((tag) =>
-        Guard.normalize(content).toLowerCase().includes(`<${tag}`)
-      )
-    ) {
-      const span = DOM.createElement('span');
+  if (getNodeType(node) === Node.TEXT_NODE) {
+    const content = (nodeTextContent?.get?.call(node) as string | null) ?? '';
+    if (BLACKLISTED_TEXT_TAG_REGEX.test(Guard.normalize(content))) {
+      const span = docCreateElement?.call(document, 'span') as HTMLSpanElement;
       /**
        * Logic: Structural Neutralization
        * Replaces tag delimiters (<, >) with safe brackets ([, ]).
@@ -507,41 +404,44 @@ function processNode(node: Node, policy: SanitizationPolicy): Node {
        * without relying on complex HTML entity encoding/decoding cycles,
        * which are subject to browser-specific interpretation quirks.
        */
-      DOM.setTextContent(span, content.replace(/</g, '[').replace(/>/g, ']'));
-      return DOM.replaceNode(node, span) ? span : node;
+      nodeTextContent?.set?.call(span, content.replace(/</g, '[').replace(/>/g, ']'));
+      return replaceNode(node, span) ? span : node;
     }
     return node;
   }
 
   // 2. Logic: Element Processing
-  if (DOM.getNodeType(node) !== Node.ELEMENT_NODE) return node;
+  if (getNodeType(node) !== Node.ELEMENT_NODE) return node;
   const element = node as HTMLElement;
-  const tag = DOM.getLocalName(element);
+  const tag = getLocalName(element);
 
-  scrubElement(element, policy);
+  scrubElement(element);
 
   // 3. Logic: Blacklist Neutralization
   // Replaces forbidden elements with <span> while preserving attributes and children.
-  if (policy.blacklistedTags.includes(tag)) {
-    const span = DOM.createElement('span');
+  if (BLACKLISTED_TAGS.has(tag)) {
+    const span = docCreateElement?.call(document, 'span') as HTMLSpanElement;
     // Simplified attribute mirroring.
-    for (const attribute of DOM.getAttributes(element)) {
-      DOM.setAttribute(span, attribute.name, attribute.value);
+    for (const attribute of getAttributes(element)) {
+      elSetAttribute?.call(span, attribute.name, attribute.value);
     }
-    scrubElement(span, policy);
+    scrubElement(span);
 
     // Security: Recursive Style Protection
-    if (tag === 'style' && Guard.isDangerousCss(DOM.getTextContent(element) ?? '')) {
-      DOM.setTextContent(span, '/* blocked */');
+    if (
+      tag === 'style' &&
+      Guard.isDangerousCss((nodeTextContent?.get?.call(element) as string | null) ?? '')
+    ) {
+      nodeTextContent?.set?.call(span, '/* blocked */');
     } else {
-      let child = DOM.getFirstChild(element);
+      let child = nodeFirstChildGet?.call(element) as Node | null;
       while (child) {
-        DOM.appendChild(span, child);
-        child = DOM.getFirstChild(element);
+        nodeAppendChild?.call(span, child);
+        child = nodeFirstChildGet?.call(element) as Node | null;
       }
     }
 
-    return DOM.replaceNode(element, span) ? span : element;
+    return replaceNode(element, span) ? span : element;
   }
 
   return element;
@@ -551,18 +451,22 @@ function processNode(node: Node, policy: SanitizationPolicy): Node {
  * @internal
  * Logic: DOM Tree Traversal using native TreeWalker.
  */
-function walkTree(root: Node, policy: SanitizationPolicy): void {
+function walkTree(root: Node): void {
   // Use native TreeWalker for efficient, non-recursive traversal.
-  const walker = DOM.createTreeWalker(root, NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT);
+  const walker = docCreateTreeWalker?.call(
+    document,
+    root,
+    NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
+  ) as TreeWalker;
 
   let node: Node | null = root;
   while (node) {
-    const nextNode = DOM.nextNode(walker);
-    processNode(node, policy);
+    const nextNode = (walkerNextNode?.call(walker) as Node | null) ?? null;
+    processNode(node);
 
     // Template content must be handled separately as they are inert fragments.
-    if (DOM.getNodeType(node) === Node.ELEMENT_NODE && DOM.getLocalName(node) === 'template') {
-      walkTree(DOM.getTemplateContent(node as HTMLTemplateElement), policy);
+    if (getNodeType(node) === Node.ELEMENT_NODE && getLocalName(node as Element) === 'template') {
+      walkTree(templateContentGet?.call(node) as DocumentFragment);
     }
     node = nextNode;
   }
@@ -576,7 +480,7 @@ export const sanitizeCache: Pick<typeof defaultPolicyCache, 'clear' | 'has' | 's
   defaultPolicyCache;
 
 /**
- * Sanitizes an HTML string based on a security policy.
+ * Sanitizes an HTML string based on the default security policy.
  *
  * When to use:
  * - Mandatory before injecting untrusted content via `atomHtml` or jQuery's `html()`.
@@ -587,7 +491,6 @@ export const sanitizeCache: Pick<typeof defaultPolicyCache, 'clear' | 'has' | 's
  * ensuring that active scripts are never executed during the process.
  *
  * @param html The raw HTML string to be sanitized.
- * @param policy The policy defining safe/unsafe elements. Defaults to `DEFAULT_POLICY`.
  *
  * @returns A safe HTML string with dangerous elements neutralized and attributes scrubbed.
  *
@@ -595,18 +498,14 @@ export const sanitizeCache: Pick<typeof defaultPolicyCache, 'clear' | 'has' | 's
  * const safeHtml = sanitizeHtml('<img src=x onerror=alert(1)>');
  * // Returns: '<img src="x" data-unsafe-attr="onerror">'
  */
-export function sanitizeHtml(
-  html: string | null | undefined,
-  policy: SanitizationPolicy = DEFAULT_POLICY
-): string {
+export function sanitizeHtml(html: string | null | undefined): string {
   if (!html) return '';
   const rawHtml = String(html);
-  if (policy !== DEFAULT_POLICY) return _sanitize(rawHtml, policy);
 
   const cached = defaultPolicyCache.get(rawHtml);
   if (cached !== undefined) return cached;
 
-  const sanitized = _sanitize(rawHtml, policy);
+  const sanitized = _sanitize(rawHtml);
   if (defaultPolicyCache.size >= SANITIZE_CACHE_LIMIT && !defaultPolicyCache.has(rawHtml)) {
     const oldestKey = defaultPolicyCache.keys().next().value;
     if (oldestKey !== undefined) defaultPolicyCache.delete(oldestKey);
@@ -622,13 +521,15 @@ export function sanitizeHtml(
  * - Performing ad-hoc validation on individual attributes (e.g., in a custom `attr` binding).
  * - Early rejection of malicious URIs before they reach the DOM.
  */
-export const isDangerousUrl = (
-  attr: string,
-  urlValue: string,
-  policy: SanitizationPolicy = DEFAULT_POLICY
-): boolean => {
+export const isDangerousUrl = (attr: string, urlValue: string): boolean => {
   const key = attr.toLowerCase();
-  return (key === 'srcdoc' || policy.urlAttributes.includes(key)) && Guard.isDangerousUri(urlValue);
+  if (key === 'srcset') {
+    return urlValue.split(',').some((part) => {
+      const parsed = parseSrcsetPart(part);
+      return parsed !== null && Guard.isDangerousUri(parsed[0]);
+    });
+  }
+  return (key === 'srcdoc' || URL_ATTRIBUTES.has(key)) && Guard.isDangerousUri(urlValue);
 };
 
 /**

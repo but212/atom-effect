@@ -189,7 +189,7 @@ Onboarding and usage patterns: `packages/jquery/docs/`.
 
 #### Unified Binding — `.atomBind(bindings)`
 
-Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `show`, `hide`, `value`, `checked`, `form`, `on`:
+Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `show`, `hide`, `val`, `checked`, `on`:
 
 - **Task-based loop**: Pre-compiles bindings into a task array before iterating the collection, avoiding key enumeration inside the DOM loop.
 - **Monomorphic strategy**: Resolves read/write strategy (e.g. `multipleSelect`) at construction, avoiding feature-detection branches on the reactive path.
@@ -219,13 +219,7 @@ Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `sh
 | :--- | :--- |
 | `.atomVal(atom, options?)` | Two-way sync for `<input>`, `<textarea>`, `<select>` (`<select multiple>` via `string[]`). IME-stable, preserves cursor/focus. Options: `debounce`, `format`, `parse`, `equal`. |
 | `.atomChecked(atom)` | Two-way sync for checkbox/radio; radio groups sync peers sharing `name` via scoped root/form queries. |
-| `.atomForm(atom \| atom[], options?)` | Two-way form sync by `name`. Multi-atom: reads merged view across all sources; writes mutate only the current owner (last source defining the path, else first source). Supports nested dot-paths, dynamic inputs (`MutationObserver`), native Constraint Validation (`setCustomValidity`), `debounce`, `event`, `parse`, `format`, `equal`, `transform`, `onChange`, `validation`. Empty source array throws. |
 | `.atomOn(event, handler)` | Lifecycle-aware delegation; handlers run in `batch()` and auto-unbind on teardown. |
-
-- **Multi-atom trade-off**: Binding snapshots the source list (not values). Because field reads observe every source, any source write re-runs the field effect; DOM writes still skip when the value is unchanged.
-- **Field ownership**: Input requires the current form and field name at both dispatch and debounced commit; stale results after ownership changes are discarded. Observed native removals outside the auto-cleanup root that detach an external control from its bound form release only the form binding. Patched `.detach()` preserves bindings across refreshes whether removing the control, its form, or a form container; while ownerless in that state, model-to-control updates continue but input does not update the model. Controls explicitly unbound via `.atomUnbind()` stay unbound until form owner or field name changes, or the caller reconciles/rebinds the form.
-- **Cross-root form moves**: Call `refreshFormBinding(form)` after inserting a detached form into an unobserved shadow root, or when a shadow host containing a bound form connects inside an unobserved shadow root (external controls may gain a form owner without mutating the form's own root). Preserves active bindings, reconciles current controls, observes future changes; no-op if unbound.
-- **Validation teardown**: Unbinding stops reactive validation immediately. Non-validatable controls (`fieldset`, `output`, `object`) never receive reactive validators. Eligible controls clear matching binding-owned custom errors synchronously (re-entrant custom setters apply pending work after the outer setter returns using the current binding). Disabled/readonly/barred controls defer cleanup until a `MutationObserver` delivery where they become eligible; teardown never alters eligibility, so synchronous `checkValidity()` right after enabling may still see the old error. A new validation binding or a successful external call through the binding's wrapped `setCustomValidity` cancels deferred cleanup. If the wrapper is replaced, ownership tracking resumes on the next reactive write; if unwrappable or bypassed via a saved setter, cleanup preserves differing messages but cannot distinguish identical ones.
 
 #### Components & Lifecycle Hooks
 
@@ -271,7 +265,7 @@ Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `sh
 
 #### `BindingRegistry`
 
-- **WeakMap storage** (`nodeStateMap`): Maps DOM elements to active `EffectObject`s; GC reclaims externally removed elements.
+- **WeakMap storage** (`nodeStates`): Maps DOM elements to active `EffectObject`s; GC reclaims externally removed elements.
 - **Static snapshotting & early exit**: Bound elements carry `_aes-bound` / `_aes-has-shadow`; teardown checks via `getElementsByClassName` (O(1) index) to skip `querySelectorAll` on clean trees.
 - **Owned cleanup cancellation**: Owners can idempotently unregister their cleanup task before teardown without removing a newer manager for the same target.
 

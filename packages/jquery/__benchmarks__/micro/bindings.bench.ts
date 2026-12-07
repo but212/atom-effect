@@ -154,16 +154,6 @@ describe('Bindings: Two-way & Unified', () => {
         })
       ),
       bench(
-        'DOM → atom: input value (trigger 100 events)',
-        withContainer(($container) => {
-          const source = $.atom('initial');
-          const $input = $('<input type="text">').appendTo($container).atomVal(source);
-          for (let i = 0; i < 100; i++) {
-            $input.val(`typed-${i}`).trigger('input');
-          }
-        })
-      ),
-      bench(
         'checkbox toggle (100 elements x 100 toggles)',
         withContainer(($container) => {
           const checked = $.atom(false);
@@ -270,97 +260,53 @@ describe('Bindings: Two-way & Unified', () => {
   });
 });
 
-interface ProfileData {
-  name: string;
-  email: string;
-  notifications: boolean;
-  preferences: {
-    theme: string;
-    newsletter: boolean;
-  };
-}
-
-describe('Bindings: Form (atomForm)', () => {
-  const getInitialProfile = (): ProfileData => ({
-    name: 'Alice',
-    email: 'alice@example.com',
-    notifications: true,
-    preferences: { theme: 'dark', newsletter: false },
-  });
-
-  const profileUpdates: ProfileData[] = Array.from({ length: 50 }, (_, i) => ({
-    name: `Name-${i}`,
-    email: `email-${i}@example.com`,
-    notifications: i % 2 === 0,
-    preferences: { theme: i % 2 === 0 ? 'light' : 'dark', newsletter: i % 2 !== 0 },
-  }));
-
-  const createFormHtml = (): string => `
-    <form>
-      <input type="text" name="name" />
-      <input type="email" name="email" />
-      <input type="checkbox" name="notifications" />
-      <select name="preferences.theme">
-        <option value="light">Light</option>
-        <option value="dark">Dark</option>
-      </select>
-      <input type="checkbox" name="preferences.newsletter" />
-    </form>
-  `;
-
-  test('atomForm comparison', async ({ bench }) => {
+describe('Input Bindings: Event Propagation', () => {
+  test('input bindings event propagation comparison', async ({ bench }) => {
     await bench.compare(
       bench(
-        'atomForm initial setup x 10 forms',
+        'Standard input event propagation (100 events)',
         withContainer(($container) => {
-          const profile = $.atom<ProfileData>(getInitialProfile());
-          for (let i = 0; i < 10; i++) {
-            $(createFormHtml()).appendTo($container).atomForm(profile);
+          const state = $.atom('initial');
+          const inputEl = $('<input type="text">')
+            .appendTo($container)
+            .atomVal(state)[0] as HTMLInputElement;
+
+          for (let i = 0; i < 100; i++) {
+            inputEl.value = `char-${i}`;
+            inputEl.dispatchEvent(new Event('input', { bubbles: true }));
           }
         })
       ),
       bench(
-        'atomForm update via state (10 forms x 50 updates)',
+        'IME Composition input overhead (50 composition cycles)',
         withContainer(($container) => {
-          const profile = $.atom<ProfileData>(getInitialProfile());
-          for (let i = 0; i < 10; i++) {
-            $(createFormHtml()).appendTo($container).atomForm(profile);
-          }
-          for (const value of profileUpdates) {
-            profile.value = value;
-          }
-        })
-      ),
-      bench(
-        'atomForm update via DOM trigger (10 forms x 50 events)',
-        withContainer(($container) => {
-          const profile = $.atom<ProfileData>(getInitialProfile());
-          const inputs: JQuery[] = [];
-          for (let i = 0; i < 10; i++) {
-            inputs.push(
-              $(createFormHtml()).appendTo($container).atomForm(profile).find('input[name="name"]')
-            );
-          }
+          const state = $.atom('initial');
+          const inputEl = $('<input type="text">')
+            .appendTo($container)
+            .atomVal(state)[0] as HTMLInputElement;
+
           for (let i = 0; i < 50; i++) {
-            const nextVal = `Typed-${i}`;
-            for (let j = 0; j < 10; j++) {
-              inputs[j]?.val(nextVal).trigger('input');
-            }
+            inputEl.dispatchEvent(new CompositionEvent('compositionstart', { bubbles: true }));
+            inputEl.value = `comp-${i}`;
+            inputEl.dispatchEvent(new Event('input', { bubbles: true }));
+            inputEl.dispatchEvent(
+              new CompositionEvent('compositionend', { bubbles: true, data: `comp-${i}` })
+            );
+            inputEl.dispatchEvent(new Event('input', { bubbles: true }));
           }
         })
       ),
       bench(
-        'atomForm setup with validation hooks x 10 forms',
+        'Checkbox change event propagation (100 changes)',
         withContainer(($container) => {
-          const profile = $.atom<ProfileData>(getInitialProfile());
-          const validationRules = {
-            name: (value: unknown) => (value ? true : 'Name is required'),
-            email: (value: unknown) => (String(value).includes('@') ? true : 'Invalid email'),
-          };
-          for (let i = 0; i < 10; i++) {
-            $(createFormHtml())
-              .appendTo($container)
-              .atomForm(profile, { validation: validationRules });
+          const state = $.atom(false);
+          const checkboxEl = $('<input type="checkbox">')
+            .appendTo($container)
+            .atomChecked(state)[0] as HTMLInputElement;
+
+          for (let i = 0; i < 100; i++) {
+            checkboxEl.checked = !state.value;
+            checkboxEl.dispatchEvent(new Event('change', { bubbles: true }));
           }
         })
       ),
@@ -370,46 +316,22 @@ describe('Bindings: Form (atomForm)', () => {
 });
 
 describe('Effect Factory: Binding Initialization', () => {
-  test('synchronous binding initialization comparison', async ({ bench }) => {
-    await bench.compare(
-      bench(
-        'Single reactive binding setup (atomText x 100)',
-        withContainer(($container) => {
-          const value = $.atom('text');
-          for (let i = 0; i < 100; i++) {
-            $('<span></span>').appendTo($container).atomText(value);
-          }
-        })
-      ),
-      bench(
-        'Map reactive binding setup (atomClass with 5 keys x 20 elements)',
-        withContainer(($container) => {
-          const classMap = {
-            'cls-a': $.atom(true),
-            'cls-b': $.atom(false),
-            'cls-c': $.atom(true),
-            'cls-d': $.atom(false),
-            'cls-e': $.atom(true),
-          };
-          for (let i = 0; i < 20; i++) {
-            $('<div></div>').appendTo($container).atomClass(classMap);
-          }
-        })
-      ),
-      bench(
-        'Synchronous path updates (10 elements x 50 updates)',
-        withContainer(($container) => {
-          const value = $.atom('sync-value');
-          for (let i = 0; i < 10; i++) {
-            $('<span></span>').appendTo($container).atomText(value);
-          }
-          for (let i = 0; i < 50; i++) {
-            value.value = `sync-${i}`;
-          }
-        })
-      ),
-      microBenchOptions
-    );
+  test('map reactive binding setup', async ({ bench }) => {
+    await bench(
+      'Map reactive binding setup (atomClass with 5 keys x 20 elements)',
+      withContainer(($container) => {
+        const classMap = {
+          'cls-a': $.atom(true),
+          'cls-b': $.atom(false),
+          'cls-c': $.atom(true),
+          'cls-d': $.atom(false),
+          'cls-e': $.atom(true),
+        };
+        for (let i = 0; i < 20; i++) {
+          $('<div></div>').appendTo($container).atomClass(classMap);
+        }
+      })
+    ).run(microBenchOptions);
   });
 
   test('asynchronous path updates', async ({ bench }) => {

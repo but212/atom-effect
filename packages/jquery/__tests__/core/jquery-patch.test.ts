@@ -154,12 +154,12 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
       }
     });
 
-    it('preserves form bindings on .detach() after native removal when a named control clobbers parentNode', async () => {
+    it('preserves bindings on .detach() after native removal when a named control clobbers parentNode', async () => {
       const form = document.body.appendChild(document.createElement('form'));
       const input = form.appendChild(document.createElement('input'));
       input.name = 'parentNode';
-      const model = $.atom({ parentNode: 'initial' });
-      $(form).atomForm(model);
+      const model = $.atom('initial');
+      $(input).atomVal(model);
       await $.nextTick();
 
       disablejQueryOverrides();
@@ -175,7 +175,7 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
         await Promise.resolve();
         expect(model.subscriberCount()).toBe(1);
 
-        model.value = { parentNode: 'updated' };
+        model.value = 'updated';
         await $.nextTick();
         expect(input.value).toBe('updated');
 
@@ -184,7 +184,7 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
         await Promise.resolve();
         expect(model.subscriberCount()).toBe(0);
       } finally {
-        $(form).atomUnbind();
+        $(input).atomUnbind();
         disablejQueryOverrides();
         $.fn.detach = originalDetach;
         enablejQueryOverrides();

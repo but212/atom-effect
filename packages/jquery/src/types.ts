@@ -130,14 +130,6 @@ export interface BindingOptions<T = unknown, TText = unknown> {
   val?: WritableAtom<T> | [atom: WritableAtom<T>, options?: ValOptions<T> | null | undefined];
   /** Two-way binding for checkbox and radio checked states. */
   checked?: WritableAtom<boolean>;
-  /** Orchestrates two-way bindings for an entire form element. */
-  form?:
-    | WritableAtom<T extends object ? T : unknown>
-    | WritableAtom<unknown>[]
-    | [
-        atom: WritableAtom<T extends object ? T : unknown> | WritableAtom<unknown>[],
-        options?: FormOptions<T extends object ? T : unknown> | null | undefined,
-      ];
   /** Registers event listeners with automatic lifecycle management. */
   on?: Record<string, (event: JQuery.Event) => void>;
 }
@@ -201,16 +193,6 @@ export interface ValOptions<T> {
   format?: (v: T) => string;
   /** Function for custom value equality checks. */
   equal?: EqualFn<T>;
-}
-
-/** Options for orchestrating form-wide reactive synchronization. */
-export interface FormOptions<T> extends ValOptions<T> {
-  /** Function to transform field values based on their object path before synchronization. */
-  transform?: (path: string, value: unknown) => unknown;
-  /** Callback triggered whenever any field in the form changes. */
-  onChange?: (path: string, value: unknown) => void;
-  /** Reactive validation schema mapping paths to validators. */
-  validation?: Record<string, (fieldValue: unknown) => string | boolean>;
 }
 
 /** Definition for a mountable component that manages its own reactive lifecycle. */

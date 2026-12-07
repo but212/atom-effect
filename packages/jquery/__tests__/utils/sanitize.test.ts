@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import $ from '@/index';
-import {
-  isDangerousCssValue,
-  type SanitizationPolicy,
-  sanitizeCache,
-  sanitizeHtml,
-} from '@/utils/sanitize';
+import { isDangerousCssValue, isDangerousUrl, sanitizeCache, sanitizeHtml } from '@/utils/sanitize';
 
 // ─── Security Test Kit ───────────────────────────────────────────────────────
 
@@ -360,19 +355,6 @@ describe('Atom-Effect: Security Specification', () => {
       expect(sanitizeHtml('')).toBe('');
     });
 
-    it('should sanitizeHtml with custom policy', () => {
-      const customPolicy: SanitizationPolicy = {
-        urlAttributes: ['src'],
-        blacklistedTags: ['script'],
-      };
-      const html =
-        '<iframe src="javascript:alert(1)"></iframe><a href="javascript:alert(2)"></a><script>alert(3)</script>';
-      const result = sanitizeHtml(html, customPolicy);
-      expect(result).toContain('<iframe src="data-unsafe-protocol:"></iframe>');
-      expect(result).toContain('<a></a>');
-      expect(result).toContain('<span>alert(3)</span>');
-    });
-
     it('should handle SVG sensitive SMIL/animation attributes', async () => {
       const payload1 =
         '<animate attributeName="onmouseover" from="javascript:alert(1)" to="safe" />';
@@ -405,21 +387,70 @@ describe('Atom-Effect: Security Specification', () => {
       const resultSpaced = await TestKit.sanitize(payloadSpaced);
       expect(resultSpaced).toContain('data-unsafe-css:');
     });
+
+    it('should not crash on __proto__ or bypass isDangerousContent on constructor attributes', () => {
+      sanitizeCache.clear();
+      expect(sanitizeHtml('<div __proto__="x">ok</div>')).toBe('<div __proto__="x">ok</div>');
+
+      const constructorResult = sanitizeHtml('<div constructor="javascript:alert(1)">ok</div>');
+      expect(constructorResult).toBe('<div>ok</div>');
+      expect(constructorResult).not.toContain('javascript');
+    });
+
+    it('should validate srcset candidate URLs in isDangerousUrl', () => {
+      expect(isDangerousUrl('srcset', 'javascript:alert(1) 1x')).toBe(true);
+      expect(isDangerousUrl('srcset', 'safe.png 1x, javascript:alert(1) 2x')).toBe(true);
+      expect(
+        isDangerousUrl('SRCSET', '  safe.png 1x , data:text/html,<script>1</script> 2x ')
+      ).toBe(true);
+      expect(isDangerousUrl('srcset', 'safe.png 1x, https://example.com/a.png 2x')).toBe(false);
+    });
+
+    it('should fail closed when required native DOM operations are unavailable', async () => {
+      const globalRecord = globalThis as Record<string, unknown>;
+      const originalTreeWalker = Object.getOwnPropertyDescriptor(globalRecord, 'TreeWalker');
+      const originalDocument = Object.getOwnPropertyDescriptor(globalRecord, 'Document');
+      const loadFreshSanitize = (tag: string) =>
+        import(
+          /* @vite-ignore */ new URL(`../../src/utils/sanitize.ts?${tag}`, import.meta.url).href
+        ) as Promise<typeof import('@/utils/sanitize')>;
+
+      try {
+        Object.defineProperty(globalRecord, 'TreeWalker', {
+          configurable: true,
+          value: undefined,
+        });
+        const withoutWalker = await loadFreshSanitize('no-walker');
+        const payload = '<script>alert(1)</script><img src=x onerror=alert(1)>';
+        expect(() => withoutWalker.sanitizeHtml(payload)).toThrow(TypeError);
+        expect(withoutWalker.sanitizeCache.has(payload)).toBe(false);
+
+        if (originalTreeWalker) {
+          Object.defineProperty(globalRecord, 'TreeWalker', originalTreeWalker);
+        }
+        Object.defineProperty(globalRecord, 'Document', {
+          configurable: true,
+          value: undefined,
+        });
+        const withoutDocument = await loadFreshSanitize('no-document');
+        expect(() => withoutDocument.sanitizeHtml('<p>Hello</p>')).toThrow(TypeError);
+        expect(withoutDocument.sanitizeCache.has('<p>Hello</p>')).toBe(false);
+      } finally {
+        if (originalTreeWalker) {
+          Object.defineProperty(globalRecord, 'TreeWalker', originalTreeWalker);
+        } else {
+          Reflect.deleteProperty(globalRecord, 'TreeWalker');
+        }
+        if (originalDocument) {
+          Object.defineProperty(globalRecord, 'Document', originalDocument);
+        } else {
+          Reflect.deleteProperty(globalRecord, 'Document');
+        }
+      }
+    });
   });
 
   describe('sanitizeCache FIFO eviction strategy', () => {
-    it('keeps custom policies separate from the default cache', () => {
-      sanitizeCache.clear();
-      const html = '<b>text</b>';
-      const customPolicy: SanitizationPolicy = { urlAttributes: [], blacklistedTags: ['b'] };
-
-      expect(sanitizeHtml(html, customPolicy)).toBe('<span>text</span>');
-      expect(sanitizeCache.has(html)).toBe(false);
-      expect(sanitizeHtml(html)).toBe(html);
-      expect(sanitizeHtml(html, customPolicy)).toBe('<span>text</span>');
-      expect(sanitizeHtml(html)).toBe(html);
-    });
-
     it('evicts the oldest insertion even if it was recently read', () => {
       // Clear cache first to have a clean state
       sanitizeCache.clear();

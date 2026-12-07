@@ -13,18 +13,96 @@
 import { effect, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
 import { registry } from '@/core/registry';
-import type { ListKeyFn, ListOptions, ReadonlyAtom } from '@/types';
+import type { ListKey, ListKeyFn, ListOptions, ReadonlyAtom } from '@/types';
 import { atomEachElement } from '@/utils';
-import {
-  createListContext,
-  disposeContext,
-  type ListContext,
-  removeNode,
-  resolveEventTarget,
-} from './context';
 import { buildIndices } from './diff';
-import { handleEmpty, placeItems, renderItems } from './dom';
-import type { EventBinding } from './types';
+import {
+  cleanupNodes,
+  commitRemoval,
+  handleEmpty,
+  type ListContext,
+  placeItems,
+  removeNode,
+  renderItems,
+} from './dom';
+
+export { commitRemoval, type ListContext, removeNode };
+
+interface EventBinding<T = unknown> {
+  type: string;
+  selector: string;
+  callback: (this: Element, item: T, index: number, e: JQuery.TriggeredEvent) => void;
+}
+
+export function createListContext<T>(
+  $container: JQuery,
+  onRemove: (($element: JQuery) => Promise<void> | void) | undefined
+): ListContext<T> {
+  return {
+    snapshots: [],
+    removingNodes: new Set<Node[]>(),
+    keyToIndex: new Map<ListKey, number>(),
+    $emptyElement: null,
+    reactiveEffect: undefined,
+    $container,
+    onRemove,
+  };
+}
+
+function getIndex<T>(listContext: ListContext<T>, key: string): number | undefined {
+  const index = listContext.keyToIndex.get(key);
+  if (index !== undefined) return index;
+  const numericKey = Number(key);
+  return Number.isNaN(numericKey) ? undefined : listContext.keyToIndex.get(numericKey);
+}
+
+/** Resolves the nearest active list item's DOM element, its index, and the corresponding item. */
+export function resolveEventTarget<T>(
+  listContext: ListContext<T>,
+  startingElement: Element,
+  container: Element
+): { target: Element; index: number; item: T } | null {
+  let currentElement: Element | null = startingElement;
+  while (currentElement && currentElement !== container) {
+    const rawKey = currentElement.getAttribute('data-atom-key');
+    if (rawKey !== null) {
+      const index = getIndex(listContext, rawKey);
+      if (index !== undefined) {
+        const snapshot = listContext.snapshots[index];
+        if (snapshot) {
+          return { target: currentElement, index, item: snapshot.item };
+        }
+      }
+    }
+    currentElement = currentElement.parentElement;
+  }
+  return null;
+}
+
+/** Full cleanup of state and DOM references. */
+function disposeContext<T>(listContext: ListContext<T>): void {
+  listContext.reactiveEffect?.dispose();
+
+  const nodes = new Set<Node[]>();
+  for (const snapshot of listContext.snapshots) {
+    if (snapshot.node) nodes.add(snapshot.node);
+  }
+  for (const pending of listContext.removingNodes) nodes.add(pending);
+
+  for (const itemNodes of nodes) {
+    cleanupNodes(itemNodes);
+    for (const node of itemNodes) {
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }
+  }
+
+  listContext.removingNodes.clear();
+  listContext.snapshots = [];
+  listContext.keyToIndex.clear();
+  listContext.$emptyElement?.remove();
+  listContext.$emptyElement = null;
+  listContext.$container.off('.atomList');
+}
 
 /** Stores the active list context for cleanup and replacement. */
 const instances = new WeakMap<Element, ListContext<unknown>>();
@@ -103,7 +181,6 @@ export function applyListBinding<T>(
         update,
         isEqual
       );
-      ctx.keyToIndex = diff.keyToIndex;
 
       const fragment = renderItems(diff, options, isInitial);
 
@@ -122,13 +199,18 @@ export function applyListBinding<T>(
       }
       placeItems(ctx, diff, element, options, fragment);
 
-      // Snapshot current state for the next O(N) diff cycle.
+      // Snapshot current state and dense key-to-snapshot indices for the next O(N) diff cycle.
       ctx.snapshots = [];
+      const snapshotKeyToIndex = new Map<ListKey, number>();
       for (const slot of diff.slots) {
         if (slot?.nodes) {
+          if (!snapshotKeyToIndex.has(slot.key)) {
+            snapshotKeyToIndex.set(slot.key, ctx.snapshots.length);
+          }
           ctx.snapshots.push({ key: slot.key, item: slot.item, node: slot.nodes });
         }
       }
+      ctx.keyToIndex = snapshotKeyToIndex;
     });
   });
 

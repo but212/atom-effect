@@ -36,6 +36,35 @@ describe('Input Bindings (Two-way)', () => {
       expect($element.val()).toBe('25.0'); // Should NOT be formatted back to "V:25" while focused
     });
 
+    it.each(['open', 'closed'] as const)(
+      'preserves focus-time text and selection in a %s shadow root',
+      async (mode) => {
+        const $host = appendToBody('<div>');
+        const root = $host.get(0)?.attachShadow({ mode });
+        const input = document.createElement('input');
+        root?.append(input);
+        const value = $.atom(0);
+        $(input).atomVal(value, { parse: Number, format: (number) => number.toFixed(2) });
+
+        input.focus();
+        input.value = '1';
+        input.dispatchEvent(new Event('input'));
+        await $.nextTick();
+        expect(value.value).toBe(1);
+        expect(input.value).toBe('1');
+
+        input.setSelectionRange(0, 0);
+        value.value = 2;
+        await $.nextTick();
+        expect(input.value).toBe('2.00');
+        expect(input.selectionStart).toBe(0);
+
+        input.value = '2';
+        input.blur();
+        expect(input.value).toBe('2.00');
+      }
+    );
+
     it('should clear debounce timer on blur', async () => {
       vi.useFakeTimers();
       const val = $.atom('init');

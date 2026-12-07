@@ -79,7 +79,7 @@ $('h1').atomText(message);
 
 ### 2. Form Inputs (Two-Way)
 
-Use `.atomVal()`, `.atomChecked()`, and `.atomForm()` for inputs. These synchronize the UI to the state _and_ the state to the UI.
+Use `.atomVal()` and `.atomChecked()` for inputs. These synchronize the UI to the state _and_ the state to the UI.
 
 ```javascript
 const username = $.atom('');

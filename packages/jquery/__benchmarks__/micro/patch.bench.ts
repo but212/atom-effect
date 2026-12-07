@@ -36,13 +36,18 @@ describe('Patch: jQuery method overrides overhead', () => {
     },
   ];
 
+  let currentPatch: boolean | undefined;
+
   test('patch comparison', async ({ bench }) => {
     await bench.compare(
       ...cases.map(({ name, patch, html, benchmarkAction }) =>
         bench(
           name,
           withContainer(($container) => {
-            initAEJ({ patch, autoCleanup: false });
+            if (currentPatch !== patch) {
+              currentPatch = patch;
+              initAEJ({ patch, autoCleanup: false });
+            }
             benchmarkAction($(html ? '<div></div>' : '<span></span>').appendTo($container));
           })
         )

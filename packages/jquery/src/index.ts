@@ -10,14 +10,22 @@
  * while maintaining strict memory safety through MutationObserver-based
  * automatic cleanup.
  */
+import {
+  atom,
+  batch,
+  computed,
+  effect,
+  isAtom,
+  isPromise,
+  aeNextTick as nextTick,
+} from '@but212/atom-effect';
 import $ from 'jquery';
 
-import '@/core/namespace';
 import '@/bindings/chainable';
 import '@/bindings/list';
-import '@/bindings/mount';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
 import type { AEJConfig } from '@/types';
+import { debug } from '@/utils/debug';
 
 // Ships the `JQuery`/`JQueryStatic` augmentations in the emitted declarations.
 export type {} from './global';
@@ -78,7 +86,6 @@ $(() => {
   if (!currentWindow.AEJ_NO_AUTO_INIT) initAEJ();
 });
 
-export { refreshFormBinding } from '@/bindings/form';
 export { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
 export { disableAutoCleanup, enableAutoCleanup } from '@/core/registry';
 
@@ -109,7 +116,17 @@ export function cleanup(element: Element | JQuery): void {
   }
 }
 
-$.extend({ initAEJ });
+$.extend({
+  atom,
+  computed,
+  effect,
+  batch,
+  isAtom,
+  isPromise,
+  nextTick,
+  debug,
+  initAEJ,
+});
 
 export type {
   ComputedAtom,

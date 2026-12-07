@@ -10,53 +10,398 @@
  * of reactive synchronization and automated lifecycle management.
  */
 
+import { batch, effect, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
-import { bindForm } from '@/bindings/form';
+import { createInputBinding } from '@/bindings/input-binding';
+import { SYSTEM_BINDING, SYSTEM_SECURITY } from '@/constants';
 import {
-  bindAttr,
-  bindChecked,
-  bindClass,
-  bindCss,
-  bindHtml,
-  bindOn,
-  bindProp,
-  bindText,
-  bindVal,
-  bindVisibility,
-} from '@/bindings/unified';
-import { SYSTEM_BINDING } from '@/constants';
-import { registerBatchedEffects, withBatchCollection } from '@/core/effect-factory';
+  registerBatchedEffects,
+  registerMapEffect,
+  registerReactiveEffect,
+  withBatchCollection,
+} from '@/core/effect-factory';
+import { markInternal } from '@/core/jquery-patch';
 import { registry } from '@/core/registry';
 import type {
   AsyncReactiveValue,
   BindingOptions,
+  ComponentFn,
   CssValue,
-  FormOptions,
+  PrimitiveValue,
+  ReactiveValue,
   ValOptions,
   WritableAtom,
 } from '@/types';
 import { atomEachElement } from '@/utils';
-
 import { debug } from '@/utils/debug';
+import { isDangerousCssValue, isDangerousUrl, sanitizeHtml } from '@/utils/sanitize';
+
+function toKebab(inputString: string): string {
+  return inputString.replace(/[A-Z]/g, (matchedLetter) => `-${matchedLetter.toLowerCase()}`);
+}
 
 /**
- * Logic: Argument Normalization
- * Standardizes jQuery-style overloads (key-value pair or mapping object) into
- * a consistent Record for downstream binding operations.
- *
- * @param keyOrMap A property name string or a mapping object.
- * @param bindingValue The reactive value (required if `keyOrMap` is a string).
+ * Filters unsafe keys from a binding map, returning a fresh null-prototype snapshot.
  * @internal
  */
-function resolveArgs<V>(
-  keyOrMap: string | Record<string, V>,
-  bindingValue: V | undefined
-): Record<string, V> | null {
-  return typeof keyOrMap === 'string'
-    ? bindingValue === undefined
-      ? null
-      : { [keyOrMap]: bindingValue }
-    : keyOrMap || null;
+function filterSafeMap<T>(map: Record<string, T>, isProperty: boolean): Record<string, T> {
+  const safeMap: Record<string, T> = Object.create(null);
+
+  for (const [name, value] of Object.entries(map)) {
+    const lowerCaseName = name.toLowerCase();
+
+    if (lowerCaseName.startsWith('on')) {
+      debug.warn(SYSTEM_BINDING.PREFIX, SYSTEM_SECURITY.ERRORS.BLOCKED_EVENT_HANDLER(name));
+      continue;
+    }
+    if (
+      lowerCaseName === 'srcdoc' ||
+      (isProperty && (SYSTEM_SECURITY.DANGEROUS_PROPS as readonly string[]).includes(name))
+    ) {
+      debug.warn(SYSTEM_BINDING.PREFIX, SYSTEM_SECURITY.ERRORS.BLOCKED_PROP(name));
+      continue;
+    }
+
+    safeMap[name] = value;
+  }
+
+  return safeMap;
+}
+
+function toInspectableString(value: unknown): string | null {
+  if (typeof value === 'string') return value;
+  if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  ) {
+    return null;
+  }
+  try {
+    return String(value);
+  } catch {
+    return null;
+  }
+}
+
+function bindText<T = unknown>(
+  element: HTMLElement,
+  value: AsyncReactiveValue<T>,
+  formatter?: (value: T) => string
+): void {
+  registerReactiveEffect(
+    element,
+    value,
+    (rawValue) => {
+      const textContent = formatter ? formatter(rawValue) : String(rawValue ?? '');
+      if (element.textContent !== textContent) {
+        element.textContent = textContent;
+      }
+    },
+    'text'
+  );
+}
+
+function bindHtml(element: HTMLElement, value: AsyncReactiveValue<string>): void {
+  let prevHtml: string | null = null;
+
+  registerReactiveEffect(
+    element,
+    value,
+    (rawHtml) => {
+      const sanitized = sanitizeHtml(rawHtml);
+      if (prevHtml !== sanitized) {
+        registry.cleanupDescendants(element);
+        element.innerHTML = sanitized;
+        prevHtml = sanitized;
+      }
+    },
+    'html'
+  );
+}
+
+function bindClass(
+  element: HTMLElement,
+  classMap: Record<string, AsyncReactiveValue<boolean>>
+): void {
+  const tokensMap = new Map<string, string[]>();
+
+  for (const key in classMap) {
+    if (Object.hasOwn(classMap, key)) {
+      tokensMap.set(key, key.trim().split(/\s+/).filter(Boolean));
+    }
+  }
+
+  registerMapEffect(
+    element,
+    classMap,
+    (states) => {
+      const activeTokens = new Set<string>();
+      for (const key in states) {
+        if (Object.hasOwn(states, key) && states[key]) {
+          const tokens = tokensMap.get(key);
+          if (tokens) {
+            for (let i = 0; i < tokens.length; i++) {
+              const token = tokens[i];
+              if (token !== undefined) activeTokens.add(token);
+            }
+          }
+        }
+      }
+
+      for (const tokens of tokensMap.values()) {
+        for (let i = 0, tokensLength = tokens.length; i < tokensLength; i++) {
+          const token = tokens[i];
+          if (token !== undefined) {
+            element.classList.toggle(token, activeTokens.has(token));
+          }
+        }
+      }
+    },
+    'class'
+  );
+}
+
+function bindCss(element: HTMLElement, cssMap: Record<string, CssValue>): void {
+  const { style } = element;
+  const reactiveMap: Record<string, ReactiveValue<unknown>> = {};
+  const descriptors: { property: string; kebab: string; unit: string }[] = [];
+  const previousStyles = new Map<string, string>();
+
+  for (const [property, value] of Object.entries(cssMap)) {
+    const [source, unit] = Array.isArray(value) ? value : [value, ''];
+    reactiveMap[property] = source;
+    descriptors.push({ property, kebab: toKebab(property), unit });
+  }
+
+  registerMapEffect(
+    element,
+    reactiveMap,
+    (states) => {
+      for (const desc of descriptors) {
+        const value = states[desc.property];
+        const cssValueString = desc.unit ? `${value}${desc.unit}` : String(value);
+
+        if (previousStyles.get(desc.property) !== cssValueString) {
+          if (!isDangerousCssValue(cssValueString)) {
+            style.setProperty(desc.kebab, cssValueString);
+          }
+          previousStyles.set(desc.property, cssValueString);
+        }
+      }
+    },
+    'css'
+  );
+}
+
+function bindAttr(
+  element: HTMLElement,
+  attrMap: Record<string, AsyncReactiveValue<PrimitiveValue>>
+): void {
+  const safeMap = filterSafeMap(attrMap, false);
+  const previousAttributes: Record<string, string | null> = Object.create(null);
+  const descriptors = Object.keys(safeMap).map((name) => {
+    previousAttributes[name] = element.getAttribute(name);
+    return { name, isAria: name.toLowerCase().startsWith('aria-') };
+  });
+
+  registerMapEffect(
+    element,
+    safeMap,
+    (states) => {
+      for (const { name, isAria } of descriptors) {
+        const value = states[name];
+        let attributeValue: string | null = null;
+        if (value !== null && value !== undefined) {
+          if (typeof value === 'boolean') {
+            attributeValue = value ? (isAria ? 'true' : name) : isAria ? 'false' : null;
+          } else {
+            attributeValue = String(value);
+          }
+        }
+
+        if (attributeValue !== null) {
+          if (isDangerousUrl(name, attributeValue)) {
+            debug.warn(SYSTEM_BINDING.PREFIX, SYSTEM_SECURITY.ERRORS.BLOCKED_PROTOCOL(name));
+            continue;
+          }
+          if (name.toLowerCase() === 'style' && isDangerousCssValue(attributeValue)) {
+            debug.warn(SYSTEM_BINDING.PREFIX, SYSTEM_SECURITY.ERRORS.BLOCKED_PROP(name));
+            continue;
+          }
+        }
+
+        if (previousAttributes[name] !== attributeValue) {
+          if (attributeValue === null) {
+            element.removeAttribute(name);
+          } else {
+            element.setAttribute(name, attributeValue);
+          }
+          previousAttributes[name] = attributeValue;
+        }
+      }
+    },
+    'attr'
+  );
+}
+
+function bindProp(
+  element: HTMLElement,
+  propMap: Record<string, AsyncReactiveValue<unknown>>
+): void {
+  const safeMap = filterSafeMap(propMap, true);
+  const previousValues: Record<string, unknown> = Object.create(null);
+  const propNames = Object.keys(safeMap);
+
+  registerMapEffect(
+    element,
+    safeMap,
+    (states) => {
+      for (const name of propNames) {
+        const value = states[name];
+        if (previousValues[name] === value) continue;
+
+        const inspectable = toInspectableString(value);
+        if (inspectable !== null) {
+          if (isDangerousUrl(name, inspectable)) {
+            debug.warn(SYSTEM_BINDING.PREFIX, SYSTEM_SECURITY.ERRORS.BLOCKED_PROTOCOL(name));
+            continue;
+          }
+          if (name === 'style' && isDangerousCssValue(inspectable)) {
+            debug.warn(SYSTEM_BINDING.PREFIX, SYSTEM_SECURITY.ERRORS.BLOCKED_PROP(name));
+            continue;
+          }
+        }
+
+        Reflect.set(element, name, value);
+        previousValues[name] = value;
+      }
+    },
+    'prop'
+  );
+}
+
+function bindVisibility(
+  element: HTMLElement,
+  condition: AsyncReactiveValue<boolean>,
+  invert: boolean
+): void {
+  const $element = $(element);
+  registerReactiveEffect(
+    element,
+    condition,
+    (conditionValue) => {
+      const isVisible = invert !== !!conditionValue;
+      $element.toggle(isVisible);
+    },
+    invert ? 'hide' : 'show'
+  );
+}
+
+function bindVal<T>(
+  element: HTMLElement,
+  atom: WritableAtom<T>,
+  options: ValOptions<T> = {}
+): void {
+  const binding = createInputBinding(element, atom, options);
+  if (!binding) return;
+  const unregister = registry.onCleanup(element, binding.dispose);
+  const rollback = () => {
+    try {
+      unregister();
+    } finally {
+      binding.dispose();
+    }
+  };
+  try {
+    binding.start(rollback);
+  } catch (error) {
+    rollback();
+    throw error;
+  }
+}
+
+function syncRadios(radioElement: HTMLInputElement): void {
+  if (radioElement.type === 'radio' && radioElement.name) {
+    const root = radioElement.form || radioElement.getRootNode();
+    const safeName = radioElement.name.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
+    if (root instanceof Document || root instanceof DocumentFragment || root instanceof Element) {
+      const group = root.querySelectorAll(`input[type="radio"][name="${safeName}"]`);
+      for (let i = 0; i < group.length; i++) {
+        const element = group[i];
+        if (element && element !== radioElement) {
+          $(element).trigger('change.atomRadioSync');
+        }
+      }
+    }
+  }
+}
+
+function bindChecked(element: HTMLElement, atom: WritableAtom<boolean>): void {
+  if (!(element instanceof HTMLInputElement)) {
+    debug.warn(SYSTEM_BINDING.PREFIX, 'atomChecked called on non-input element');
+    return;
+  }
+
+  const $element = $(element);
+
+  const onChange = () => {
+    if (atom.peek() !== element.checked) {
+      atom.value = element.checked;
+      syncRadios(element);
+    }
+  };
+  markInternal(onChange);
+
+  $element.on('change.atomRadioSync', onChange);
+  registry.onCleanup(element, () => {
+    $element.off('change.atomRadioSync', onChange);
+  });
+
+  registry.trackEffect(
+    element,
+    effect(() => {
+      const isChecked = !!atom.value;
+      untracked(() => {
+        if (element.checked !== isChecked) {
+          element.checked = isChecked;
+          debug.domUpdated(SYSTEM_BINDING.PREFIX, element, 'checked', isChecked);
+          if (isChecked) syncRadios(element);
+        }
+      });
+    })
+  );
+}
+
+/**
+ * Binds a single event listener or an event map to an element.
+ *
+ * @internal
+ */
+export function bindOn(
+  element: HTMLElement,
+  event: string,
+  handler: ((event: JQuery.TriggeredEvent) => void) | false
+): void;
+export function bindOn(element: HTMLElement, eventMap: NonNullable<BindingOptions['on']>): void;
+export function bindOn(
+  element: HTMLElement,
+  eventOrMap: string | NonNullable<BindingOptions['on']>,
+  handler?: ((event: JQuery.TriggeredEvent) => void) | false
+): void {
+  const $element = $(element);
+  if (typeof eventOrMap === 'string') {
+    if (!handler && handler !== false) return;
+    // Own the false handler's identity and keep it stable if jQuery patches change.
+    const listener = handler === false ? () => false : handler;
+    if (handler === false) markInternal(listener);
+    $element.on(eventOrMap, listener);
+    registry.onCleanup(element, () => $element.off(eventOrMap, listener));
+  } else {
+    $element.on(eventOrMap);
+    registry.onCleanup(element, () => $element.off(eventOrMap));
+  }
 }
 
 /**
@@ -128,7 +473,12 @@ function createChainableMethod<V>(
   ): JQuery {
     const resolvedValue =
       transformValue && value !== undefined ? transformValue(value, extra) : value;
-    const map = resolveArgs(keyOrMap, resolvedValue);
+    const map =
+      typeof keyOrMap === 'string'
+        ? resolvedValue === undefined
+          ? null
+          : { [keyOrMap]: resolvedValue }
+        : keyOrMap || null;
     if (!map) {
       debug.warn(SYSTEM_BINDING.PREFIX, errorMessage);
       return this;
@@ -157,10 +507,7 @@ function createChainableMethod<V>(
  * $('.tab').atomClass('active', activeAtom);
  * ```
  */
-$.fn.atomClass = createChainableMethod(
-  bindClass,
-  SYSTEM_BINDING.ERRORS.MISSING_CONDITION('atomClass')
-);
+$.fn.atomClass = createChainableMethod(bindClass, '[atomClass] condition required.');
 
 /**
  * Binds HTML attributes to reactive sources.
@@ -278,38 +625,6 @@ $.fn.atomChecked = function (atom: WritableAtom<boolean>): JQuery {
 };
 
 /**
- * Orchestrates two-way binding for an entire form element.
- *
- * When to use:
- * - Recommended for synchronizing complex data models with HTML forms.
- *
- * Logic: Field Mapping
- * Maps form fields (via `name` attributes) to nested properties within a
- * reactive object atom using structural lenses.
- *
- * @param atom The writable atom containing the form's data model.
- * @param options Configuration for validation or submission handling.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('form').atomForm(userProfileAtom);
- * ```
- */
-$.fn.atomForm = function <T extends object>(
-  atom: WritableAtom<T> | WritableAtom<unknown>[],
-  options: FormOptions<T> = {}
-): JQuery {
-  return atomEachElement(this, (element) => {
-    if (element instanceof HTMLFormElement) {
-      bindForm(element, atom, options);
-    } else {
-      debug.warn(SYSTEM_BINDING.PREFIX, 'Skipping non-Form element for atomForm');
-    }
-  });
-};
-
-/**
  * Binds a reactive event listener to elements.
  *
  * @param event The name of the DOM event.
@@ -334,17 +649,20 @@ function unpack<T, O>(unpackedValue: T | [T, O]): [T, O?] {
   return [unpackedValue as T];
 }
 
+type BinderEntry = readonly [
+  keyof BindingOptions,
+  (element: HTMLElement, options: BindingOptions) => void,
+];
+
 /**
  * Logic: Binding Order
  * Single source of truth for which `atomBind` option keys exist and the deterministic order in
- * which they are applied.
+ * which they are applied. Effect-based binders flush before imperative binders so two-way controls
+ * observe rendered DOM state and reentrant teardown cleans up all bindings cleanly.
  *
  * @internal
  */
-const BINDERS: readonly (readonly [
-  keyof BindingOptions,
-  (element: HTMLElement, options: BindingOptions) => void,
-])[] = [
+const EFFECT_BINDERS: readonly BinderEntry[] = [
   [
     'text',
     (element, options) => {
@@ -362,6 +680,9 @@ const BINDERS: readonly (readonly [
   ['prop', (element, options) => bindProp(element, options.prop as never)],
   ['show', (element, options) => bindVisibility(element, options.show as never, false)],
   ['hide', (element, options) => bindVisibility(element, options.hide as never, true)],
+];
+
+const IMPERATIVE_BINDERS: readonly BinderEntry[] = [
   [
     'val',
     (element, options) => {
@@ -373,19 +694,10 @@ const BINDERS: readonly (readonly [
     },
   ],
   ['checked', (element, options) => bindChecked(element, options.checked as never)],
-  [
-    'form',
-    (element, options) => {
-      if (!(element instanceof HTMLFormElement)) return;
-      const [atomOrArr, formOptions] = unpack(options.form as unknown) as [
-        WritableAtom<object> | WritableAtom<unknown>[],
-        FormOptions<unknown>?,
-      ];
-      bindForm(element, atomOrArr, formOptions);
-    },
-  ],
   ['on', (element, options) => bindOn(element, options.on as never)],
 ];
+
+const BINDERS: readonly BinderEntry[] = [...EFFECT_BINDERS, ...IMPERATIVE_BINDERS];
 
 /**
  * A unified entry point for declaring multiple reactive bindings in a single call.
@@ -415,14 +727,18 @@ $.fn.atomBind = function <T, TText>(this: JQuery, options: BindingOptions<T, TTe
   if (!BINDERS.some(([key]) => bindingOptions[key] !== undefined)) return this;
 
   return atomEachElement(this, (element) => {
-    const tasks = withBatchCollection(() => {
-      for (const [key, bind] of BINDERS) {
+    const tasks = withBatchCollection(element, () => {
+      for (const [key, bind] of EFFECT_BINDERS) {
         if (bindingOptions[key] !== undefined) bind(element, bindingOptions);
       }
     });
 
     if (tasks.length > 0) {
       registerBatchedEffects(element, tasks);
+    }
+
+    for (const [key, bind] of IMPERATIVE_BINDERS) {
+      if (bindingOptions[key] !== undefined) bind(element, bindingOptions);
     }
   });
 };
@@ -442,5 +758,31 @@ $.fn.atomBind = function <T, TText>(this: JQuery, options: BindingOptions<T, TTe
  * ```
  */
 $.fn.atomUnbind = function (this: JQuery): JQuery {
-  return atomEachElement(this, (element) => registry.cleanupTree(element, 'unbind'));
+  return atomEachElement(this, (element) => registry.cleanupTree(element));
+};
+
+/** Shared read-only default props to prevent cross-element mutation across collections. */
+const EMPTY_PROPS = Object.freeze({});
+
+/**
+ * Initializes and mounts a reactive UI component onto a jQuery collection.
+ */
+$.fn.atomMount = function <P>(this: JQuery, component: ComponentFn<P>, props?: P): JQuery {
+  const resolvedProps = props ?? (EMPTY_PROPS as P);
+  return atomEachElement(this, (element) => {
+    registry.cleanupTree(element);
+
+    const mountResult = untracked(() => batch(() => component($(element), resolvedProps)));
+    const teardown = typeof mountResult === 'function' ? mountResult : mountResult?.unmount;
+    if (teardown) {
+      registry.setTeardown(element, teardown);
+    }
+  });
+};
+
+/**
+ * Explicitly triggers unmounting and resource cleanup for elements in the collection.
+ */
+$.fn.atomUnmount = function (this: JQuery): JQuery {
+  return atomEachElement(this, (element) => registry.cleanupTree(element));
 };

@@ -4,7 +4,7 @@
 
 import { describe, test } from 'vitest';
 import $ from '../../dist';
-import { microBenchOptions, withContainer } from '../utils/setup';
+import { buildDeepTree, microBenchOptions, withContainer } from '../utils/setup';
 
 interface CounterProps {
   initialCount: number;
@@ -34,7 +34,7 @@ describe('Mounting: Component Lifecycle', () => {
         })
       ),
       bench(
-        'atomMount replacement (10 elements x 10 re-mounts)',
+        'atomMount replacement (1 element x 100 re-mounts)',
         withContainer(($container) => {
           const $element = $('<div></div>').appendTo($container);
           for (let i = 0; i < 100; i++) {
@@ -60,17 +60,7 @@ describe('Mounting: Component Lifecycle', () => {
         withContainer(($container) => {
           const containerEl = $container[0];
           if (!containerEl) return;
-          // Build tree
-          let currentLevel: HTMLElement[] = [containerEl];
-          for (let depth = 0; depth < 4; depth++) {
-            const nextLevel: HTMLElement[] = [];
-            for (const parent of currentLevel) {
-              for (let breadth = 0; breadth < 3; breadth++) {
-                nextLevel.push(parent.appendChild(document.createElement('div')));
-              }
-            }
-            currentLevel = nextLevel;
-          }
+          buildDeepTree(containerEl, 4, 3);
 
           $container
             .find('div')
