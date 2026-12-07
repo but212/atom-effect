@@ -44,7 +44,7 @@ export type Result<T, E = Error> = Ok<T> | Err<E>;
  * Pre-allocated success result for void operations.
  * Optimization: Shared instance reduces allocation overhead for common 'return Result.ok()' calls.
  */
-const voidSuccessResult: Result<unknown, never> = Object.freeze({
+const voidSuccessResult: Ok<undefined> = Object.freeze({
   ok: true,
   value: undefined,
   error: undefined,
@@ -66,6 +66,54 @@ function ensureError(error: unknown): Error {
 }
 
 /**
+ * Creates a successful Result.
+ *
+ * When to use:
+ * - When returning a successful value from a fallible operation.
+ *
+ * @remarks
+ * If the provided value is `undefined` (or omitted), it will reuse the pre-allocated internal
+ * `voidSuccessResult` singleton to avoid unnecessary memory allocations.
+ *
+ * @param successValue The value to wrap in Ok.
+ * @returns An Ok Result wrapping the value.
+ *
+ * @example
+ * const res = Result.ok(42);
+ */
+function ok(): Ok<void>;
+function ok<T, E = never>(successValue: T): Ok<T>;
+function ok<T>(successValue?: T): Ok<T> {
+  return successValue === undefined
+    ? (voidSuccessResult as Ok<T>)
+    : {
+        ok: true,
+        value: successValue,
+        error: undefined,
+      };
+}
+
+/**
+ * Creates a failed Result.
+ *
+ * When to use:
+ * - When returning an error from a fallible operation.
+ *
+ * @param failureError The error value to wrap in Err.
+ * @returns An Err Result wrapping the error.
+ *
+ * @example
+ * const res = Result.err(new Error("failed"));
+ */
+function err<_T = never, E = Error>(failureError: E): Err<E> {
+  return {
+    ok: false,
+    value: undefined,
+    error: failureError,
+  };
+}
+
+/**
  * Utilities for creating and consuming Result types.
  *
  * When to use:
@@ -73,49 +121,8 @@ function ensureError(error: unknown): Error {
  * - When mapping, chaining, or matching over success and failure outcomes.
  */
 export const Result = {
-  /**
-   * Creates a successful Result.
-   *
-   * When to use:
-   * - When returning a successful value from a fallible operation.
-   *
-   * @remarks
-   * If the provided value is `undefined`, it will reuse the pre-allocated internal `voidSuccessResult`
-   * singleton to avoid unnecessary memory allocations.
-   *
-   * @param successValue The value to wrap in Ok.
-   * @returns An Ok Result wrapping the value.
-   *
-   * @example
-   * const res = Result.ok(42);
-   */
-  ok: <T, E = never>(successValue: T): Result<T, E> =>
-    successValue === undefined
-      ? (voidSuccessResult as Result<T, E>)
-      : ({
-          ok: true,
-          value: successValue,
-          error: undefined,
-        } as Result<T, E>),
-
-  /**
-   * Creates a failed Result.
-   *
-   * When to use:
-   * - When returning an error from a fallible operation.
-   *
-   * @param failureError The error value to wrap in Err.
-   * @returns An Err Result wrapping the error.
-   *
-   * @example
-   * const res = Result.err(new Error("failed"));
-   */
-  err: <T = never, E = Error>(failureError: E): Result<T, E> =>
-    ({
-      ok: false,
-      value: undefined,
-      error: failureError,
-    }) as Result<T, E>,
+  ok,
+  err,
 
   /**
    * Type guard to check if a Result contains an error (Err).
@@ -156,9 +163,9 @@ export const Result = {
    */
   tryCatch: <T>(operationCallback: () => T): Result<T, Error> => {
     try {
-      return Result.ok<T>(operationCallback());
+      return ok<T>(operationCallback());
     } catch (caughtError) {
-      return Result.err(ensureError(caughtError));
+      return err(ensureError(caughtError));
     }
   },
 };

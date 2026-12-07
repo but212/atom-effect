@@ -4,8 +4,33 @@ export {
   Result,
 } from '@/result';
 export { SlotBuffer } from '@/slot-buffer';
-export * from '@/type-guard';
 export * from '@/types';
+
+/**
+ * Determines whether a value is a Promise or a Thenable.
+ *
+ * When to use:
+ * - When you need to handle potentially asynchronous values from third-party
+ *   libraries that might not use native Promises.
+ *
+ * Logic:
+ * - Implements a tiered detection strategy. It prioritizes native `Promise`
+ *   performance via `instanceof` before falling back to duck-typed thenable
+ *   identification for Promises/A+ compatibility.
+ *
+ * @example
+ * if (isPromise(value)) {
+ *   value.then(result => console.log(result));
+ * }
+ */
+export function isPromise<T = unknown>(value: unknown): value is PromiseLike<T> {
+  return (
+    value instanceof Promise ||
+    (value !== null &&
+      (typeof value === 'object' || typeof value === 'function') &&
+      typeof (value as { then?: unknown }).then === 'function')
+  );
+}
 
 /**
  * Performs a shallow equality comparison between two values.
@@ -15,8 +40,8 @@ export * from '@/types';
  * and signed zero distinctions (`+0` vs `-0`).
  *
  * Optimization: Performance
- * Implements early exits for identity matches and key length mismatches
- * to minimize iteration overhead in hot paths like reactive diffing.
+ * Implements early exits for identity matches and counts keys on `b` directly
+ * without allocating a second keys array.
  */
 export function shallowEqual(a: unknown, b: unknown): boolean {
   if (Object.is(a, b)) return true;
@@ -28,7 +53,14 @@ export function shallowEqual(a: unknown, b: unknown): boolean {
   const objA = a as Record<string, unknown>;
   const objB = b as Record<string, unknown>;
   const keysA = Object.keys(objA);
-  if (keysA.length !== Object.keys(objB).length) {
+
+  let keysBCount = 0;
+  for (const key in objB) {
+    if (Object.hasOwn(objB, key) && ++keysBCount > keysA.length) {
+      return false;
+    }
+  }
+  if (keysBCount !== keysA.length) {
     return false;
   }
 
