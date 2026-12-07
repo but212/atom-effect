@@ -23,6 +23,8 @@ import { AtomError, wrapError } from '@/utils';
 export const trackingContext: { current: DependencySubscriber | null } = { current: null };
 
 function runWithSubscriber<T>(subscriber: DependencySubscriber | null, callback: () => T): T {
+  // Optimization: Skip save/restore if already in the target context.
+  if (trackingContext.current === subscriber) return callback();
   const previous = trackingContext.current;
   trackingContext.current = subscriber;
   try {
@@ -38,8 +40,6 @@ function runWithSubscriber<T>(subscriber: DependencySubscriber | null, callback:
  * @internal
  */
 export function runInTrackingContext<T>(subscriber: DependencySubscriber, callback: () => T): T {
-  // Optimization: Skip save/restore if already in the target context.
-  if (trackingContext.current === subscriber) return callback();
   return runWithSubscriber(subscriber, callback);
 }
 
@@ -67,7 +67,6 @@ export function runInTrackingContext<T>(subscriber: DependencySubscriber, callba
  * ```
  */
 export function untracked<T>(callback: () => T): T {
-  if (trackingContext.current === null) return callback();
   return runWithSubscriber(null, callback);
 }
 

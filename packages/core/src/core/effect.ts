@@ -17,20 +17,18 @@ import {
   BRAND,
   BrandFlags,
   DEBUG_CONFIG,
-  EPOCH_CONSTANTS,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
   SCHEDULER_CONFIG,
+  UNINITIALIZED_EPOCH,
 } from '@/constants';
 import { runInTrackingContext } from '@/core/base';
 import type { Dependency, EffectFunction, EffectObject, EffectOptions, Subscriber } from '@/types';
-import { debug, EffectError, wrapError } from '@/utils';
+import { debug, EffectError, invokeErrorHandler, wrapError } from '@/utils';
 import { isPromise } from '@/utils/type-guards';
 import { AggregateExecutionLimitError, runInFlushScope, scheduler } from './scheduler';
 import { ReactiveTracker } from './tracker';
-
-const EMPTY_EFFECT: EffectFunction = () => undefined;
 
 class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   /** @internal */
@@ -42,14 +40,14 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   #trackSessionId = 0;
   #cleanupCallback: (() => void) | null = null;
 
-  #effectCallback: EffectFunction;
+  #effectCallback: EffectFunction | null;
   #onErrorCallback: ((error: unknown) => void) | null;
   #notifyCallback: () => void;
 
   #maxExecutionsPerFlushLimit: number;
   #maxExecutionsPerSecondLimit: number;
   #flushIterationCount = 0;
-  #lastFlushEpoch = EPOCH_CONSTANTS.UNINITIALIZED;
+  #lastFlushEpoch = UNINITIALIZED_EPOCH;
   #windowExecutionCount = 0;
   #windowStartTimestampMs = 0;
   #totalExecutionCount = 0;
@@ -122,7 +120,8 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
    */
   execute(force = false): Result<void, Error> {
     const flags = this.flags;
-    if ((flags & (FLAGS.DISPOSED | FLAGS.EFFECT_EXECUTING)) !== 0) {
+    const effectCallback = this.#effectCallback;
+    if ((flags & (FLAGS.DISPOSED | FLAGS.EFFECT_EXECUTING)) !== 0 || !effectCallback) {
       return Result.ok(undefined);
     }
 
@@ -141,7 +140,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
     this.startTracking();
 
     try {
-      const executionResult = runInTrackingContext(this, this.#effectCallback);
+      const executionResult = runInTrackingContext(this, effectCallback);
       this.truncateDepsFrom(this._trackCount);
       this.#handleResult(executionResult, sessionId);
     } catch (executionError) {
@@ -224,7 +223,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   }
 
   #releaseCallbacks(): void {
-    this.#effectCallback = EMPTY_EFFECT;
+    this.#effectCallback = null;
     this.#onErrorCallback = null;
   }
 
@@ -279,13 +278,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   ): void {
     const wrappedError = wrapError(executionError, EffectError, message);
     console.error(wrappedError);
-    if (this.#onErrorCallback) {
-      try {
-        this.#onErrorCallback(wrappedError);
-      } catch (error) {
-        console.error(ERROR_MESSAGES.CALLBACK_ERROR_IN_ERROR_HANDLER, error);
-      }
-    }
+    invokeErrorHandler(this.#onErrorCallback, wrappedError);
   }
 }
 

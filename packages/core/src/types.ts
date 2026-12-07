@@ -20,7 +20,7 @@ export type DependencyId = number;
  * Represents an object identifiable by a process-local DependencyId, typically used in debugging/diagnostics.
  * @internal
  */
-export type IdentifiableNode = object & { id: DependencyId };
+export type IdentifiableNode = object & { id: DependencyId; readonly [BRAND]?: number };
 
 /**
  * Interface for objects requiring explicit resource release.

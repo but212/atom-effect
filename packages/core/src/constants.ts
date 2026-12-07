@@ -117,19 +117,6 @@ export const LOG_PREFIX = '[atom-effect]';
 
 /**
  * @internal
- * Role: Standardized prefix for development-only diagnostic console warnings.
- */
-export const DEBUG_PREFIX = '[Atom Effect]';
-
-/**
- * @internal
- * Why: `Object.is` is preferred over `===` because it handles `NaN` and `+0/-0`
- * correctly, preventing infinite recursion or unnecessary updates on edge cases.
- */
-export const DEFAULT_EQUAL = Object.is;
-
-/**
- * @internal
  * Why: V8 represents 31-bit signed integers directly in registers (SMI) on
  * 64-bit systems, avoiding heap allocation and boxing. Ideal for epoch counters.
  */
@@ -148,20 +135,9 @@ export const DEBUG_CONFIG = {
 
 /**
  * @internal
- * Constraint: Limits lens property generation to prevent stack overflow.
- * Protects the path resolver against circular or excessively deep hierarchies.
+ * Logic: Initial value for epoch-based dependency staleness tracking.
  */
-export const LENS_CONFIG = {
-  MAX_PATH_DEPTH: 8,
-} as const;
-
-/**
- * @internal
- * Logic: Initial values for epoch-based dependency staleness tracking.
- */
-export const EPOCH_CONSTANTS = {
-  UNINITIALIZED: -1,
-} satisfies Record<string, number>;
+export const UNINITIALIZED_EPOCH = -1;
 
 /**
  * A boolean flag indicating whether the library is running in a development environment.
@@ -230,7 +206,6 @@ export const FLAGS = {
  * using a single bitwise comparison instead of branching multiple checks.
  */
 export const STATE_MASKS = {
-  ASYNC_MASK: FLAGS.ASYNC_MASK,
   CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
   LIFECYCLE_MASK: FLAGS.ASYNC_MASK | FLAGS.DIRTY,
 } as const;
@@ -308,5 +283,6 @@ export const ERROR_MESSAGES = {
 /**
  * A unique identity required to distinguish between an intentional
  * 'undefined' value and a property that has not been initialized.
+ * @internal
  */
-export const NO_DEFAULT_VALUE = Symbol('AtomEffect.NoDefaultValue');
+export const UNSET = Symbol('AtomEffect.Unset');

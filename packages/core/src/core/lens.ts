@@ -12,14 +12,7 @@
  */
 
 import { type SlotBuffer, shallowEqual } from '@but212/atom-effect-utils';
-import {
-  BRAND,
-  BrandFlags,
-  DEFAULT_EQUAL,
-  EPOCH_CONSTANTS,
-  ERROR_MESSAGES,
-  FLAGS,
-} from '@/constants';
+import { BRAND, BrandFlags, ERROR_MESSAGES, FLAGS, UNINITIALIZED_EPOCH } from '@/constants';
 import { nodeNotifySubscribers, nodeSubscribe } from '@/core/base';
 import type {
   DependencyId,
@@ -44,31 +37,19 @@ import { batch } from './scheduler';
  * @internal
  */
 abstract class BaseLens<T = unknown> implements ReactiveNode<T> {
-  flags: number;
+  flags = 0;
   version = 0;
-  _lastSeenEpoch: number = EPOCH_CONSTANTS.UNINITIALIZED;
+  _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
   readonly id: DependencyId = generateId();
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
   #previousValue: T | undefined;
 
-  constructor(initialFlags: number = 0) {
-    this.flags = initialFlags;
-  }
+  readonly isComputed = false;
+  readonly isRejected = false;
+  readonly hasError = false;
 
   get isDisposed(): boolean {
     return (this.flags & FLAGS.DISPOSED) !== 0;
-  }
-
-  get isComputed(): boolean {
-    return false;
-  }
-
-  get isRejected(): boolean {
-    return false;
-  }
-
-  get hasError(): boolean {
-    return false;
   }
 
   subscriberCount(): number {
@@ -141,7 +122,7 @@ class LensImpl<T extends object, P extends string>
   }
 
   get value(): PathValue<T, P> {
-    return this.#getValue(this.#root.value);
+    return getPathValue(this.#root.value, this.#parts);
   }
 
   set value(newValue: PathValue<T, P>) {
@@ -157,14 +138,14 @@ class LensImpl<T extends object, P extends string>
   }
 
   peek(): PathValue<T, P> {
-    return this.#getValue(this.#root.peek());
+    return getPathValue(this.#root.peek(), this.#parts);
   }
 
   protected _equals(
     nextValue: PathValue<T, P>,
     previousValue: PathValue<T, P> | undefined
   ): boolean {
-    return DEFAULT_EQUAL(nextValue, previousValue);
+    return Object.is(nextValue, previousValue);
   }
 
   protected _attach(onSourceChange: () => void): void {
@@ -175,10 +156,6 @@ class LensImpl<T extends object, P extends string>
     const unsubscribeCallback = this.#sharedUnsubscribeCallback;
     this.#sharedUnsubscribeCallback = null;
     unsubscribeCallback?.();
-  }
-
-  #getValue(source: T): PathValue<T, P> {
-    return getPathValue(source, this.#parts);
   }
 
   get _root() {

@@ -19,8 +19,7 @@ import type {
   DependencySubscriber,
   SubscriberTarget,
 } from '@/types';
-import { generateId, nextSmi } from '@/utils';
-import { debug } from '@/utils/debug';
+import { debug, generateId, isSystemError, nextSmi } from '@/utils';
 import { trackingContext, untracked } from './base';
 
 let trackingSessionEpoch = 0;
@@ -135,15 +134,7 @@ export abstract class ReactiveTracker implements DependencySubscriber {
 
     if (!this._hasComputedDeps) return;
 
-    let hasComputedDeps = false;
-    for (let i = 0, len = slots.length; i < len; i++) {
-      const link = slots.at(i);
-      if (link?.node.isComputed) {
-        hasComputedDeps = true;
-        break;
-      }
-    }
-    this._hasComputedDeps = hasComputedDeps;
+    this._hasComputedDeps = slots.some((link) => link.node.isComputed);
   }
 
   /**
@@ -170,11 +161,7 @@ export abstract class ReactiveTracker implements DependencySubscriber {
           }
         } catch (error) {
           debug.trackEvaluationFailure(dependency.id);
-          if (
-            error instanceof RangeError ||
-            error instanceof ReferenceError ||
-            error instanceof SyntaxError
-          ) {
+          if (isSystemError(error)) {
             throw error;
           }
           return true;

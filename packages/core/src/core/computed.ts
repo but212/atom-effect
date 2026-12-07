@@ -17,12 +17,12 @@ import {
   AsyncState,
   BRAND,
   BrandFlags,
-  DEFAULT_EQUAL,
   EMPTY_ERROR_ARRAY,
-  EPOCH_CONSTANTS,
   ERROR_MESSAGES,
   FLAGS,
   STATE_MASKS,
+  UNINITIALIZED_EPOCH,
+  UNSET,
 } from '@/constants';
 import {
   nodeNotifySubscribers,
@@ -44,29 +44,14 @@ import type {
 import {
   ComputedError,
   debug,
+  invokeErrorHandler,
+  isSystemError,
   mergeAtomValues,
-  NO_DEFAULT_VALUE,
   nextSmi,
   wrapError,
 } from '@/utils';
 import { isPromise } from '@/utils/type-guards';
 import { ReactiveTracker } from './tracker';
-
-/**
- * Logic: Re-computation Heuristics
- * Validates whether a node requires re-evaluation based on its state flags
- * and the recursive dirty state of its dependency buffer.
- * @internal
- */
-function shouldRecompute(flags: number, tracker: ReactiveTracker): boolean {
-  const asyncState = flags & STATE_MASKS.ASYNC_MASK;
-  return (
-    (flags & (FLAGS.FORCE_COMPUTE | FLAGS.DIRTY)) !== 0 ||
-    asyncState === FLAGS.IDLE ||
-    tracker.isDepsDirty(true) ||
-    (asyncState === FLAGS.RESOLVED && tracker._depSlots.size === 0)
-  );
-}
 
 /**
  * Role: Implementation of a derived reactive value.
@@ -85,7 +70,7 @@ class ComputedAtomImpl<T>
   // Logic: Engine-exposed state (Public fields for monomorphic performance)
   public flags: number = FLAGS.DIRTY | FLAGS.IDLE;
   public version: number = 0;
-  public _lastSeenEpoch: number = EPOCH_CONSTANTS.UNINITIALIZED;
+  public _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
   public readonly isComputed = true;
   public _error: Error | null = null;
 
@@ -99,8 +84,8 @@ class ComputedAtomImpl<T>
 
   #value: T;
   #isEqual: (a: T, b: T) => boolean;
-  #computationCallback: () => T | Promise<T>;
-  #defaultValue: T | typeof NO_DEFAULT_VALUE;
+  #computationCallback: (() => T | Promise<T>) | null;
+  #defaultValue: T | typeof UNSET;
   #onErrorCallback: ((error: Error) => void) | null;
 
   constructor(computation: () => T | Promise<T>, options: ComputedOptions<T> = {}) {
@@ -108,9 +93,9 @@ class ComputedAtomImpl<T>
 
     this.#value = undefined as T;
 
-    this.#isEqual = options.equal ?? DEFAULT_EQUAL;
+    this.#isEqual = options.equal ?? Object.is;
     this.#computationCallback = computation;
-    this.#defaultValue = 'defaultValue' in options ? (options.defaultValue as T) : NO_DEFAULT_VALUE;
+    this.#defaultValue = 'defaultValue' in options ? (options.defaultValue as T) : UNSET;
     this.#onErrorCallback = options.onError ?? null;
 
     debug.attachDebugInfo(this, 'computed', this.id, options.name);
@@ -128,7 +113,7 @@ class ComputedAtomImpl<T>
   }
   get isRejected(): boolean {
     trackingContext.current?.addDependency(this);
-    return (this.flags & STATE_MASKS.ASYNC_MASK) === FLAGS.REJECTED;
+    return (this.flags & FLAGS.ASYNC_MASK) === FLAGS.REJECTED;
   }
 
   /**
@@ -155,7 +140,7 @@ class ComputedAtomImpl<T>
     }
 
     const flags = this.flags;
-    if ((flags & STATE_MASKS.ASYNC_MASK) === FLAGS.REJECTED && (flags & FLAGS.DIRTY) === 0) {
+    if ((flags & FLAGS.ASYNC_MASK) === FLAGS.REJECTED && (flags & FLAGS.DIRTY) === 0) {
       return this.#getFallbackOrError(this._error as Error);
     }
 
@@ -165,7 +150,14 @@ class ComputedAtomImpl<T>
 
     this.flags = flags | FLAGS.CHECKING_DIRTY;
     try {
-      if (shouldRecompute(this.flags, this)) {
+      const currentFlags = this.flags;
+      const asyncState = currentFlags & FLAGS.ASYNC_MASK;
+      if (
+        (currentFlags & (FLAGS.FORCE_COMPUTE | FLAGS.DIRTY)) !== 0 ||
+        asyncState === FLAGS.IDLE ||
+        this.isDepsDirty(true) ||
+        (asyncState === FLAGS.RESOLVED && this._depSlots.size === 0)
+      ) {
         this.#recompute();
       } else {
         this.flags &= ~FLAGS.DIRTY;
@@ -175,7 +167,7 @@ class ComputedAtomImpl<T>
     }
 
     const nextFlags = this.flags;
-    const asyncState = nextFlags & STATE_MASKS.ASYNC_MASK;
+    const asyncState = nextFlags & FLAGS.ASYNC_MASK;
     if (asyncState === FLAGS.RESOLVED) return this.#value;
 
     if (asyncState === FLAGS.REJECTED) {
@@ -188,7 +180,7 @@ class ComputedAtomImpl<T>
   }
 
   #getFallbackOrError(error: Error): T {
-    if (this.#defaultValue !== NO_DEFAULT_VALUE) {
+    if (this.#defaultValue !== UNSET) {
       return this.#defaultValue;
     }
     throw error;
@@ -201,11 +193,7 @@ class ComputedAtomImpl<T>
    */
   #isStable(): boolean {
     const STABLE_MASK =
-      STATE_MASKS.ASYNC_MASK |
-      FLAGS.DIRTY |
-      FLAGS.FORCE_COMPUTE |
-      FLAGS.DISPOSED |
-      FLAGS.RECOMPUTING;
+      FLAGS.ASYNC_MASK | FLAGS.DIRTY | FLAGS.FORCE_COMPUTE | FLAGS.DISPOSED | FLAGS.RECOMPUTING;
     return (this.flags & STABLE_MASK) === FLAGS.RESOLVED;
   }
   /**
@@ -221,7 +209,7 @@ class ComputedAtomImpl<T>
    */
   get state(): AsyncStateType {
     trackingContext.current?.addDependency(this);
-    const asyncState = this.flags & STATE_MASKS.ASYNC_MASK;
+    const asyncState = this.flags & FLAGS.ASYNC_MASK;
     if (asyncState === FLAGS.RESOLVED) return AsyncState.RESOLVED;
     if (asyncState === FLAGS.PENDING) return AsyncState.PENDING;
     if (asyncState === FLAGS.REJECTED) return AsyncState.REJECTED;
@@ -266,12 +254,12 @@ class ComputedAtomImpl<T>
 
   get isPending(): boolean {
     trackingContext.current?.addDependency(this);
-    return (this.flags & STATE_MASKS.ASYNC_MASK) === FLAGS.PENDING;
+    return (this.flags & FLAGS.ASYNC_MASK) === FLAGS.PENDING;
   }
 
   get isResolved(): boolean {
     trackingContext.current?.addDependency(this);
-    return (this.flags & STATE_MASKS.ASYNC_MASK) === FLAGS.RESOLVED;
+    return (this.flags & FLAGS.ASYNC_MASK) === FLAGS.RESOLVED;
   }
 
   subscribe(listener: SubscriberTarget<T>): () => void {
@@ -291,11 +279,9 @@ class ComputedAtomImpl<T>
   }
 
   #releaseComputationState(): void {
-    this.#computationCallback = () => {
-      throw new ComputedError(ERROR_MESSAGES.COMPUTED_DISPOSED);
-    };
-    this.#isEqual = DEFAULT_EQUAL;
-    this.#defaultValue = NO_DEFAULT_VALUE;
+    this.#computationCallback = null;
+    this.#isEqual = Object.is;
+    this.#defaultValue = UNSET;
     this.#onErrorCallback = null;
   }
 
@@ -332,6 +318,9 @@ class ComputedAtomImpl<T>
    * computation execution.
    */
   #recompute(): void {
+    const computationCallback = this.#computationCallback;
+    if (!computationCallback) return;
+
     this.flags = (this.flags & ~FLAGS.FORCE_COMPUTE) | FLAGS.RECOMPUTING;
 
     try {
@@ -339,13 +328,9 @@ class ComputedAtomImpl<T>
 
       let computedValue: T | Promise<T>;
       try {
-        computedValue = runInTrackingContext(this, this.#computationCallback);
+        computedValue = runInTrackingContext(this, computationCallback);
       } catch (computationError) {
-        if (
-          computationError instanceof RangeError ||
-          computationError instanceof ReferenceError ||
-          computationError instanceof SyntaxError
-        ) {
+        if (isSystemError(computationError)) {
           throw computationError;
         }
         this.#handleError(computationError, ERROR_MESSAGES.COMPUTED_COMPUTATION_FAILED);
@@ -403,14 +388,7 @@ class ComputedAtomImpl<T>
     this.version = nextSmi(this.version);
     this._error = wrappedError;
 
-    const onError = this.#onErrorCallback;
-    if (onError) {
-      try {
-        onError(wrappedError);
-      } catch (handlerError) {
-        console.error(ERROR_MESSAGES.CALLBACK_ERROR_IN_ERROR_HANDLER, handlerError);
-      }
-    }
+    invokeErrorHandler(this.#onErrorCallback as ((error: unknown) => void) | null, wrappedError);
 
     nodeNotifySubscribers(this, undefined, undefined);
   }
@@ -422,7 +400,7 @@ class ComputedAtomImpl<T>
    */
   #finalizeResolution(value: T): void {
     const flags = this.flags;
-    const asyncState = flags & STATE_MASKS.ASYNC_MASK;
+    const asyncState = flags & FLAGS.ASYNC_MASK;
     if (asyncState !== FLAGS.RESOLVED || !this.#isEqual(this.#value, value)) {
       this.version = nextSmi(this.version);
     }
@@ -465,13 +443,13 @@ class ComputedAtomImpl<T>
  * to handle diamonds.
  * @internal
  */
-type ErrorBearingTracker = ReactiveTracker & { _error: Error | null };
-
-function collectErrorsRecursive(startNode: ErrorBearingTracker, stopOnFirst: boolean) {
+// biome-ignore lint/suspicious/noExplicitAny: ComputedAtomImpl<T> is invariant in T; any is needed for heterogeneous graph traversal
+function collectErrorsRecursive(startNode: ComputedAtomImpl<any>, stopOnFirst: boolean) {
   const collected: Error[] = [];
   const seen = new Set<number>();
 
-  const walk = (node: ErrorBearingTracker): boolean => {
+  // biome-ignore lint/suspicious/noExplicitAny: heterogeneous computed graph traversal
+  const walk = (node: ComputedAtomImpl<any>): boolean => {
     if (seen.has(node.id)) return false;
     seen.add(node.id);
 

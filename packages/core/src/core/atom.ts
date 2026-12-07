@@ -15,12 +15,12 @@ import { Result, type SlotBuffer } from '@but212/atom-effect-utils';
 import {
   BRAND,
   BrandFlags,
-  DEFAULT_EQUAL,
-  EPOCH_CONSTANTS,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
   SCHEDULER_CONFIG,
+  UNINITIALIZED_EPOCH,
+  UNSET,
 } from '@/constants';
 import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/base';
 import type {
@@ -42,19 +42,17 @@ import { scheduler } from './scheduler';
  *
  * @internal
  */
-const NO_VALUE = Symbol('Atom.NoValue');
-
 class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
   flags: number = 0;
   version: number = 0;
-  _lastSeenEpoch: number = EPOCH_CONSTANTS.UNINITIALIZED;
+  _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
   _nextEpoch: number | undefined = undefined;
   readonly id: DependencyId = generateId();
 
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
 
   #value: T;
-  #pendingPreviousValue: T | typeof NO_VALUE = NO_VALUE;
+  #pendingPreviousValue: T | typeof UNSET = UNSET;
   #isEqual: (a: T, b: T) => boolean;
 
   /** @internal */
@@ -62,7 +60,7 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
 
   constructor(initialValue: T, options?: AtomOptions<T>) {
     this.#value = initialValue;
-    this.#isEqual = options?.equal ?? DEFAULT_EQUAL;
+    this.#isEqual = options?.equal ?? Object.is;
 
     if (options?.sync) {
       this.flags |= FLAGS.ATOM_SYNC;
@@ -167,7 +165,7 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
   /** @internal - The scheduler discarded this atom's queued notification; allow re-arming. */
   _onDrop(): void {
     this.flags &= ~FLAGS.ATOM_NOTIFICATION_SCHEDULED;
-    this.#pendingPreviousValue = NO_VALUE;
+    this.#pendingPreviousValue = UNSET;
   }
 
   /**
@@ -198,7 +196,7 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
       if (flushRounds >= maxRounds) {
         console.error(new SchedulerError(ERROR_MESSAGES.SCHEDULER_FLUSH_OVERFLOW(maxRounds, 0)));
         this.flags &= ~SCHED;
-        this.#pendingPreviousValue = NO_VALUE;
+        this.#pendingPreviousValue = UNSET;
         break;
       }
       flushRounds++;
@@ -206,7 +204,7 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
       const prev = this.#pendingPreviousValue as T;
       const next = this.#value;
 
-      this.#pendingPreviousValue = NO_VALUE;
+      this.#pendingPreviousValue = UNSET;
       this.flags &= ~SCHED;
 
       if (!this.#isEqual(next, prev)) {
@@ -251,16 +249,8 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
 
     // Reason: Release references immediately to facilitate efficient GC.
     this.#value = undefined as T;
-    this.#pendingPreviousValue = NO_VALUE;
-    this.#isEqual = DEFAULT_EQUAL;
-  }
-}
-
-function assertAtomOptions<T>(options: AtomOptions<T>): void {
-  if (options != null && typeof options === 'object') {
-    if (options.equal !== undefined && typeof options.equal !== 'function') {
-      throw new AtomError('options.equal must be a function');
-    }
+    this.#pendingPreviousValue = UNSET;
+    this.#isEqual = Object.is;
   }
 }
 
@@ -288,6 +278,13 @@ function assertAtomOptions<T>(options: AtomOptions<T>): void {
  * ```
  */
 export function atom<T>(initialValue: T, options: AtomOptions<T> = {}): WritableAtom<T> {
-  assertAtomOptions(options);
+  if (
+    options != null &&
+    typeof options === 'object' &&
+    options.equal !== undefined &&
+    typeof options.equal !== 'function'
+  ) {
+    throw new AtomError('options.equal must be a function');
+  }
   return new AtomImpl(initialValue, options);
 }

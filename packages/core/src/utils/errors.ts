@@ -11,6 +11,7 @@
  * and persistent diagnostics.
  */
 
+import { ERROR_MESSAGES } from '@/constants';
 import type { AtomErrorConstructor, AtomErrorJSON, AtomErrorOptions } from '@/types';
 import { isError } from './type-guards';
 
@@ -67,14 +68,6 @@ export class AtomError extends Error {
     if (Error.captureStackTrace) {
       Error.captureStackTrace(this, this.constructor);
     }
-  }
-
-  /**
-   * Role: Formatting utility for standardized diagnostic messages.
-   * @internal
-   */
-  static format(source: string, context: string, message: string): string {
-    return `${source} (${context}): ${message}`;
   }
 }
 
@@ -164,17 +157,26 @@ export function serializeError(
   return serializeCause(error, seen) as AtomErrorJSON;
 }
 
+function extractErrorFlags(target: object): {
+  recoverable: boolean;
+  code: string | undefined;
+} {
+  const recoverable = 'recoverable' in target ? Reflect.get(target, 'recoverable') : undefined;
+  const code = 'code' in target ? Reflect.get(target, 'code') : undefined;
+  return {
+    recoverable: typeof recoverable === 'boolean' ? recoverable : true,
+    code: typeof code === 'string' ? code : undefined,
+  };
+}
+
 function serializeCause(value: unknown, seen: Set<unknown>): unknown {
   if (value == null || typeof value !== 'object') return value;
   if (seen.has(value)) {
     const name = 'name' in value ? Reflect.get(value, 'name') : undefined;
-    const recoverable = 'recoverable' in value ? Reflect.get(value, 'recoverable') : undefined;
-    const code = 'code' in value ? Reflect.get(value, 'code') : undefined;
     return {
       name: typeof name === 'string' ? name : 'Object',
       message: '[Circular Reference]',
-      recoverable: typeof recoverable === 'boolean' ? recoverable : true,
-      code: typeof code === 'string' ? code : undefined,
+      ...extractErrorFlags(value),
     };
   }
 
@@ -182,15 +184,12 @@ function serializeCause(value: unknown, seen: Set<unknown>): unknown {
 
   if (isError(value)) {
     const cause = 'cause' in value ? Reflect.get(value, 'cause') : undefined;
-    const recoverable = 'recoverable' in value ? Reflect.get(value, 'recoverable') : undefined;
-    const code = 'code' in value ? Reflect.get(value, 'code') : undefined;
     return {
       name: value.name,
       message: value.message,
       stack: value.stack,
       cause: serializeCause(cause, seen),
-      recoverable: typeof recoverable === 'boolean' ? recoverable : true,
-      code: typeof code === 'string' ? code : undefined,
+      ...extractErrorFlags(value),
     };
   }
 
@@ -222,7 +221,7 @@ export function wrapError(
 ): AtomError {
   const meta = getErrorMetadata(error);
 
-  return new errorConstructor(AtomError.format(meta.name, context, meta.message), {
+  return new errorConstructor(`${meta.name} (${context}): ${meta.message}`, {
     cause: error,
     recoverable: meta.recoverable,
     code: meta.code,
@@ -230,11 +229,31 @@ export function wrapError(
 }
 
 /**
+ * Checks whether an error is a non-recoverable JavaScript language/syntax error
+ * that must be rethrown rather than swallowed by reactive error boundaries.
  * @internal
- * Safe helper to check if a value is an object (record) and not null.
  */
-function isRecord(value: unknown): value is Record<string | symbol, unknown> {
-  return typeof value === 'object' && value !== null;
+export function isSystemError(error: unknown): boolean {
+  return (
+    error instanceof RangeError || error instanceof ReferenceError || error instanceof SyntaxError
+  );
+}
+
+/**
+ * Safely invokes a user-provided `onError` callback, logging any handler failure
+ * without propagating it into the reactive graph.
+ * @internal
+ */
+export function invokeErrorHandler(
+  onError: ((error: unknown) => void) | null,
+  error: unknown
+): void {
+  if (!onError) return;
+  try {
+    onError(error);
+  } catch (handlerError) {
+    console.error(ERROR_MESSAGES.CALLBACK_ERROR_IN_ERROR_HANDLER, handlerError);
+  }
 }
 
 /**
@@ -242,12 +261,12 @@ function isRecord(value: unknown): value is Record<string | symbol, unknown> {
  * Optimization: Converts a value to its string representation safely.
  * Gracefully catches exceptions thrown by null-prototype or custom toString methods.
  */
-const toSafeString = (value: unknown, fallback: string | undefined): string | undefined => {
-  if (value == null) return fallback;
+const toSafeString = (value: unknown): string => {
+  if (value == null) return '';
   try {
     return String(value);
   } catch {
-    return fallback;
+    return '';
   }
 };
 
@@ -269,31 +288,19 @@ export interface ErrorMetadata {
  * @internal
  */
 export function getErrorMetadata(error: unknown): ErrorMetadata {
-  if (!isRecord(error)) {
-    return {
-      name: 'Unexpected error',
-      message: toSafeString(error, '') ?? '',
-      recoverable: true,
-      code: undefined,
-    };
-  }
-
   // Case A: Standard or custom Error objects
   if (isError(error)) {
-    const recoverable = 'recoverable' in error ? Reflect.get(error, 'recoverable') : undefined;
-    const code = 'code' in error ? Reflect.get(error, 'code') : undefined;
     return {
       name: error.name,
       message: error.message,
-      recoverable: typeof recoverable === 'boolean' ? recoverable : true,
-      code: typeof code === 'string' ? code : undefined,
+      ...extractErrorFlags(error),
     };
   }
 
-  // Case B: Plain object / unexpected fallback
+  // Case B: Non-Error object or primitive fallback
   return {
     name: 'Unexpected error',
-    message: toSafeString(error, '') ?? '',
+    message: toSafeString(error),
     recoverable: true,
     code: undefined,
   };
