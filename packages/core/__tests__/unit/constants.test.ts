@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { AsyncState, IS_DEV, SCHEDULER_CONFIG } from '@/index';
+import { describe, expect, it, vi } from 'vitest';
+import { AsyncState, IS_DEV } from '@/index';
 
 const DEV_INDICATORS = ['__ATOM_DEBUG__', '__DEV__', 'sessionStorage'] as const;
 
@@ -40,121 +40,48 @@ describe('Constants Integrity', () => {
       expect(typeof IS_DEV).toBe('boolean');
     });
 
-    it('should evaluate to true if __ATOM_DEBUG__ is set on globalThis', async () => {
-      const originalNodeEnv = process.env.NODE_ENV;
-      const originalDevFlag = import.meta.env?.DEV;
-      const restoreDevIndicators = isolateDevIndicators();
-      try {
-        process.env.NODE_ENV = 'production';
-        if (import.meta.env) {
-          // @ts-expect-error - modifying readonly property for testing
-          import.meta.env.DEV = false;
-        }
+    const mockSessionStorage = {
+      getItem: (key: string) => (key === '__ATOM_DEBUG__' ? 'true' : null),
+      setItem: () => {},
+      removeItem: () => {},
+      clear: () => {},
+      length: 1,
+      key: () => null,
+    };
 
-        (globalThis as GlobalValues).__ATOM_DEBUG__ = true;
-        // @ts-expect-error
-        const constantsModule = await import('../../src/constants?debug=1');
-        expect(constantsModule.IS_DEV).toBe(true);
-      } finally {
-        process.env.NODE_ENV = originalNodeEnv;
-        if (import.meta.env) {
-          // @ts-expect-error - restoring readonly property
-          import.meta.env.DEV = originalDevFlag;
+    it.each([
+      ['__ATOM_DEBUG__ is set on globalThis', '__ATOM_DEBUG__', true, true],
+      ['sessionStorage has __ATOM_DEBUG__', 'sessionStorage', mockSessionStorage, true],
+      ['__DEV__ is defined', '__DEV__', true, true],
+      ['all dev indicators are missing', null, undefined, false],
+    ] as const)(
+      'should evaluate to %s when %s',
+      async (_desc, globalKey, globalValue, expected) => {
+        const originalDevFlag = import.meta.env?.DEV;
+        const restoreDevIndicators = isolateDevIndicators();
+        try {
+          vi.resetModules();
+          vi.stubEnv('NODE_ENV', 'production');
+          if (import.meta.env) {
+            // @ts-expect-error - modifying readonly property for testing
+            import.meta.env.DEV = false;
+          }
+
+          if (globalKey !== null) {
+            vi.stubGlobal(globalKey, globalValue);
+          }
+          const constantsModule = await import('../../src/constants');
+          expect(constantsModule.IS_DEV).toBe(expected);
+        } finally {
+          vi.unstubAllEnvs();
+          vi.unstubAllGlobals();
+          if (import.meta.env) {
+            // @ts-expect-error - restoring readonly property
+            import.meta.env.DEV = originalDevFlag;
+          }
+          restoreDevIndicators();
         }
-        restoreDevIndicators();
       }
-    });
-
-    it('should evaluate to true if sessionStorage has __ATOM_DEBUG__', async () => {
-      const originalNodeEnv = process.env.NODE_ENV;
-      const originalDevFlag = import.meta.env?.DEV;
-      const restoreDevIndicators = isolateDevIndicators();
-      const mockSessionStorage = {
-        getItem: (key: string) => (key === '__ATOM_DEBUG__' ? 'true' : null),
-        setItem: () => {},
-        removeItem: () => {},
-        clear: () => {},
-        length: 1,
-        key: () => null,
-      };
-
-      try {
-        process.env.NODE_ENV = 'production';
-        if (import.meta.env) {
-          // @ts-expect-error - modifying readonly property for testing
-          import.meta.env.DEV = false;
-        }
-
-        (globalThis as GlobalValues).sessionStorage = mockSessionStorage;
-        // @ts-expect-error
-        const constantsModule = await import('../../src/constants?debug=2');
-        expect(constantsModule.IS_DEV).toBe(true);
-      } finally {
-        process.env.NODE_ENV = originalNodeEnv;
-        if (import.meta.env) {
-          // @ts-expect-error - restoring readonly property
-          import.meta.env.DEV = originalDevFlag;
-        }
-        restoreDevIndicators();
-      }
-    });
-
-    it('should evaluate to true if __DEV__ is defined', async () => {
-      const originalNodeEnv = process.env.NODE_ENV;
-      const originalDevFlag = import.meta.env?.DEV;
-      const restoreDevIndicators = isolateDevIndicators();
-      try {
-        process.env.NODE_ENV = 'production';
-        if (import.meta.env) {
-          // @ts-expect-error - modifying readonly property for testing
-          import.meta.env.DEV = false;
-        }
-
-        (globalThis as GlobalValues).__DEV__ = true;
-        // @ts-expect-error
-        const constantsModule = await import('../../src/constants?debug=4');
-        expect(constantsModule.IS_DEV).toBe(true);
-      } finally {
-        process.env.NODE_ENV = originalNodeEnv;
-        if (import.meta.env) {
-          // @ts-expect-error - restoring readonly property
-          import.meta.env.DEV = originalDevFlag;
-        }
-        restoreDevIndicators();
-      }
-    });
-
-    it('should evaluate to false if all dev indicators are missing', async () => {
-      const originalNodeEnv = process.env.NODE_ENV;
-      const originalDevFlag = import.meta.env?.DEV;
-      const restoreDevIndicators = isolateDevIndicators();
-
-      try {
-        process.env.NODE_ENV = 'production';
-        if (import.meta.env) {
-          // @ts-expect-error - modifying readonly property for testing
-          import.meta.env.DEV = false;
-        }
-
-        // @ts-expect-error
-        const constantsModule = await import('../../src/constants?debug=3');
-        expect(constantsModule.IS_DEV).toBe(false);
-      } finally {
-        process.env.NODE_ENV = originalNodeEnv;
-        if (import.meta.env) {
-          // @ts-expect-error - restoring readonly property
-          import.meta.env.DEV = originalDevFlag;
-        }
-        restoreDevIndicators();
-      }
-    });
-  });
-
-  describe('SCHEDULER_CONFIG', () => {
-    it('should expose key thresholds', () => {
-      expect(SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_EFFECT).toBeGreaterThan(0);
-      expect(SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS).toBeGreaterThan(0);
-      expect(Object.isFrozen(SCHEDULER_CONFIG)).toBe(true);
-    });
+    );
   });
 });

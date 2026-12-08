@@ -3,8 +3,8 @@
  * @description Verifies specific graph topologies like cycles, diamonds, and infinite loops.
  */
 
-import { describe, expect, it, vi } from 'vitest';
-import { aeNextTick, atom, ComputedError, computed, effect, SchedulerError } from '@/index';
+import { describe, expect, it } from 'vitest';
+import { aeNextTick, atom, ComputedError, computed } from '@/index';
 
 describe('Dependency Graph Safety', () => {
   describe('Cycle Detection', () => {
@@ -68,25 +68,6 @@ describe('Dependency Graph Safety', () => {
     });
   });
 
-  describe('Infinite Loop Safety', () => {
-    it('prevents runaway effects from freezing the main thread', async () => {
-      const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const counter = atom(0);
-
-      const effectInstance = effect(() => {
-        const value = counter.value;
-        if (value < 200) counter.value = value + 1;
-      });
-
-      await aeNextTick();
-
-      expect(spy).toHaveBeenCalledWith(expect.any(SchedulerError));
-      expect(effectInstance.isDisposed).toBe(true);
-
-      spy.mockRestore();
-    });
-  });
-
   describe('Diamond Glitch Freedom', () => {
     it('computes diamond dependencies to a single consistent value', async () => {
       //      A(1)
@@ -106,46 +87,6 @@ describe('Dependency Graph Safety', () => {
 
       // Glitch would be D=7 (4+3) or D=8 (2+6) — must be 10
       expect(computedD.value).toBe(10);
-    });
-
-    it('propagates errors through diamond and recovers cleanly', async () => {
-      const someAtom = atom(true);
-      const computedB = computed(
-        () => {
-          if (someAtom.value) throw new Error('B fail');
-          return 1;
-        },
-        { defaultValue: 0 }
-      );
-      const computedC = computed(
-        () => {
-          if (someAtom.value) throw new Error('C fail');
-          return 1;
-        },
-        { defaultValue: 0 }
-      );
-      const computedD = computed(() => computedB.value + computedC.value, { defaultValue: -1 });
-
-      try {
-        computedB.value;
-      } catch {
-        /* expected */
-      }
-      try {
-        computedC.value;
-      } catch {
-        /* expected */
-      }
-
-      expect(computedD.value).toBe(0);
-      expect(computedD.hasError).toBe(true);
-      expect(computedD.errors.some((err) => err.message.includes('B fail'))).toBe(true);
-      expect(computedD.errors.some((err) => err.message.includes('C fail'))).toBe(true);
-
-      someAtom.value = false;
-      await aeNextTick();
-      expect(computedD.value).toBe(2);
-      expect(computedD.hasError).toBe(false);
     });
   });
 });

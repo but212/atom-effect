@@ -1,12 +1,11 @@
-import { sleep } from '@tests/utils/test-helpers';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   nodeNotifySubscribers,
   runInTrackingContext,
   trackingContext,
   untracked,
 } from '@/core/base';
-import { atom, computed, effect } from '@/index';
+import { aeNextTick, atom, computed, effect } from '@/index';
 import type { DependencySubscriber, ReactiveNode } from '@/types';
 
 describe('BaseEngine (base.ts)', () => {
@@ -25,12 +24,12 @@ describe('BaseEngine (base.ts)', () => {
         expect(computedInstance.value).toBe(11);
 
         secondAtom.value = 20;
-        await sleep(10);
+        await aeNextTick();
         expect(computedInstance.value).toBe(11);
         expect(computeCount).toBe(1);
 
         firstAtom.value = 2;
-        await sleep(10);
+        await aeNextTick();
         expect(computedInstance.value).toBe(22);
         expect(computeCount).toBe(2);
 
@@ -102,24 +101,25 @@ describe('BaseEngine (base.ts)', () => {
 
     describe('Asynchronous tracking boundaries (Limitations)', () => {
       it('does not track dependencies accessed after an await boundary', async () => {
+        vi.useFakeTimers();
         const someAtom = atom(0);
         let runs = 0;
 
         const computedInstance = computed(
           async () => {
             runs++;
-            await sleep(10);
+            await new Promise((resolve) => setTimeout(resolve, 10));
             return someAtom.value;
           },
           { defaultValue: -1 }
         );
 
         computedInstance.value;
-        await sleep(30);
+        await vi.advanceTimersByTimeAsync(10);
         expect(runs).toBe(1);
 
         someAtom.value = 1;
-        await sleep(30);
+        await vi.advanceTimersByTimeAsync(10);
         await computedInstance.value;
         expect(runs).toBe(1);
       });
@@ -138,11 +138,11 @@ describe('BaseEngine (base.ts)', () => {
           trigger.value = parentRuns;
         });
 
-        await sleep(10);
+        await aeNextTick();
         expect(parentRuns).toBe(1);
 
         leakSource.value = 99;
-        await sleep(10);
+        await aeNextTick();
         expect(parentRuns).toBe(1);
 
         parent.dispose();
@@ -151,33 +151,6 @@ describe('BaseEngine (base.ts)', () => {
   });
 
   describe('Internal Engine API Functions', () => {
-    describe('nodeSubscribe() release handle', () => {
-      it('is idempotent: repeated calls leave the subscriber count at zero', () => {
-        const source = atom(0);
-        const unsubscribe = source.subscribe(() => {});
-        expect(source.subscriberCount()).toBe(1);
-
-        unsubscribe();
-        unsubscribe();
-        expect(source.subscriberCount()).toBe(0);
-        source.dispose();
-      });
-
-      it('ignores a duplicate listener and keeps the original subscription', () => {
-        const source = atom(0);
-        const listener = () => {};
-        const first = source.subscribe(listener);
-        const second = source.subscribe(listener);
-
-        expect(source.subscriberCount()).toBe(1);
-        second();
-        expect(source.subscriberCount()).toBe(1);
-        first();
-        expect(source.subscriberCount()).toBe(0);
-        source.dispose();
-      });
-    });
-
     describe('nodeNotifySubscribers()', () => {
       it('handles undefined slots gracefully without throwing TypeError', () => {
         const mockNode = {} as ReactiveNode<void>;

@@ -1,5 +1,4 @@
 import { Result } from '@but212/atom-effect-utils';
-import { sleep } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { SCHEDULER_STATE } from '@/constants';
 import { trackingContext } from '@/core/base';
@@ -19,7 +18,7 @@ describe('Scheduler Engine', () => {
       expect(scheduler.queueSize).toBe(2);
       expect(job1).not.toHaveBeenCalled();
 
-      await sleep(10);
+      await aeNextTick();
 
       expect(job1).toHaveBeenCalledTimes(1);
       expect(job2).toHaveBeenCalledTimes(1);
@@ -36,7 +35,7 @@ describe('Scheduler Engine', () => {
       });
 
       scheduler.schedule(initialJob);
-      await sleep(10);
+      await aeNextTick();
 
       expect(log).toEqual(['initial', 'nested']);
       expect(initialJob).toHaveBeenCalledTimes(1);
@@ -60,7 +59,7 @@ describe('Scheduler Engine', () => {
 
       expect(scheduler.queueSize).toBe(1);
 
-      await sleep(10);
+      await aeNextTick();
       expect(job).toHaveBeenCalledTimes(1);
     });
   });
@@ -190,7 +189,7 @@ describe('Scheduler Engine', () => {
       scheduler.schedule(failingJob);
       scheduler.schedule(successJob);
 
-      await sleep(10);
+      await aeNextTick();
 
       expect(failingJob).toHaveBeenCalled();
       expect(successJob).toHaveBeenCalled();
@@ -198,7 +197,7 @@ describe('Scheduler Engine', () => {
       consoleError.mockRestore();
     });
 
-    it('detects and halts infinite loops (overflow protection)', async () => {
+    it('detects and halts infinite loops (overflow protection) and passes dropped jobs to onOverflow', async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       const onOverflow = vi.fn();
       scheduler.onOverflow = onOverflow;
@@ -212,38 +211,19 @@ describe('Scheduler Engine', () => {
 
       // One-shot recovery re-queues dropped jobs once; the second overflow is
       // terminal, after which the queue is fully drained again.
-      await sleep(40);
-
-      expect(onOverflow).toHaveBeenCalled();
-      expect(consoleError).toHaveBeenCalledWith(expect.any(SchedulerError));
-      expect(scheduler.queueSize).toBe(0);
-
-      scheduler.onOverflow = null;
-      expect(scheduler.onOverflow).toBeNull();
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
-    });
-
-    it('passes dropped jobs to onOverflow as the second argument', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const onOverflow = vi.fn();
-      scheduler.onOverflow = onOverflow;
-
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
-      scheduler.maxFlushIterations = 10;
-
-      const loop = () => scheduler.schedule(loop);
-      scheduler.schedule(loop);
-
-      await sleep(20);
+      await aeNextTick();
+      await aeNextTick();
 
       expect(onOverflow).toHaveBeenCalled();
       const droppedCall = onOverflow.mock.calls[0];
       const droppedJobs = (droppedCall?.[1] ?? []) as unknown[];
       expect(Array.isArray(droppedJobs)).toBe(true);
       expect(droppedJobs.length).toBeGreaterThan(0);
+      expect(consoleError).toHaveBeenCalledWith(expect.any(SchedulerError));
+      expect(scheduler.queueSize).toBe(0);
 
       scheduler.onOverflow = null;
+      expect(scheduler.onOverflow).toBeNull();
       scheduler.maxFlushIterations = originalMax;
       consoleError.mockRestore();
     });
@@ -260,7 +240,8 @@ describe('Scheduler Engine', () => {
       };
       scheduler.schedule(convergingJob);
 
-      await sleep(50);
+      await aeNextTick();
+      await aeNextTick();
 
       // Without one-shot recovery the job would halt at ~5-6 executions.
       // The retry must carry it well past a single flush budget.
@@ -289,7 +270,9 @@ describe('Scheduler Engine', () => {
       };
       scheduler.schedule(loop);
 
-      await sleep(50);
+      await aeNextTick();
+      await aeNextTick();
+      await aeNextTick();
 
       expect(overflows).toBeGreaterThanOrEqual(2);
       expect(probe).toHaveBeenCalledTimes(1);
@@ -313,7 +296,8 @@ describe('Scheduler Engine', () => {
       });
 
       a.value = 1;
-      await sleep(50);
+      await aeNextTick();
+      await aeNextTick();
       unsubscribeA();
       unsubscribeB();
 
@@ -323,7 +307,7 @@ describe('Scheduler Engine', () => {
       b.subscribe(() => seenB.push(b.peek()));
       a.value = -1;
       b.value = -2;
-      await sleep(20);
+      await aeNextTick();
 
       expect(seenA).toEqual([-1]);
       expect(seenB).toEqual([-2]);
@@ -357,24 +341,14 @@ describe('Scheduler Engine', () => {
     });
 
     describe('maxFlushIterations boundaries', () => {
-      it('rejects values below MIN_FLUSH_ITERATIONS', () => {
+      it.each([
+        ['zero', 0],
+        ['below MIN_FLUSH_ITERATIONS', SCHEDULER_CONFIG.MIN_FLUSH_ITERATIONS - 1],
+        ['NaN', Number.NaN],
+        ['non-integer decimal', 10.5],
+      ])('rejects invalid value (%s)', (_label, invalidValue) => {
         expect(() => {
-          scheduler.maxFlushIterations = 0;
-        }).toThrow();
-        expect(() => {
-          scheduler.maxFlushIterations = SCHEDULER_CONFIG.MIN_FLUSH_ITERATIONS - 1;
-        }).toThrow();
-      });
-
-      it('rejects NaN values', () => {
-        expect(() => {
-          scheduler.maxFlushIterations = Number.NaN;
-        }).toThrow();
-      });
-
-      it('rejects non-integer decimal values', () => {
-        expect(() => {
-          scheduler.maxFlushIterations = 10.5;
+          scheduler.maxFlushIterations = invalidValue;
         }).toThrow();
       });
     });
@@ -559,11 +533,11 @@ describe('Scheduler Engine', () => {
           scheduler.endFlush();
           expect(scheduler.queueSize).toBe(0);
 
-          await sleep(10);
+          await aeNextTick();
           expect(seen).toEqual([]);
 
           source.value = 2;
-          await sleep(10);
+          await aeNextTick();
           expect(seen).toEqual([2]);
 
           source.dispose();

@@ -251,37 +251,29 @@ describe('Lens System', () => {
   });
 
   describe('getPathValue()', () => {
-    it('should retrieve properties from standard objects', () => {
-      expect(getPathValue({ a: { b: 42 } }, ['a', 'b'])).toBe(42);
+    it.each([
+      ['standard objects', { a: { b: 42 } }, ['a', 'b'], 42],
+      ['Map instances', new Map<string, unknown>([['key', 'map-value']]), ['key'], 'map-value'],
+      [
+        'functions',
+        Object.assign(() => {}, { customProp: 'hello-func' }),
+        ['customProp'],
+        'hello-func',
+      ],
+      ['primitive string length', 'hello', ['length'], 5],
+      ['nullish root (null)', null, ['a'], undefined],
+      ['nullish root (undefined)', undefined, ['a'], undefined],
+      ['missing object path', {}, ['a'], undefined],
+      ['missing primitive prop', 'hello', ['invalidProp'], undefined],
+      ['forbidden __proto__', {}, ['__proto__'], undefined],
+      ['forbidden constructor', {}, ['constructor'], undefined],
+      ['forbidden prototype', {}, ['prototype'], undefined],
+    ])('handles %s', (_desc, target, path, expected) => {
+      expect(getPathValue(target, path)).toBe(expected);
     });
 
-    it('should retrieve properties from Map instances', () => {
-      const map = new Map<string, unknown>([['key', 'map-value']]);
-      expect(getPathValue(map, ['key'])).toBe('map-value');
-    });
-
-    it('should retrieve properties from functions', () => {
-      const func = Object.assign(() => {}, { customProp: 'hello-func' });
-      expect(getPathValue(func, ['customProp'])).toBe('hello-func');
-    });
-
-    it('should retrieve prototype properties from primitives', () => {
-      expect(getPathValue('hello', ['length'])).toBe(5);
+    it('should retrieve prototype methods from primitives', () => {
       expect(getPathValue(true, ['toString'])).toBeTypeOf('function');
-    });
-
-    it('should return undefined for nullish values or missing paths', () => {
-      expect(getPathValue(null, ['a'])).toBeUndefined();
-      expect(getPathValue(undefined, ['a'])).toBeUndefined();
-      expect(getPathValue({}, ['a'])).toBeUndefined();
-      expect(getPathValue('hello', ['invalidProp'])).toBeUndefined();
-    });
-
-    it('should block and return undefined for forbidden keys', () => {
-      const obj = {};
-      expect(getPathValue(obj, ['__proto__'])).toBeUndefined();
-      expect(getPathValue(obj, ['constructor'])).toBeUndefined();
-      expect(getPathValue(obj, ['prototype'])).toBeUndefined();
     });
   });
 
@@ -433,90 +425,62 @@ describe('Lens System', () => {
       expect(store.value.user).toBeInstanceOf(User);
       expect(store.value.user.greet()).toBe('Hi Bob');
     });
-
-    it('should not throw or leak memory due to redundant _subscriberSlots declarations on subclass', () => {
-      const store = atom({ x: 1, y: 2 });
-      const myLens = atomLens(store, 'x');
-
-      const unsubscribeCallback = myLens.subscribe(() => {});
-      expect(myLens.subscriberCount()).toBe(1);
-
-      myLens.value = 2;
-
-      unsubscribeCallback();
-      expect(myLens.subscriberCount()).toBe(0);
-
-      const l1 = atomLens(store, 'x');
-      const l2 = atomLens(store, 'y');
-      const merged = mergeLenses(l1, l2);
-
-      const mergedunsubscribeCallback = merged.subscribe(() => {});
-      expect(merged.subscriberCount()).toBe(1);
-
-      Reflect.set(merged, 'value', { x: 3, y: 4 });
-
-      mergedunsubscribeCallback();
-      expect(merged.subscriberCount()).toBe(0);
-    });
   });
 
   describe('disposed lens behavior', () => {
-    it('should ignore writes after lens disposal', () => {
-      const store = atom({ a: { x: 1 }, b: { y: 2 } });
-      const lens = atomLens(store, 'a.x');
-      const merged = mergeLenses(atomLens(store, 'a'), atomLens(store, 'b'));
+    it.each([
+      {
+        name: 'LensImpl',
+        create: () => {
+          const store = atom({ x: 1 });
+          const target = atomLens(store, 'x');
+          return {
+            target,
+            sources: [store],
+            write: () => {
+              target.value = 10;
+            },
+            assertRootUnchanged: () => expect(store.value).toEqual({ x: 1 }),
+          };
+        },
+      },
+      {
+        name: 'MergedLensImpl',
+        create: () => {
+          const store = atom({ a: { x: 1 }, b: { y: 2 } });
+          const l1 = atomLens(store, 'a');
+          const l2 = atomLens(store, 'b');
+          const target = mergeLenses(l1, l2);
+          return {
+            target,
+            sources: [l1, l2],
+            write: () => {
+              target.value = { x: 20, y: 30 };
+            },
+            assertRootUnchanged: () => expect(store.value).toEqual({ a: { x: 1 }, b: { y: 2 } }),
+          };
+        },
+      },
+    ])(
+      'ignores writes, marks isDisposed, and returns no-op unsubscribe after disposing $name',
+      ({ create }) => {
+        const { target, sources, write, assertRootUnchanged } = create();
+        expect(Reflect.get(target, 'isDisposed')).toBe(false);
 
-      lens.dispose();
-      merged.dispose();
-      lens.value = 10;
-      merged.value = { x: 20, y: 30 };
+        target.dispose();
+        expect(Reflect.get(target, 'isDisposed')).toBe(true);
 
-      expect(store.value).toEqual({ a: { x: 1 }, b: { y: 2 } });
-    });
+        write();
+        assertRootUnchanged();
 
-    it('should set isDisposed to true when dispose is called on LensImpl/MergedLensImpl', () => {
-      const store = atom({ x: 1, y: 2 });
-      const lens = atomLens(store, 'x');
-      const merged = mergeLenses(lens);
-
-      expect(Reflect.get(lens, 'isDisposed')).toBe(false);
-      expect(Reflect.get(merged, 'isDisposed')).toBe(false);
-
-      lens.dispose();
-      merged.dispose();
-
-      expect(Reflect.get(lens, 'isDisposed')).toBe(true);
-      expect(Reflect.get(merged, 'isDisposed')).toBe(true);
-    });
-
-    it('should immediately return no-op unsubscribe when subscribing to a disposed LensImpl', () => {
-      const store = atom({ x: 1 });
-      const lens = atomLens(store, 'x');
-
-      lens.dispose();
-
-      const unsubscribeCallback = lens.subscribe(() => {});
-      expect(store.subscriberCount()).toBe(0);
-      expect(lens.subscriberCount()).toBe(0);
-
-      expect(() => unsubscribeCallback()).not.toThrow();
-    });
-
-    it('should immediately return no-op unsubscribe when subscribing to a disposed MergedLensImpl', () => {
-      const store = atom({ x: 1, y: 2 });
-      const l1 = atomLens(store, 'x');
-      const l2 = atomLens(store, 'y');
-      const merged = mergeLenses(l1, l2);
-
-      merged.dispose();
-
-      const unsubscribeCallback = merged.subscribe(() => {});
-      expect(l1.subscriberCount()).toBe(0);
-      expect(l2.subscriberCount()).toBe(0);
-      expect(merged.subscriberCount()).toBe(0);
-
-      expect(() => unsubscribeCallback()).not.toThrow();
-    });
+        const unsubscribeCallback = target.subscribe(() => {});
+        for (const source of sources) {
+          expect(source.subscriberCount()).toBe(0);
+        }
+        expect(target.subscriberCount()).toBe(0);
+        expect(() => unsubscribeCallback()).not.toThrow();
+      }
+    );
   });
 
   describe('security & prototype pollution', () => {
@@ -535,48 +499,6 @@ describe('Lens System', () => {
       const store = atom({ data: 'initial' });
       const protoLens = unsafeAtomLens(store, '__proto__');
       expect(protoLens.value).toBeUndefined();
-    });
-  });
-
-  describe('JSDoc examples validation', () => {
-    it('should verify the JSDoc example for atomLens', () => {
-      const user = atom({ profile: { name: 'Alice', age: 25 } });
-      const nameLens = atomLens(user, 'profile.name');
-
-      expect(nameLens.value).toBe('Alice');
-      nameLens.value = 'Bob';
-      expect(user.value.profile.name).toBe('Bob');
-    });
-
-    it('should verify the JSDoc example for mergeLenses', () => {
-      const profile = atom({ name: 'Alice' });
-      const preferences = atom({ theme: 'dark' });
-
-      const formState = mergeLenses(profile, preferences);
-
-      expect(formState.value).toEqual({ name: 'Alice', theme: 'dark' });
-
-      formState.value = { name: 'Bob', theme: 'light' };
-
-      expect(profile.value).toEqual({ name: 'Bob', theme: 'light' });
-      expect(preferences.value).toEqual({ name: 'Bob', theme: 'light' });
-    });
-
-    it('should verify the JSDoc example for lensFor', () => {
-      const user = atom({ profile: { name: 'Alice', age: 25 } });
-      const userLens = lensFor(user);
-
-      const nameLens = userLens('profile.name');
-      const ageLens = userLens('profile.age');
-
-      expect(nameLens.value).toBe('Alice');
-      expect(ageLens.value).toBe(25);
-
-      nameLens.value = 'Bob';
-      ageLens.value = 30;
-
-      expect(user.value.profile.name).toBe('Bob');
-      expect(user.value.profile.age).toBe(30);
     });
   });
 

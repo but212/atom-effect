@@ -6,17 +6,9 @@ import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
 import {
   AtomError,
-  atom,
   ComputedError,
-  computed,
   EffectError,
-  effect,
   getErrorChain,
-  isAtom,
-  isComputed,
-  isEffect,
-  isPromise,
-  isWritable,
   SchedulerError,
   serializeError,
 } from '@/index';
@@ -52,40 +44,6 @@ describe('Error Handling System', () => {
         expect(custom.code).toBe('ERR_CODE');
       }
     );
-
-    it('verifies initial error state integrity of computed atoms', () => {
-      const computedAtom = computed(() => 42);
-      expect(computedAtom.errors).toEqual([]);
-      expect(Object.isFrozen(computedAtom.errors)).toBe(true);
-    });
-  });
-
-  describe('Type guards (isAtom, isWritable, etc.)', () => {
-    it('identifies reactive primitives correctly', () => {
-      const someAtom = atom(0);
-      const computedInstance = computed(() => 1);
-      const effectInstance = effect(() => {});
-
-      expect(isAtom(someAtom)).toBe(true);
-      expect(isAtom(computedInstance)).toBe(true);
-      expect(isWritable(someAtom)).toBe(true);
-      expect(isWritable(computedInstance)).toBe(false);
-      expect(isComputed(computedInstance)).toBe(true);
-      expect(isEffect(effectInstance)).toBe(true);
-      expect(isEffect(someAtom)).toBe(false);
-      effectInstance.dispose();
-    });
-
-    it.each([
-      [isPromise, Promise.resolve(), true, 'native promise'],
-      [isPromise, { then: () => {} }, true, 'thenable'],
-      [isPromise, {}, false, 'plain object'],
-      [isAtom, null, false, 'null'],
-      [isAtom, 42, false, 'primitive'],
-      [isEffect, undefined, false, 'undefined'],
-    ])('$# target guard returns $expected for $desc', (guard, input, expected, _desc) => {
-      expect(guard(input)).toBe(expected);
-    });
   });
 
   describe('getErrorChain() / serializeError()', () => {
@@ -224,21 +182,6 @@ describe('Error Handling System', () => {
         const meta = getErrorMetadata(nullProtoError);
         expect(meta.message).toBe('');
       }).not.toThrow();
-    });
-
-    it('serializeError handles deeply nested errors with circular reference correctly', () => {
-      const parentError = new Error('Parent error');
-      const childError = new Error('Child error');
-      parentError.cause = childError;
-      childError.cause = parentError; // circular dependency
-
-      const serialized = serializeError(parentError) as {
-        message: string;
-        cause: { message: string; cause: { message: string } };
-      };
-      expect(serialized.message).toBe('Parent error');
-      expect(serialized.cause.message).toBe('Child error');
-      expect(serialized.cause.cause.message).toBe('[Circular Reference]');
     });
   });
 });

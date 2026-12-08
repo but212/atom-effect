@@ -12,6 +12,7 @@ import {
   isAtom,
   isComputed,
   isEffect,
+  isPromise,
   isWritable,
 } from '@/index';
 import { mergeAtomValues, nextSmi } from '@/utils';
@@ -103,6 +104,15 @@ describe('Core Symbols & Branding', () => {
       expect(isAtom({ [BRAND]: BrandFlags.Computed })).toBe(false);
       expect(isAtom(null)).toBe(false);
       expect(isAtom(1)).toBe(false);
+      expect(isEffect(undefined)).toBe(false);
+    });
+
+    it.each([
+      [Promise.resolve(), true, 'native promise'],
+      [{ then: () => {} }, true, 'thenable'],
+      [{}, false, 'plain object'],
+    ])('isPromise returns %s for %s', (input, expected, _desc) => {
+      expect(isPromise(input)).toBe(expected);
     });
 
     it('accepts branded functions', () => {

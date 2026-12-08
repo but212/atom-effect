@@ -124,7 +124,8 @@ const REGEX = {
    * Security: Filter Evasion
    * Captures control characters often used to break regex-based filters.
    */
-  CONTROL_CHARS: new RegExp('[\\x00-\\x1f\\x7f\\ufffd\\u0000]', 'g'),
+  // biome-ignore lint/suspicious/noControlCharactersInRegex: Intentional security filter stripping control characters
+  CONTROL_CHARS: /[\x00-\x1f\x7f\ufffd\u0000]/g,
   /** Detects malicious data-URIs with active content types. */
   DATA_URI:
     /data\s*:\s*(?:text\/(?:html|javascript|vbscript|xml)|application\/(?:javascript|xhtml\+xml|xml|x-shockwave-flash)|image\/svg\+xml)/i,

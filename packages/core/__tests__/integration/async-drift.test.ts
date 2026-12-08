@@ -4,21 +4,9 @@
  * Documents session locking and stale-result suppression with controlled promises.
  */
 
+import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { AsyncState, aeNextTick, atom, computed } from '@/index';
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((resolvePromise) => {
-    resolve = resolvePromise;
-  });
-  return { promise, resolve };
-}
-
-async function flushPromiseHandlers(): Promise<void> {
-  await Promise.resolve();
-  await Promise.resolve();
-}
 
 describe('Async Drift Constraint & Recovery', () => {
   it('resolves reliably when dependencies remain stable', async () => {
