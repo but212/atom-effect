@@ -144,7 +144,19 @@ export class SlotBuffer<T> {
    */
   remove(item: T): boolean {
     const idx = this.#indexOf(item);
-    return idx !== -1 && this.#removeAt(idx);
+    if (idx === -1) return false;
+
+    this.#rawWrite(idx, null);
+    this.#activeItemsCount--;
+    if (this.#lockCount > 0) {
+      this.#hasPendingCompact = true;
+    } else if (idx === this.#physicalCapacity - 1 && this.#activeItemsCount === idx) {
+      this.#physicalCapacity = idx;
+      this.#syncOverflowLength(idx);
+    } else {
+      this.compact();
+    }
+    return true;
   }
 
   /**
@@ -287,11 +299,6 @@ export class SlotBuffer<T> {
     this.#hasPendingCompact = false;
   }
 
-  /** Alias for `clear`. */
-  dispose(): void {
-    this.clear();
-  }
-
   #indexOf(item: T): number {
     if (item === null || item === undefined) return -1;
     if (this.#activeItemsCount === 0) return -1;
@@ -342,20 +349,5 @@ export class SlotBuffer<T> {
         this.#overflowBuffer[index - 4] = item;
         break;
     }
-  }
-
-  /** Helper method to remove item at specific index. */
-  #removeAt(index: number): boolean {
-    this.#rawWrite(index, null);
-    this.#activeItemsCount--;
-    if (this.#lockCount > 0) {
-      this.#hasPendingCompact = true;
-    } else if (index === this.#physicalCapacity - 1 && this.#activeItemsCount === index) {
-      this.#physicalCapacity = index;
-      this.#syncOverflowLength(index);
-    } else {
-      this.compact();
-    }
-    return true;
   }
 }

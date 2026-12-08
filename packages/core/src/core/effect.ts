@@ -68,7 +68,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
         ? () => {
             const executionResult = runInFlushScope(() => this.execute());
             if (
-              Result.isErr(executionResult) &&
+              !executionResult.ok &&
               !(
                 executionResult.error instanceof SchedulerError &&
                 executionResult.error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT
@@ -129,7 +129,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
     }
 
     const budgetValidationResult = this.#validateBudget();
-    if (Result.isErr(budgetValidationResult)) return budgetValidationResult;
+    if (!budgetValidationResult.ok) return budgetValidationResult;
     if (IS_DEV) debug.trackUpdate(this.id, debug.getDebugName(this));
 
     this.flags |= FLAGS.EFFECT_EXECUTING;
@@ -243,7 +243,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
 
     // Constraint: Global safeguard against aggregate scheduler instability.
     const globalExecutionCountResult = scheduler.incrementFlushExecutionCount(this);
-    if (Result.isErr(globalExecutionCountResult)) {
+    if (!globalExecutionCountResult.ok) {
       return globalExecutionCountResult;
     }
 

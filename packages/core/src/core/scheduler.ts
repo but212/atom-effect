@@ -147,7 +147,7 @@ class ReactiveScheduler {
           job();
         } else {
           const executionResult = job.execute() as Result<void, Error> | void;
-          if (executionResult !== undefined && Result.isErr(executionResult)) {
+          if (executionResult !== undefined && !executionResult.ok) {
             const executionError = executionResult.error;
             if (
               !(

@@ -7,28 +7,25 @@
 
 ### Core
 
-#### Fixed
-
-- **Computed**: Stale async rejections are suppressed; pending invalidations during async evaluation trigger immediate recomputation.
-- **Tracker**: Session epochs are decoupled from scheduler deduplication; active dependencies are deduplicated if an epoch is clobbered by child tracking. Declared `_nextEpoch` instance field for V8 monomorphism.
-- **Scheduler**: Active scheduler execution state flags are preserved during nested `flushSync` calls.
-- **Atom**: Pending notifications are recorded after notifying computed subscribers to prevent stale re-entrancy.
-- **Lens**: `cloneAndSet` preserves prototype-less objects created via `Object.create(null)`.
-
 #### Changed
 
-- **BREAKING** **Scheduler**: `globalScheduler.schedule()` now returns `void` and throws `SchedulerError` directly on invalid jobs in `IS_DEV` instead of returning `Result<void, Error>`; aggregate execution limit overflow uses `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` instead of `AggregateExecutionLimitError`.
-- **BREAKING** **Constants**: `IS_DEV` is now evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV` (removed `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups).
-- **Tracker**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `ReactiveTracker` (`truncateDepsFrom`, `isDepsDirty`).
-- **Constants**: Collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`.
-- **Core**: Extracted `ReactiveNodeBase` and `SubscribableBase` in `base.ts`, replaced internal `ReactiveNode` with `SubscribableNode`, and removed redundant `SCHEDULER_STATE.BATCHING` flag in favor of `#batchDepth > 0`.
-- Removed obsolete tracking helpers in `base.ts` and redundant internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`).
-- Exported `Executable`, `Subscriber`, and `SubscriberTarget` types from the public entry point.
+- **BREAKING** **Scheduler**: `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (was `Result<void, Error>`); aggregate execution limit overflow throws `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` (was `AggregateExecutionLimitError`).
+- **BREAKING** **Constants**: `IS_DEV` is evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV` (removed `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups).
+- **Exports**: Exported `Executable`, `Subscriber`, and `SubscriberTarget` types from the public entry point.
+- **Internal**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `ReactiveTracker` (`truncateDepsFrom`, `isDepsDirty`); collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`; extracted `ReactiveNodeBase` and `SubscribableBase` in `base.ts`, replacing `ReactiveNode` with `SubscribableNode`; replaced `SCHEDULER_STATE.BATCHING` with `#batchDepth > 0`; removed obsolete `base.ts` tracking helpers and internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`).
 
 #### Removed
 
-- **BREAKING** `composeLens` removed from public exports; use `atomLens(lens, path)` directly.
-- **BREAKING** Removed `_tag` property from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`.
+- **BREAKING** `composeLens` from public exports; use `atomLens(lens, path)` directly.
+- **BREAKING** `_tag` property from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`.
+
+#### Fixed
+
+- **Computed**: Suppressed stale async rejections; pending invalidations during async evaluation trigger immediate recomputation.
+- **Tracker**: Decoupled session epochs from scheduler deduplication and deduplicated active dependencies when an epoch is clobbered by child tracking; declared `_nextEpoch` instance field for V8 monomorphism.
+- **Scheduler**: Preserved active execution state flags during nested `flushSync` calls.
+- **Atom**: Recorded pending notifications after notifying computed subscribers to prevent stale re-entrancy.
+- **Lens**: Preserved prototype-less objects (`Object.create(null)`) in `cloneAndSet`.
 
 ### jQuery
 
@@ -36,31 +33,32 @@
 
 - **atomOn**: Supported `false` as a handler in `.atomOn(event, false)` to prevent default and stop propagation.
 
-#### Removed
-
-- **BREAKING** `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()`, and internal form-binding modules (`form.ts`, `form-field-atoms.ts`). Use `.atomVal()` and `.atomChecked()` for two-way form control bindings.
-- Removed deprecated `DisposableWritableAtom` type alias in favor of `WritableAtom`.
-
-#### Fixed
-
-- **atomList**: Sparing and reconnect operations reset `isKept` flags to prevent detached node memory leaks.
-- **atomList**: Keyed reconciliation guards head indices when duplicate keys are encountered.
-- **atomList**: `DocumentFragment` empty placeholders are cloned on insertion; non-element nodes are ignored.
-- **atomList**: `commitRemoval` removes child nodes still owned by a detached list container.
-- **Lifecycle**: Scoped `.detach()` and `.remove()` suppression to `MutationRecord` deliveries so later native removals still clean up and replacement bindings are preserved.
-- **Lifecycle**: Auto-cleanup supports non-HTML `Element` nodes (e.g. SVG elements).
-- **Security**: `sanitizeHtml` detects spaced `expression(...)` patterns and blocks multi-URL declarations in CSS; SVG `attributeName` casing is normalized.
-- **Unified**: Removed redundant `change` event listener registration in `bindChecked`.
-
 #### Changed
 
 - **Lifecycle**: Folded `AutoCleanup` into `BindingRegistry`, moved `atomEachElement` to `utils`, and merged `bindEvents` into `bindOn`.
 
-### Utils
+#### Removed
+
+- **BREAKING** `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()`, and internal form-binding modules (`form.ts`, `form-field-atoms.ts`); use `.atomVal()` and `.atomChecked()` for two-way form control bindings.
+- Deprecated `DisposableWritableAtom` type alias; use `WritableAtom`.
 
 #### Fixed
 
-- **SlotBuffer**: Indices in `at()`, `setAt()`, and `truncateFrom()` are clamped to `0` when negative values are passed.
+- **atomList**: Reset `isKept` on sparing/reconnect to prevent detached node leaks; guarded head indices on duplicate keys during keyed reconciliation; cloned `DocumentFragment` empty placeholders on insertion while ignoring non-element nodes; removed owned child nodes from detached list containers in `commitRemoval`.
+- **Lifecycle**: Scoped `.detach()` and `.remove()` suppression to `MutationRecord` deliveries so subsequent native removals clean up and replacement bindings persist; extended auto-cleanup to non-HTML `Element` nodes (e.g., SVG).
+- **Security**: `sanitizeHtml` detects spaced `expression(...)` patterns, blocks multi-URL CSS declarations, and normalizes SVG `attributeName` casing.
+- **Unified**: Removed redundant `change` event listener registration in `bindChecked`.
+
+### Utils
+
+#### Removed
+
+- **BREAKING** **Result**: Removed `Result.isErr()`; check `!result.ok` instead.
+- **BREAKING** **SlotBuffer**: Removed `dispose()` alias; use `clear()` directly.
+
+#### Fixed
+
+- **SlotBuffer**: Clamped negative indices in `at()`, `setAt()`, and `truncateFrom()` to `0`.
 
 ### Documentation
 

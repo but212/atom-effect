@@ -422,7 +422,7 @@ describe('Scheduler Engine', () => {
 
         // The 10001st call should exceed the limit and return an error
         const overflowRes = scheduler.incrementFlushExecutionCount();
-        expect(Result.isErr(overflowRes)).toBe(true);
+        expect(overflowRes.ok).toBe(false);
         expect(overflowRes.error?.message).toContain('Infinite loop detected: limit exceeded');
 
         scheduler.endFlush();
@@ -486,7 +486,7 @@ describe('Scheduler Engine', () => {
 
           expect(scheduler.startFlush()).toBe(true);
           exhaustSessionBudget();
-          expect(Result.isErr(scheduler.incrementFlushExecutionCount(failingJob))).toBe(true);
+          expect(scheduler.incrementFlushExecutionCount(failingJob).ok).toBe(false);
 
           expect(onOverflow).toHaveBeenCalledTimes(1);
           expect(onOverflow).toHaveBeenCalledWith(1, [failingJob]);
@@ -496,7 +496,7 @@ describe('Scheduler Engine', () => {
           expect(scheduler.queueSize).toBe(1);
 
           // Same session, recovery already spent: a later job is dropped, not retried.
-          expect(Result.isErr(scheduler.incrementFlushExecutionCount(lateJob))).toBe(true);
+          expect(scheduler.incrementFlushExecutionCount(lateJob).ok).toBe(false);
           expect(lateJob._onDrop).toHaveBeenCalledTimes(1);
           expect(failingJob._onDrop).not.toHaveBeenCalled();
           expect(onOverflow).toHaveBeenCalledTimes(1);

@@ -344,7 +344,6 @@ Discriminated union `Ok<T> | Err<E>` for non-throwing error handling (default `E
 | :--- | :--- |
 | `ok(v)` | Ok wrapping `v`; `undefined` reuses frozen `voidSuccessResult` singleton (zero allocation). |
 | `err(e)` | Err wrapping `e`. |
-| `isErr(r)` | Type guard. |
 | `unwrap(r)` | Returns `value` if Ok; **throws wrapped error** if Err. |
 | `tryCatch(fn)` | Runs sync `fn`; wraps throws via `ensureError` into `Err`. |
 

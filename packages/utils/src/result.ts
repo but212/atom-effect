@@ -82,7 +82,7 @@ function ensureError(error: unknown): Error {
  * const res = Result.ok(42);
  */
 function ok(): Ok<void>;
-function ok<T, E = never>(successValue: T): Ok<T>;
+function ok<T>(successValue: T): Ok<T>;
 function ok<T>(successValue?: T): Ok<T> {
   return successValue === undefined
     ? (voidSuccessResult as Ok<T>)
@@ -105,7 +105,7 @@ function ok<T>(successValue?: T): Ok<T> {
  * @example
  * const res = Result.err(new Error("failed"));
  */
-function err<_T = never, E = Error>(failureError: E): Err<E> {
+function err<E = Error>(failureError: E): Err<E> {
   return {
     ok: false,
     value: undefined,
@@ -123,14 +123,6 @@ function err<_T = never, E = Error>(failureError: E): Err<E> {
 export const Result = {
   ok,
   err,
-
-  /**
-   * Type guard to check if a Result contains an error (Err).
-   *
-   * @param result The Result to check.
-   * @returns True if the Result is Err, false otherwise.
-   */
-  isErr: <T, E>(result: Result<T, E>): result is Err<E> => !result.ok,
 
   /**
    * Extracts the value if Ok, otherwise throws the error.
