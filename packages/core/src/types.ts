@@ -6,7 +6,7 @@
  * Consolidates all base, reactive, API, internal, error, debug, and scheduler types.
  */
 
-import type { Equal, Merge, Prettify, SlotBuffer } from '@but212/atom-effect-utils';
+import type { Equal, Merge, SlotBuffer } from '@but212/atom-effect-utils';
 import type { AsyncState, BRAND } from '@/constants';
 import type { AtomError } from '@/utils/errors';
 
@@ -20,7 +20,7 @@ export type DependencyId = number;
  * Represents an object identifiable by a process-local DependencyId, typically used in debugging/diagnostics.
  * @internal
  */
-export type IdentifiableNode = object & { id: DependencyId };
+export type IdentifiableNode = object & { id: DependencyId; readonly [BRAND]?: number };
 
 /**
  * Interface for objects requiring explicit resource release.
@@ -160,11 +160,17 @@ export interface ComputedAtom<T = unknown> extends ReadonlyAtom<T> {
 }
 
 /**
+ * Common execution contract shared by reactive subscribers and scheduler jobs.
+ */
+export interface Executable {
+  /** Invoked to perform the unit of work. */
+  execute(): void;
+}
+
+/**
  * Represents a target that can react to dependency changes.
  */
-export interface Subscriber {
-  /** Invoked by the scheduler to perform the node's update logic. */
-  execute(): void;
+export interface Subscriber extends Executable {
   /** @internal Identifies computed nodes for synchronous dirty propagation. */
   readonly isComputed?: boolean;
 }
@@ -199,25 +205,13 @@ export interface DependencyLink {
 }
 
 /**
- * The complete structure for a reactive node participating in the graph,
- * including listeners and upstream buffers.
+ * Minimal contract required by `nodeSubscribe` and `nodeNotifySubscribers`.
  * @internal
  */
-export interface ReactiveNode<T = unknown> extends Dependency<T>, Disposable {
-  readonly isRejected: boolean;
-  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
-}
-
-/**
- * A reactive node that also tracks dependencies.
- * @internal
- */
-export interface ReactiveDependencyTracker extends IdentifiableNode {
+export interface SubscribableNode<T = unknown> {
+  readonly id: DependencyId;
   flags: number;
-  _depSlots: SlotBuffer<DependencyLink>;
-  _depFlags: number;
-  _trackEpoch: number;
-  _trackCount: number;
+  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
 }
 
 /**
@@ -240,9 +234,7 @@ export type SubscriberTarget<T> = ((newValue?: T, oldValue?: T) => void) | Subsc
  * Represents a reactive node or object that can be scheduled for execution.
  * @internal
  */
-export interface SchedulerJobObject {
-  /** The core logic to be executed when the job is flushed. */
-  execute(): void;
+export interface SchedulerJobObject extends Executable {
   /** Tracks the scheduler epoch in which this job was last added. */
   _nextEpoch?: number | undefined;
   /**
@@ -278,18 +270,6 @@ export interface JobBuffer {
   items: (SchedulerJob | undefined)[];
   /** Current number of active jobs in the buffer. */
   size: number;
-}
-
-/**
- * Global safety configuration parameters for the Scheduler.
- * @internal
- */
-export interface SchedulerConfig {
-  MAX_EXECUTIONS_PER_SECOND: number;
-  MAX_EXECUTIONS_PER_EFFECT: number;
-  MAX_EXECUTIONS_PER_FLUSH: number;
-  MAX_FLUSH_ITERATIONS: number;
-  MIN_FLUSH_ITERATIONS: number;
 }
 
 /**
@@ -372,4 +352,4 @@ export type UnboxDependency<D> = D extends Dependency<infer V> ? V : never;
  */
 export type MergedDependencyValue<T extends readonly unknown[]> = Merge<UnboxDependency<T[number]>>;
 
-export type { Equal, Merge, Prettify };
+export type { Equal };

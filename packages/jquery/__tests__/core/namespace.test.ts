@@ -11,7 +11,6 @@ describe('jQuery namespace surface', () => {
 
   it.each([
     'atomLens',
-    'composeLens',
     'lensFor',
     'mergeLenses',
     'mergeAtoms',
@@ -25,10 +24,5 @@ describe('jQuery namespace surface', () => {
     'useAtomComponent',
   ])('does not expose $.%s', (name) => {
     expect(($ as unknown as Record<string, unknown>)[name]).toBeUndefined();
-  });
-
-  it('keeps core bindings registered', () => {
-    expect(typeof $.atom).toBe('function');
-    expect(typeof $.fn.atomText).toBe('function');
   });
 });

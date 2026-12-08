@@ -14,27 +14,24 @@
  * not prevent the garbage collection of reactive nodes.
  */
 
-import {
-  BRAND,
-  BRAND_IDENTITY_MAP,
-  BRAND_MASK,
-  DEBUG_CONFIG,
-  DEBUG_PREFIX,
-  IS_DEV,
-  SMI_MAX,
-} from '@/constants';
+import { BRAND, BrandFlags, DEBUG_CONFIG, IS_DEV, LOG_PREFIX } from '@/constants';
 import type { DebugConfig, DependencyId, IdentifiableNode, NodeMetadata } from '@/types';
+
+const BRAND_MASK = BrandFlags.Atom | BrandFlags.Computed | BrandFlags.Effect;
+
+const BRAND_IDENTITY_MAP = {
+  [BrandFlags.Atom]: { type: 'atom', prefix: 'atom_' },
+  [BrandFlags.Atom | BrandFlags.Computed]: { type: 'computed', prefix: 'calc_' },
+  [BrandFlags.Effect]: { type: 'effect', prefix: 'fx_' },
+} as const;
 
 /** Shared no-op function to reduce memory pressure in production. @internal */
 const noopCallback = () => {};
 
-/** Helper to resolve fallback node identity structurally. @internal */
-type DebugTarget = {
-  readonly id?: DependencyId;
-  readonly [BRAND]?: number;
-};
-
-const getFallbackIdentity = (targetObject: DebugTarget, id: DependencyId): NodeMetadata => {
+const getFallbackIdentity = (
+  targetObject: Partial<IdentifiableNode>,
+  id: DependencyId
+): NodeMetadata => {
   const brand = targetObject[BRAND];
   const brandMetadata = brand === undefined ? undefined : BRAND_IDENTITY_MAP[brand & BRAND_MASK];
   const type = brandMetadata?.type ?? 'unknown';
@@ -52,8 +49,7 @@ class DevDebugEngine implements DebugConfig {
   #updateCounts = new Map<DependencyId, number>();
   #registry = new Map<DependencyId, NodeMetadata>();
   #failedEvaluations = new Set<DependencyId>();
-  #isCleanupScheduled = false;
-  #isFailureCleanupScheduled = false;
+  #isResetScheduled = false;
 
   #pruneNode(id: DependencyId): void {
     this.#registry.delete(id);
@@ -77,7 +73,9 @@ class DevDebugEngine implements DebugConfig {
    * BRAND discriminator. Falls back to structural probing if the node is not
    * yet registered.
    */
-  #resolveIdentity(targetObject: DebugTarget): { name: string; type: string } | undefined {
+  #resolveIdentity(
+    targetObject: Partial<IdentifiableNode>
+  ): { name: string; type: string } | undefined {
     if (targetObject === null || typeof targetObject !== 'object') {
       return undefined;
     }
@@ -90,7 +88,7 @@ class DevDebugEngine implements DebugConfig {
     return this.#registry.get(id) ?? getFallbackIdentity(targetObject, id);
   }
 
-  #getOrCreateMetadata(targetObject: DebugTarget, id: DependencyId): NodeMetadata {
+  #getOrCreateMetadata(targetObject: Partial<IdentifiableNode>, id: DependencyId): NodeMetadata {
     let nodeMetadata = this.#registry.get(id);
     if (!nodeMetadata) {
       nodeMetadata = getFallbackIdentity(targetObject, id);
@@ -99,15 +97,18 @@ class DevDebugEngine implements DebugConfig {
     return nodeMetadata;
   }
 
-  #resetUpdateCounts = (): void => {
+  #resetMicrotaskState = (): void => {
     this.#updateCounts.clear();
-    this.#isCleanupScheduled = false;
+    this.#failedEvaluations.clear();
+    this.#isResetScheduled = false;
   };
 
-  #resetFailedEvaluations = (): void => {
-    this.#failedEvaluations.clear();
-    this.#isFailureCleanupScheduled = false;
-  };
+  #scheduleMicrotaskReset(): void {
+    if (!this.#isResetScheduled) {
+      this.#isResetScheduled = true;
+      queueMicrotask(this.#resetMicrotaskState);
+    }
+  }
 
   registerNode(node: IdentifiableNode): void {
     if (!this.isEnabled || node === null || typeof node !== 'object' || node.id === undefined) {
@@ -171,28 +172,22 @@ class DevDebugEngine implements DebugConfig {
     if (updateCount > threshold) {
       if (updateCount === threshold + 1) {
         console.warn(
-          `${DEBUG_PREFIX} Infinite loop detected for ${name ?? `dependency ${id}`}. ` +
+          `${LOG_PREFIX} Infinite loop detected for ${name ?? `dependency ${id}`}. ` +
             `Detected ${updateCount} updates within a single execution scope, exceeding the threshold of ${threshold}.`
         );
       }
     }
 
-    if (!this.#isCleanupScheduled) {
-      this.#isCleanupScheduled = true;
-      queueMicrotask(this.#resetUpdateCounts);
-    }
+    this.#scheduleMicrotaskReset();
   }
 
   trackEvaluationFailure(id: DependencyId): void {
     if (!this.isEnabled || this.#failedEvaluations.has(id)) return;
 
     this.#failedEvaluations.add(id);
-    console.warn(`${DEBUG_PREFIX} Dependency #${id} evaluation failed during dirty check.`);
+    console.warn(`${LOG_PREFIX} Dependency #${id} evaluation failed during dirty check.`);
 
-    if (!this.#isFailureCleanupScheduled) {
-      this.#isFailureCleanupScheduled = true;
-      queueMicrotask(this.#resetFailedEvaluations);
-    }
+    this.#scheduleMicrotaskReset();
   }
 
   getDebugName(targetObject: object | null | undefined): string | undefined {
@@ -250,20 +245,3 @@ const ProdDebugController: DebugConfig = {
  * Resolves to a no-op controller in production to ensure zero performance impact.
  */
 export const debug: DebugConfig = IS_DEV ? new DevDebugEngine() : ProdDebugController;
-
-/**
- * Direct export for hot-path usage (proxied to the debug singleton).
- */
-
-/** @internal */
-let nextNodeId = 1;
-
-/**
- * Logic: Node Identity
- * Generates a process-local numeric ID for each reactive node.
- * IDs are used for dependency tracking, graph visualization, and debugging;
- * node-level SMI masking limits lifetime uniqueness after rollover.
- *
- * @returns A process-local `DependencyId`.
- */
-export const generateId = (): DependencyId => nextNodeId++ & SMI_MAX;

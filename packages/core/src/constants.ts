@@ -11,11 +11,8 @@
  * bitwise performance, and reduces V8 engine de-optimization vectors.
  */
 
-import type { SchedulerConfig } from './types';
-
 declare global {
   var __DEV__: boolean | undefined;
-  var __ATOM_DEBUG__: boolean | undefined;
 
   interface ImportMeta {
     readonly env?: {
@@ -66,22 +63,6 @@ export const BrandFlags = {
 } as const;
 
 /**
- * @internal
- * Constraint: Mask for isolating core type bits (Atom, Computed, Effect).
- */
-export const BRAND_MASK = BrandFlags.Atom | BrandFlags.Computed | BrandFlags.Effect;
-
-/**
- * @internal
- * Role: Map for resolving human-readable type identities from brand bitmasks.
- */
-export const BRAND_IDENTITY_MAP = {
-  [BrandFlags.Atom]: { type: 'atom', prefix: 'atom_' },
-  [BrandFlags.Atom | BrandFlags.Computed]: { type: 'computed', prefix: 'calc_' },
-  [BrandFlags.Effect]: { type: 'effect', prefix: 'fx_' },
-} as const;
-
-/**
  * States representing the execution phase of asynchronous reactive nodes.
  *
  * When to use:
@@ -119,19 +100,6 @@ export const LOG_PREFIX = '[atom-effect]';
 
 /**
  * @internal
- * Role: Standardized prefix for development-only diagnostic console warnings.
- */
-export const DEBUG_PREFIX = '[Atom Effect]';
-
-/**
- * @internal
- * Why: `Object.is` is preferred over `===` because it handles `NaN` and `+0/-0`
- * correctly, preventing infinite recursion or unnecessary updates on edge cases.
- */
-export const DEFAULT_EQUAL = Object.is;
-
-/**
- * @internal
  * Why: V8 represents 31-bit signed integers directly in registers (SMI) on
  * 64-bit systems, avoiding heap allocation and boxing. Ideal for epoch counters.
  */
@@ -150,20 +118,9 @@ export const DEBUG_CONFIG = {
 
 /**
  * @internal
- * Constraint: Limits lens property generation to prevent stack overflow.
- * Protects the path resolver against circular or excessively deep hierarchies.
+ * Logic: Initial value for epoch-based dependency staleness tracking.
  */
-export const LENS_CONFIG = {
-  MAX_PATH_DEPTH: 8,
-} as const;
-
-/**
- * @internal
- * Logic: Initial values for epoch-based dependency staleness tracking.
- */
-export const EPOCH_CONSTANTS = {
-  UNINITIALIZED: -1,
-} satisfies Record<string, number>;
+export const UNINITIALIZED_EPOCH = -1;
 
 /**
  * A boolean flag indicating whether the library is running in a development environment.
@@ -173,8 +130,8 @@ export const EPOCH_CONSTANTS = {
  * - When configuring custom logger thresholds.
  *
  * @remarks
- * Resolved dynamically using a self-evaluating IIFE. Inspects bundler environment flags,
- * Node process variables, and global window properties (`__ATOM_DEBUG__` / `sessionStorage`).
+ * Resolved from static bundler/environment flags (`NODE_ENV`, `__DEV__`, `import.meta.env.DEV`)
+ * so bundlers can statically dead-code-eliminate `IS_DEV` branches.
  *
  * @example
  * ```typescript
@@ -185,27 +142,17 @@ export const EPOCH_CONSTANTS = {
  * }
  * ```
  */
-export const IS_DEV = (() => {
-  try {
-    if (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') return true;
-    if (typeof __DEV__ !== 'undefined' && __DEV__) return true;
-    if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) return true;
-    if (typeof globalThis !== 'undefined' && globalThis.__ATOM_DEBUG__) return true;
-    if (
-      typeof sessionStorage !== 'undefined' &&
-      sessionStorage.getItem('__ATOM_DEBUG__') === 'true'
-    )
-      return true;
-  } catch {}
-  return false;
-})();
+export const IS_DEV: boolean =
+  (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') ||
+  (typeof __DEV__ !== 'undefined' && Boolean(__DEV__)) ||
+  (typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV));
 
 /**
  * @internal
  * Role: Master dictionary of internal node state flags.
  * Organized into offsets (0: Core, 8: Computed, 16: Async, 24: Atom, 28: Effect).
  */
-const FLAGS = {
+export const FLAGS = {
   DISPOSED: 1 << 0,
 
   DIRTY: 1 << 8,
@@ -227,69 +174,13 @@ const FLAGS = {
 
 /**
  * @internal
- * Optimization: Compound masks for batched bitwise node validations.
- * Allows validating complex condition combinations (e.g., recomputing or cyclic)
- * using a single bitwise comparison instead of branching multiple checks.
- */
-export const STATE_MASKS = {
-  ASYNC_MASK: FLAGS.ASYNC_MASK,
-  CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
-  LIFECYCLE_MASK: FLAGS.ASYNC_MASK | FLAGS.DIRTY,
-} as const;
-
-/**
- * @internal
- * Role: Flag contract exposing public capabilities for generic state nodes.
- */
-export const STATE_FLAGS = {
-  DISPOSED: FLAGS.DISPOSED,
-} as const;
-
-/**
- * @internal
- * Role: Flag contract exposing public capabilities for Effect nodes.
- */
-export const EFFECT_STATE_FLAGS = {
-  DISPOSED: FLAGS.DISPOSED,
-  EXECUTING: FLAGS.EFFECT_EXECUTING,
-} as const;
-
-/**
- * @internal
- * Role: Flag contract exposing public capabilities for Computed nodes.
- */
-export const COMPUTED_STATE_FLAGS = {
-  DISPOSED: FLAGS.DISPOSED,
-  DIRTY: FLAGS.DIRTY,
-  IDLE: FLAGS.IDLE,
-  PENDING: FLAGS.PENDING,
-  RESOLVED: FLAGS.RESOLVED,
-  REJECTED: FLAGS.REJECTED,
-  RECOMPUTING: FLAGS.RECOMPUTING,
-  FORCE_COMPUTE: FLAGS.FORCE_COMPUTE,
-  CHECKING_DIRTY: FLAGS.CHECKING_DIRTY,
-} as const;
-
-/**
- * @internal
- * Role: Flag contract exposing public capabilities for Atom nodes.
- */
-export const ATOM_STATE_FLAGS = {
-  DISPOSED: FLAGS.DISPOSED,
-  SYNC: FLAGS.ATOM_SYNC,
-  NOTIFICATION_SCHEDULED: FLAGS.ATOM_NOTIFICATION_SCHEDULED,
-} as const;
-
-/**
- * @internal
  * Logic: Internal state machine flags for scheduler updates.
- * Manages overlapping states (batching, flushing) in a single bitfield.
+ * Manages overlapping states (flushing) in a single bitfield.
  */
 export const SCHEDULER_STATE = Object.freeze({
   IDLE: 0,
   PROCESSING: 1 << 0,
   FLUSHING_SYNC: 1 << 1,
-  BATCHING: 1 << 2,
 } as const);
 
 /**
@@ -299,7 +190,7 @@ export const SCHEDULER_STATE = Object.freeze({
  * - When tuning custom execution bounds for high-frequency or nested reactive updates.
  *
  * @remarks
- * Conforms to the `SchedulerConfig` interface. Limits nested iterations and execution
+ * Limits nested iterations and execution
  * counts to prevent runaway microtask queues from freezing the event loop.
  *
  * @example
@@ -315,7 +206,12 @@ export const SCHEDULER_CONFIG = Object.freeze({
   MAX_EXECUTIONS_PER_FLUSH: 10000,
   MAX_FLUSH_ITERATIONS: 1000,
   MIN_FLUSH_ITERATIONS: 10,
-} as const satisfies SchedulerConfig);
+} as const);
+
+/** @internal */
+export const ERROR_CODES = {
+  AGGREGATE_EXECUTION_LIMIT: 'ERR_AGGREGATE_EXECUTION_LIMIT',
+} as const;
 
 /**
  * @internal
@@ -353,5 +249,6 @@ export const ERROR_MESSAGES = {
 /**
  * A unique identity required to distinguish between an intentional
  * 'undefined' value and a property that has not been initialized.
+ * @internal
  */
-export const NO_DEFAULT_VALUE = Symbol('AtomEffect.NoDefaultValue');
+export const UNSET = Symbol('AtomEffect.Unset');

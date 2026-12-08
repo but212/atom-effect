@@ -10,58 +10,151 @@
  * injection with a multi-pass reconciliation algorithm for updates.
  */
 
+import type { EffectObject } from '@but212/atom-effect';
 import $ from 'jquery';
-import { SYSTEM_LIST } from '@/constants';
-import type { ListOptions } from '@/types';
+import { cleanupTree } from '@/core/registry';
+import type { ListKey, ListOptions } from '@/types';
 import { debug } from '@/utils/debug';
 import { sanitizeHtml } from '@/utils/sanitize';
-import { type ListContext, removeNode } from './context';
-import { ItemState, type PreparedDiff } from './types';
-import { injectKeyToHtml, replaceDomNodes } from './utils';
+import { ItemState, type ListSnapshot, type PreparedDiff } from './diff';
 
-function isJQuery(obj: unknown): obj is JQuery {
-  return obj instanceof $;
+export interface ListContext<T> {
+  snapshots: ListSnapshot<T>[];
+  readonly removingNodes: Set<Node[]>;
+  keyToIndex: Map<ListKey, number>;
+  $emptyElement: JQuery<Element> | null;
+  reactiveEffect: EffectObject | undefined;
+  readonly $container: JQuery;
+  readonly onRemove: (($element: JQuery) => Promise<void> | void) | undefined;
 }
 
-function isStringArray(array: unknown[]): array is string[] {
-  return array.every((element) => typeof element === 'string');
+/** Full cleanup of state and DOM references. */
+export function disposeContext<T>(listContext: ListContext<T>): void {
+  listContext.reactiveEffect?.dispose();
+
+  const nodes = new Set<Node[]>();
+  for (const snapshot of listContext.snapshots) {
+    if (snapshot.node) nodes.add(snapshot.node);
+  }
+  for (const pending of listContext.removingNodes) nodes.add(pending);
+
+  for (const itemNodes of nodes) {
+    for (const node of itemNodes) {
+      cleanupTree(node);
+      if (node.parentNode) node.parentNode.removeChild(node);
+    }
+  }
+
+  listContext.removingNodes.clear();
+  listContext.snapshots = [];
+  listContext.keyToIndex.clear();
+  listContext.$emptyElement?.remove();
+  listContext.$emptyElement = null;
+  listContext.$container.off('.atomList');
+}
+
+/** Marks an item's nodes as "in transit" and starts the removal lifecycle. */
+export function removeNode<T>(listContext: ListContext<T>, nodes: Node[]): void {
+  for (let i = 0; i < nodes.length; i++) {
+    const element = nodes[i];
+    if (element instanceof Element) element.removeAttribute('data-atom-key');
+  }
+  listContext.removingNodes.add(nodes);
+  const $element = $(nodes as HTMLElement[]);
+  const removalResult = listContext.onRemove?.($element);
+
+  if (removalResult instanceof Promise) {
+    const commit = () => commitRemoval(listContext, nodes);
+    removalResult.then(commit, commit);
+  } else {
+    commitRemoval(listContext, nodes);
+  }
+}
+
+/** Finalizes DOM removal and state cleanup. */
+function commitRemoval<T>(listContext: ListContext<T>, nodes: Node[]): void {
+  try {
+    if (listContext.reactiveEffect?.isDisposed) return;
+
+    // Re-bind backstop: if any of these exact nodes was re-bound live while the
+    // async removal was pending (re-carrying data-atom-key), do NOT tear it down.
+    for (let i = 0; i < nodes.length; i++) {
+      const element = nodes[i];
+      if (element instanceof Element && element.hasAttribute('data-atom-key')) return;
+    }
+
+    const container = listContext.$container[0];
+    for (const node of nodes) {
+      cleanupTree(node);
+      const parent = node.parentNode;
+      // A list still owns its children while detached from the document.
+      if (parent && (parent === container || node.isConnected)) parent.removeChild(node);
+    }
+  } finally {
+    listContext.removingNodes.delete(nodes);
+  }
+}
+
+const HTML_TAG_START_REGEXP = /^\s*<([a-zA-Z][^\s/>]*)/;
+const HTML_ESCAPE_REGEXP = /[&"'<>]/g;
+const HTML_ESCAPE_MAP: Record<string, string> = {
+  '&': '&amp;',
+  '"': '&quot;',
+  "'": '&#39;',
+  '<': '&lt;',
+  '>': '&gt;',
+};
+
+/** Injects 'data-atom-key' attribute directly into an HTML string's root element. */
+export function injectKeyToHtml(html: string, key: string): string {
+  const match = html.match(HTML_TAG_START_REGEXP);
+  if (!match) return html;
+
+  const insertIndex = match[0].length;
+  const escapedKey = key.replace(HTML_ESCAPE_REGEXP, (ch) => HTML_ESCAPE_MAP[ch] ?? ch);
+  return `${html.slice(0, insertIndex)} data-atom-key="${escapedKey}"${html.slice(insertIndex)}`;
+}
+
+/** Swaps old DOM nodes with new DOM nodes in place and cleans up reactive resources. */
+function replaceDomNodes(oldNodes: Node[], newNodes: Node[]): void {
+  for (const node of oldNodes) cleanupTree(node);
+  const firstPreviousNode = oldNodes[0];
+  if (firstPreviousNode?.parentNode) {
+    const parent = firstPreviousNode.parentNode;
+    for (let i = 0; i < newNodes.length; i++) {
+      const element = newNodes[i];
+      if (element) parent.insertBefore(element, firstPreviousNode);
+    }
+    for (let i = 0; i < oldNodes.length; i++) {
+      const element = oldNodes[i];
+      if (element?.parentNode) {
+        element.parentNode.removeChild(element);
+      }
+    }
+  }
 }
 
 /**
- * Extracts raw Nodes from a render result.
+ * Extracts raw Nodes from a render result or empty placeholder source.
  * Performance: Bypasses jQuery wrapper allocation.
  */
-function getElements(elementSource: unknown): Node[] {
+function getElements(elementSource: unknown, cloneFragments = false): Node[] {
   if (typeof elementSource === 'string') {
     return $.parseHTML(elementSource) || [];
   }
-  if (isJQuery(elementSource)) {
-    return elementSource.get();
-  }
   if (elementSource instanceof DocumentFragment) {
-    return Array.from(elementSource.childNodes);
+    const source = cloneFragments
+      ? (elementSource.cloneNode(true) as DocumentFragment)
+      : elementSource;
+    return Array.from(source.childNodes);
   }
   if (elementSource instanceof Node) {
     return [elementSource];
   }
-  return [];
-}
-
-/**
- * Optimization: Zero-allocation
- * Inserts elements before a reference node while avoiding unnecessary array
- * allocations for jQuery collections.
- */
-function insertOrAppend(
-  nodes: Node[] | undefined,
-  nextNode: Node | null,
-  container: Element
-): void {
-  if (!nodes) return;
-  for (let i = 0; i < nodes.length; i++) {
-    const element = nodes[i];
-    if (element) container.insertBefore(element, nextNode);
+  if (typeof elementSource === 'object' && elementSource !== null && 'length' in elementSource) {
+    return Array.from(elementSource as ArrayLike<Node>);
   }
+  return [];
 }
 
 /**
@@ -71,7 +164,6 @@ function insertOrAppend(
 export function handleEmpty<T>(
   ctx: ListContext<T>,
   itemCount: number,
-  $container: JQuery,
   empty: ListOptions<T>['empty']
 ): void {
   if (ctx.$emptyElement && itemCount > 0) {
@@ -82,30 +174,21 @@ export function handleEmpty<T>(
   // Already empty: the placeholder is showing and there are no item nodes to clear.
   if (ctx.$emptyElement) return;
 
-  const { onRemove, snapshots } = ctx;
+  const { onRemove, snapshots, $container } = ctx;
 
   if (onRemove) {
     for (const listSnapshot of snapshots) {
-      removeNode(ctx, listSnapshot.key, listSnapshot.node);
+      removeNode(ctx, listSnapshot.node);
     }
   } else {
     $container.empty();
   }
 
   if (empty && !ctx.$emptyElement) {
-    if (typeof empty === 'string') {
-      const parsed = $.parseHTML(sanitizeHtml(empty));
-      if (parsed) {
-        ctx.$emptyElement = $(parsed as Element | ArrayLike<Element>).appendTo($container);
-      }
-    } else if (empty instanceof DocumentFragment) {
-      const cloned = empty.cloneNode(true) as DocumentFragment;
-      const childNodes = Array.from(cloned.childNodes);
-      ctx.$emptyElement = $(childNodes as Element[]).appendTo($container);
-    } else {
-      ctx.$emptyElement = $(empty as Element | ArrayLike<Element> | JQuery<Element>).appendTo(
-        $container
-      );
+    const source = typeof empty === 'string' ? sanitizeHtml(empty) : empty;
+    const nodes = getElements(source, true);
+    if (nodes.length > 0 || typeof empty !== 'string') {
+      ctx.$emptyElement = $(nodes as Element[]).appendTo($container);
     }
   }
 
@@ -121,10 +204,10 @@ export function renderItems<T>(
   diff: PreparedDiff<T>,
   options: ListOptions<T>,
   isInitial: boolean
-): Node[] | null {
+): void {
   const { toRender } = diff;
   const renderCount = toRender.length;
-  if (renderCount === 0) return null;
+  if (renderCount === 0) return;
 
   const results = toRender.map((entry) => options.render(entry.item, entry.targetIndex));
 
@@ -140,14 +223,23 @@ export function renderItems<T>(
       })
     : results;
 
-  if (isInitial && isStringArray(sanitized) && !options.events) {
+  if (isInitial && sanitized.every((element) => typeof element === 'string') && !options.events) {
     const allNodes = $.parseHTML(sanitized.join(''));
     if (
       allNodes &&
       allNodes.length === renderCount &&
-      allNodes.every((node) => node.nodeType === 1)
+      allNodes.every(
+        (node, i) =>
+          node.nodeType === 1 &&
+          (node as Element).getAttribute('data-atom-key') === String(toRender[i]?.key)
+      )
     ) {
-      return allNodes;
+      for (let i = 0; i < renderCount; i++) {
+        const slot = toRender[i];
+        const node = allNodes[i];
+        if (slot && node) slot.nodes = [node];
+      }
+      return;
     }
   }
 
@@ -172,18 +264,6 @@ export function renderItems<T>(
     }
     slot.nodes = nodes;
   }
-
-  return null;
-}
-
-/** Runs the bind/onAdd lifecycle for a newly mounted item. */
-function mountItem<T>($node: JQuery, item: T, index: number, options: ListOptions<T>): void {
-  const { bind, onAdd } = options;
-  if (bind) bind($node, item, index);
-  if (onAdd) {
-    onAdd($node);
-    debug.domUpdated(SYSTEM_LIST.PREFIX, $node, 'list.add', item);
-  }
 }
 
 /**
@@ -193,39 +273,12 @@ function mountItem<T>($node: JQuery, item: T, index: number, options: ListOption
 export function placeItems<T>(
   ctx: ListContext<T>,
   diff: PreparedDiff<T>,
-  container: Element,
-  options: ListOptions<T>,
-  coldStartNodes: Node[] | null
+  options: ListOptions<T>
 ): void {
+  const container = ctx.$container[0];
+  if (!container) return;
   const { slots } = diff;
   const count = slots.length;
-
-  if (coldStartNodes) {
-    // Fragments are pre-sanitized upstream (sanitizeHtml + injectKeyToHtml in
-    // renderItems); coldStartNodes were already parsed in renderItems without a second $.parseHTML pass.
-    const parsedFragment = document.createDocumentFragment();
-    for (const node of coldStartNodes) {
-      if (node) parsedFragment.appendChild(node);
-    }
-    container.replaceChildren(parsedFragment);
-    let element = container.firstElementChild;
-    const { bind, onAdd } = options;
-
-    for (let i = 0; i < count; i++) {
-      if (!element) break;
-      const slot = slots[i];
-      if (!slot) continue;
-      const { item } = slot;
-
-      slot.nodes = [element];
-      slot.state = ItemState.Existing;
-
-      // Lazy wrapping: JQuery wrapper only allocated if callback exists
-      if (bind || onAdd) mountItem($(element as HTMLElement), item, i, options);
-      element = element.nextElementSibling;
-    }
-    return;
-  }
 
   // Swap ForceReplace nodes before reordering
   for (const slot of slots) {
@@ -234,7 +287,7 @@ export function placeItems<T>(
     }
   }
 
-  if (ctx.snapshots.length === 0 && ctx.removingKeys.size === 0) {
+  if (ctx.snapshots.length === 0 && ctx.removingNodes.size === 0) {
     const documentFragment = document.createDocumentFragment();
     for (const slot of slots) {
       if (slot?.nodes) {
@@ -244,8 +297,7 @@ export function placeItems<T>(
         }
       }
     }
-    container.innerHTML = '';
-    container.appendChild(documentFragment);
+    container.replaceChildren(documentFragment);
   } else {
     let next: Node | null = null;
     let minimumIndex = Infinity;
@@ -258,10 +310,13 @@ export function placeItems<T>(
 
       const first = node[0];
       if (first) {
-        if (oldIndex !== -1 && oldIndex < minimumIndex) {
+        if (oldIndex !== -1 && oldIndex < minimumIndex && first.parentNode === container) {
           minimumIndex = oldIndex;
         } else {
-          insertOrAppend(node, next, container);
+          for (let j = 0; j < node.length; j++) {
+            const element = node[j];
+            if (element) container.insertBefore(element, next);
+          }
         }
         next = first;
       }
@@ -284,7 +339,11 @@ export function placeItems<T>(
           break;
         case ItemState.New:
         case ItemState.ForceReplace:
-          mountItem($node, item, i, options);
+          if (bind) bind($node, item, i);
+          if (onAdd) {
+            onAdd($node);
+            debug.domUpdated('[atom-list]', $node, 'list.add', item);
+          }
           break;
       }
     }

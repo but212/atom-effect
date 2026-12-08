@@ -1,6 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import { getSelector } from '@/utils';
-import { sanitizeHtml } from '@/utils/sanitize';
 
 describe('Utils', () => {
   describe('getSelector', () => {
@@ -28,27 +27,6 @@ describe('Utils', () => {
       for (const { element, expected } of cases) {
         expect(getSelector(element)).toBe(expected);
       }
-    });
-  });
-
-  describe('sanitizeHtml', () => {
-    it('should preserve comment separators and filter dangerous tags', () => {
-      // Basic preservation
-      expect(sanitizeHtml('<div>A</div><!--sep--><span>B</span>')).toContain('<!--sep-->');
-
-      // Multiple separators
-      const combined = ['<p>1</p>', '<p>2</p>', '<p>3</p>'].join('<!--sep-->');
-      expect(sanitizeHtml(combined).split('<!--sep-->')).toHaveLength(3);
-
-      // Security + preservation
-      const xssPayload =
-        '<div>Safe</div><!--sep--><script>alert(1)</script><!--sep--><span>OK</span>';
-      const sanitized = sanitizeHtml(xssPayload);
-      const fragments = sanitized.split('<!--sep-->');
-
-      expect(fragments).toHaveLength(3);
-      expect(fragments[1]).not.toContain('script');
-      expect(fragments[2]).toContain('OK');
     });
   });
 });

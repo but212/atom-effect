@@ -2,8 +2,7 @@
  * @module AEJUtilities
  *
  * Responsibility:
- * Provides low-level utility primitives for DOM inspection, path normalization,
- * and object serialization.
+ * Provides low-level utility primitives for DOM inspection.
  *
  * Design Intent:
  * Provides stateless, high-performance helpers that abstract away browser
@@ -49,40 +48,81 @@ export function getSelector(element: Element): string {
   return selectorResult;
 }
 
-/**
- * Logic: Path Normalization
- * Normalizes an HTML field name (e.g., 'user[profile][name]') into a
- * dot-separated path (e.g., 'user.profile.name') compatible with lens-based
- * state access.
- *
- * @param name The field name to normalize.
- * @returns A dot-separated path string.
- *
- * @internal
- */
-export function formNameToPath(name: string): string {
-  return name.replace(/\[(\w+)\]/g, '.$1').replace(/^\./, '');
+function createSafeGetter<T extends Node, R>(
+  proto: T | undefined,
+  prop: keyof T,
+  fallback: R
+): (node: T) => R {
+  const getter = (proto ? Object.getOwnPropertyDescriptor(proto, prop) : undefined)?.get as
+    | ((this: T) => R)
+    | undefined;
+  return (node: T): R => {
+    try {
+      return getter ? getter.call(node) : (node[prop] as R);
+    } catch {
+      return fallback;
+    }
+  };
 }
 
+function createSafeMethod<
+  T extends Node,
+  K extends { [P in keyof T]: T[P] extends (...args: never[]) => unknown ? P : never }[keyof T],
+>(
+  proto: T | undefined,
+  method: K
+): T[K] extends (...args: infer A) => infer R ? (target: T, ...args: A) => R : never {
+  const fn = proto?.[method] as ((this: T, ...args: unknown[]) => unknown) | undefined;
+  return ((target: T, ...args: unknown[]) =>
+    fn
+      ? fn.apply(target, args)
+      : (target[method] as (...a: unknown[]) => unknown)(...args)) as T[K] extends (
+    ...args: infer A
+  ) => infer R
+    ? (target: T, ...args: A) => R
+    : never;
+}
+
+/** @internal */
+export const nodeProto = typeof Node === 'undefined' ? undefined : Node.prototype;
+/** @internal */
+export const elementProto = typeof Element === 'undefined' ? undefined : Element.prototype;
+
+/** Reads the native node type even when an element shadows the instance property. @internal */
+export const getNodeType = createSafeGetter(nodeProto, 'nodeType', -1);
+
+/** Reads the native parentNode even when an element shadows the instance property. @internal */
+export const getParentNode = createSafeGetter(nodeProto, 'parentNode', null);
+
+/** Reads the native isConnected even when an element shadows the instance property. @internal */
+export const isNodeConnected = createSafeGetter(nodeProto, 'isConnected', false);
+
+/** Reads the lowercase native localName even when an element shadows the instance property. @internal */
+export const getLocalName: (element: Element) => string = (() => {
+  const getRaw = createSafeGetter(elementProto, 'localName', '');
+  return (element: Element): string => (getRaw(element) ?? '').toLowerCase();
+})();
+
+/** Invokes native `Node.prototype.contains` to bypass DOM Clobbering. @internal */
+export const nodeContains = createSafeMethod(nodeProto, 'contains');
+
+/** Invokes native `Node.prototype.getRootNode` to bypass DOM Clobbering. @internal */
+export const getRootNode = createSafeMethod(nodeProto, 'getRootNode');
+
+/** Invokes native `Element.prototype.querySelector` to bypass DOM Clobbering. @internal */
+export const queryElement = createSafeMethod(elementProto, 'querySelector');
+
 /**
+ * Element-only iteration for jQuery collections.
  * @internal
- * Optimization: Bounded cache using a FIFO eviction policy.
  */
-export class FIFOCache<K, V> extends Map<K, V> {
-  readonly #limit: number;
-
-  constructor(limit = 1000) {
-    super();
-    this.#limit = limit;
+export function atomEachElement(
+  jqueryCollection: JQuery,
+  callback: (element: HTMLElement) => void
+): JQuery {
+  for (let i = 0, len = jqueryCollection.length; i < len; i++) {
+    const node = jqueryCollection[i];
+    if (node && getNodeType(node) === Node.ELEMENT_NODE) callback(node as HTMLElement);
   }
-
-  override set(key: K, value: V): this {
-    if (this.size >= this.#limit && !this.has(key)) {
-      const firstKey = this.keys().next().value;
-      if (firstKey !== undefined) {
-        this.delete(firstKey);
-      }
-    }
-    return super.set(key, value);
-  }
+  return jqueryCollection;
 }

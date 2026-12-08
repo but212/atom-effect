@@ -4,15 +4,8 @@
  */
 
 import { describe, test } from 'vitest';
-import type { WritableAtom } from '../../dist';
 import $ from '../../dist';
-import {
-  cleanupContainer,
-  createContainer,
-  macroBenchOptions,
-  REPEATS,
-  withContainer,
-} from '../utils/setup';
+import { macroBenchOptions, withContainer } from '../utils/setup';
 
 // ============================================================================
 // 1. Todo App: Comprehensive Workflow (CRUD + Stats)
@@ -30,18 +23,29 @@ const createTodo = (id: number, completed = false): Todo => ({
   completed,
 });
 
+const setupTodoList = ($container: JQuery, initialTodos: Todo[] = []) => {
+  const todos = $.atom<Todo[]>(initialTodos);
+  const filter = $.atom<'all' | 'active' | 'completed'>('all');
+  const filtered = $.computed(() => {
+    const filterValue = filter.value;
+    return filterValue === 'all'
+      ? todos.value
+      : todos.value.filter((todo) => todo.completed === (filterValue === 'completed'));
+  });
+
+  const $list = $('<ul></ul>').appendTo($container);
+  $list.atomList(filtered, {
+    key: 'id',
+    render: (todo: Todo) => `<li class="${todo.completed ? 'done' : ''}">${todo.text}</li>`,
+  });
+
+  return { todos, filter };
+};
+
 const runTodoWorkflow = (itemCount: number, toggleCount: number, deleteCount: number) =>
   withContainer(($container) => {
-    const todos = $.atom<Todo[]>([]);
-    const filter = $.atom<'all' | 'active' | 'completed'>('all');
-    const filtered = $.computed(() => {
-      const filterValue = filter.value;
-      return filterValue === 'all'
-        ? todos.value
-        : todos.value.filter((todo) => todo.completed === (filterValue === 'completed'));
-    });
+    const { todos, filter } = setupTodoList($container);
 
-    const $list = $('<ul></ul>').appendTo($container);
     $('<div class="stats"></div>')
       .appendTo($container)
       .atomText(
@@ -50,11 +54,6 @@ const runTodoWorkflow = (itemCount: number, toggleCount: number, deleteCount: nu
           return `${list.filter((todo) => todo.completed).length}/${list.length} completed`;
         })
       );
-
-    $list.atomList(filtered, {
-      key: 'id',
-      render: (todo: Todo) => `<li class="${todo.completed ? 'done' : ''}">${todo.text}</li>`,
-    });
 
     // 1. Add
     todos.value = Array.from({ length: itemCount }, (_, index) => createTodo(index + 1));
@@ -103,24 +102,10 @@ describe('Macro: Todo App Scenarios', () => {
       bench(
         'filter toggling: 500 items -> toggle active/completed/all (10 times)',
         withContainer(($container) => {
-          const todos = $.atom(
+          const { filter } = setupTodoList(
+            $container,
             Array.from({ length: 500 }, (_, index) => createTodo(index + 1, index % 2 === 0))
           );
-          const filter = $.atom<'all' | 'active' | 'completed'>('all');
-          const filtered = $.computed(() => {
-            const filterValue = filter.value;
-            return filterValue === 'all'
-              ? todos.value
-              : todos.value.filter((todo) => todo.completed === (filterValue === 'completed'));
-          });
-
-          $('<ul></ul>')
-            .appendTo($container)
-            .atomList(filtered, {
-              key: 'id',
-              render: (todo: Todo) =>
-                `<li class="${todo.completed ? 'done' : ''}">${todo.text}</li>`,
-            });
 
           for (let index = 0; index < 10; index++) {
             filter.value = 'active';
@@ -178,7 +163,7 @@ describe('Macro: Dashboard & Reactive Topology', () => {
                   return () => {};
                 });
             }
-            $container.children().atomUnmount().remove();
+            $container.children().atomUnbind().remove();
           }
         })
       ),
@@ -238,70 +223,4 @@ describe('Macro: Dashboard & Reactive Topology', () => {
       macroBenchOptions
     );
   });
-});
-
-// ============================================================================
-// 3. Form Scaling: atomForm O(1) Verification
-// ============================================================================
-
-describe('Macro: atomForm O(1) Scaling', () => {
-  interface FormState {
-    [key: string]: string;
-  }
-
-  const createFormInContainer = ($container: JQuery, count: number): WritableAtom<FormState> => {
-    const $form = $('<form></form>').appendTo($container);
-    const initial: FormState = Object.fromEntries(
-      Array.from({ length: count }, (_, i) => {
-        $(`<input name="f${i}" />`).appendTo($form);
-        return [`f${i}`, `v${i}`];
-      })
-    );
-    const formAtom = $.atom(initial);
-    $form.atomForm(formAtom);
-    return formAtom;
-  };
-
-  const createUpdater = (formAtom: WritableAtom<FormState>) => {
-    const refA = { ...formAtom.peek() };
-    const refB = { ...formAtom.peek() };
-    let toggle = true;
-    return (i: number) => {
-      const t = toggle ? refA : refB;
-      t.f0 = `v${i}`;
-      formAtom.value = { ...t };
-      toggle = !toggle;
-    };
-  };
-
-  const cases = [
-    { count: 10, name: `Update 1 field in 10-field form (x${REPEATS})` },
-    { count: 100, name: `Update 1 field in 100-field form (x${REPEATS})` },
-    { count: 1000, name: `Update 1 field in 1000-field form (O(1) validation, x${REPEATS})` },
-  ];
-
-  test('atomForm O(1) scaling comparison', async ({ bench }) => {
-    const registrations = cases.map(({ name, count }) => {
-      let $container: JQuery;
-      let updater: (index: number) => void;
-      return bench(
-        name,
-        {
-          beforeAll() {
-            $container = createContainer();
-            const formAtom = createFormInContainer($container, count);
-            updater = createUpdater(formAtom);
-          },
-          afterAll() {
-            cleanupContainer($container);
-          },
-        },
-        () => {
-          for (let i = 0; i < REPEATS; i++) updater(i);
-        }
-      );
-    });
-
-    await bench.compare(...registrations, macroBenchOptions);
-  }, 180_000);
 });

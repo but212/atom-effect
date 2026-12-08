@@ -11,11 +11,39 @@
  */
 
 import { shallowEqual } from '@but212/atom-effect-utils';
-import { SYSTEM_LIST } from '@/constants';
 import type { ListKey, ListKeyFn, ListOptions } from '@/types';
 import { debug } from '@/utils/debug';
-import { isNodeRemoving, type ListSnapshot, type RemovingEntries } from './context';
-import { type DiffSlot, ItemState, type PreparedDiff } from './types';
+
+export interface ListSnapshot<T> {
+  key: ListKey;
+  item: T;
+  /** The actual raw DOM nodes representing this item. */
+  node: Node[];
+}
+
+export const ItemState = {
+  Unchanged: 0,
+  Existing: 1,
+  New: 2,
+  ForceReplace: 3,
+} as const;
+
+export type ItemState = (typeof ItemState)[keyof typeof ItemState];
+
+export interface DiffSlot<T> {
+  key: ListKey;
+  item: T;
+  state: ItemState;
+  oldIndex: number;
+  targetIndex: number;
+  nodes: Node[] | undefined;
+  oldNodes?: Node[] | undefined;
+}
+
+export interface PreparedDiff<T> {
+  slots: DiffSlot<T>[];
+  toRender: DiffSlot<T>[];
+}
 
 /**
  * Generates a reconciliation plan between the previous and next state of a list.
@@ -28,7 +56,7 @@ import { type DiffSlot, ItemState, type PreparedDiff } from './types';
  * append/prepend operations.
  *
  * @param snapshots Sequential snapshot of the previous render state.
- * @param removingEntries Node-identity map of items undergoing asynchronous exit animations.
+ * @param removingNodes Rendered node groups undergoing asynchronous exit animations.
  * @param oldIndexMap Inverse lookup for O(1) index retrieval from a key.
  * @param items The new data array from the source atom.
  *
@@ -36,7 +64,7 @@ import { type DiffSlot, ItemState, type PreparedDiff } from './types';
  */
 export function buildIndices<T>(
   snapshots: ListSnapshot<T>[],
-  removingEntries: RemovingEntries,
+  removingNodes: ReadonlySet<Node[]>,
   oldIndexMap: Map<ListKey, number>,
   items: T[],
   itemCount: number,
@@ -45,7 +73,7 @@ export function buildIndices<T>(
   isEqual: ListOptions<T>['isEqual']
 ): PreparedDiff<T> {
   const previousLength = snapshots.length;
-  const newIndexMap = new Map<ListKey, number>();
+  const seenKeys = new Set<ListKey>();
   const isEqualFunction = isEqual || shallowEqual;
 
   let startIndex = 0;
@@ -55,93 +83,67 @@ export function buildIndices<T>(
   const slots: DiffSlot<T>[] = new Array(itemCount);
   const toRender: DiffSlot<T>[] = [];
 
-  // Logic: PASS 1 — Head Fast-Forward
-  while (startIndex <= oldEndIndex && startIndex <= newEndIndex) {
-    const item = items[startIndex];
-    if (item === undefined) break;
-    const itemKey = getKey(item, startIndex);
-    if (newIndexMap.has(itemKey)) break;
-    const previousSnapshot = snapshots[startIndex];
+  const tryMatchUnchanged = (oldIndex: number, newIndex: number): boolean => {
+    const item = items[newIndex];
+    if (item === undefined) return false;
+    const itemKey = getKey(item, newIndex);
+    if (seenKeys.has(itemKey)) return false;
+    const previousSnapshot = snapshots[oldIndex];
     if (
       !previousSnapshot ||
       previousSnapshot.key !== itemKey ||
       !isEqualFunction(previousSnapshot.item, item)
-    )
-      break;
+    ) {
+      return false;
+    }
 
-    slots[startIndex] = {
+    slots[newIndex] = {
       key: itemKey,
       item,
       state: ItemState.Unchanged,
-      oldIndex: startIndex,
-      targetIndex: startIndex,
+      oldIndex,
+      targetIndex: newIndex,
       nodes: previousSnapshot.node,
     };
-    newIndexMap.set(itemKey, startIndex++);
+    seenKeys.add(itemKey);
+    return true;
+  };
+
+  // Logic: PASS 1 — Head Fast-Forward
+  while (startIndex <= oldEndIndex && startIndex <= newEndIndex) {
+    if (!tryMatchUnchanged(startIndex, startIndex)) break;
+    startIndex++;
   }
 
   // Logic: PASS 2 — Tail Fast-Forward
   while (oldEndIndex >= startIndex && newEndIndex >= startIndex) {
-    const item = items[newEndIndex];
-    if (item === undefined) break;
-    const itemKey = getKey(item, newEndIndex);
-    if (newIndexMap.has(itemKey)) break;
-    const previousSnapshot = snapshots[oldEndIndex];
-    if (
-      !previousSnapshot ||
-      previousSnapshot.key !== itemKey ||
-      !isEqualFunction(previousSnapshot.item, item)
-    )
-      break;
-
-    slots[newEndIndex] = {
-      key: itemKey,
-      item,
-      state: ItemState.Unchanged,
-      oldIndex: oldEndIndex,
-      targetIndex: newEndIndex,
-      nodes: previousSnapshot.node,
-    };
-    newIndexMap.set(itemKey, newEndIndex--);
+    if (!tryMatchUnchanged(oldEndIndex, newEndIndex)) break;
+    newEndIndex--;
     oldEndIndex--;
   }
 
   // Logic: PASS 3 — Middle-Range Reconciliation
-  const hasRemoving = removingEntries.size > 0;
+  const hasRemoving = removingNodes.size > 0;
   for (let i = startIndex; i <= newEndIndex; i++) {
     const item = items[i];
     if (item === undefined) continue;
     const itemKey = getKey(item, i);
 
-    if (newIndexMap.has(itemKey)) {
-      debug.warn(SYSTEM_LIST.PREFIX, SYSTEM_LIST.ERRORS.DUPLICATE_KEY(itemKey, i));
-      // Render the duplicate as a fresh item instead of leaving an unrenderable
-      // `nodes: undefined` hole that poisons future reconciliation snapshots.
-      const duplicateSlot: DiffSlot<T> = {
-        key: itemKey,
-        item,
-        state: ItemState.New,
-        oldIndex: -1,
-        targetIndex: i,
-        nodes: undefined,
-      };
-      slots[i] = duplicateSlot;
-      toRender.push(duplicateSlot);
-      continue;
+    // A duplicate renders fresh without claiming the key or a previous snapshot.
+    let previousIndex: number | undefined;
+    if (seenKeys.has(itemKey)) {
+      debug.warn('[atom-list]', `Duplicate key "${itemKey}" at index ${i}.`);
+    } else {
+      seenKeys.add(itemKey);
+      previousIndex = oldIndexMap.get(itemKey);
     }
 
-    newIndexMap.set(itemKey, i);
-
-    const foundIndex = oldIndexMap.get(itemKey);
-    // Skip reuse only when the exact previous nodes for this key are pending
-    // removal — a live sibling sharing a duplicate key must keep its identity.
-    const pendingRemoval =
-      hasRemoving &&
-      foundIndex !== undefined &&
-      isNodeRemoving(removingEntries, itemKey, snapshots[foundIndex]?.node);
-    const previousIndex = foundIndex !== undefined && !pendingRemoval ? foundIndex : -1;
-
-    if (previousIndex === -1) {
+    const previousSnapshot = previousIndex === undefined ? undefined : snapshots[previousIndex];
+    // A live sibling sharing a key with pending nodes can still be reused.
+    if (
+      previousIndex === undefined ||
+      (hasRemoving && previousSnapshot && removingNodes.has(previousSnapshot.node))
+    ) {
       const slot: DiffSlot<T> = {
         key: itemKey,
         item,
@@ -153,7 +155,6 @@ export function buildIndices<T>(
       slots[i] = slot;
       toRender.push(slot);
     } else {
-      const previousSnapshot = snapshots[previousIndex];
       if (!previousSnapshot) continue;
       const shouldForceReplace = !update && !isEqualFunction(previousSnapshot.item, item);
       const slot: DiffSlot<T> = {
@@ -169,5 +170,5 @@ export function buildIndices<T>(
     }
   }
 
-  return { slots, toRender, keyToIndex: newIndexMap };
+  return { slots, toRender };
 }

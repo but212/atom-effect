@@ -1,8 +1,7 @@
 /**
- * Logic: Inline slots for fast-lane (0-3) and overflow array for index >= 4.
+ * Fixed 4-slot inline buffer with overflow array for index >= 4.
+ * Invariant: Fast-lane capacity is structurally fixed to 4 fields (#fastSlot0..#fastSlot3).
  */
-const FAST_CAPACITY = 4;
-
 export class SlotBuffer<T> {
   /** Physical capacity including null gaps. Tracking this avoids unnecessary array scans. */
   #physicalCapacity = 0;
@@ -47,40 +46,28 @@ export class SlotBuffer<T> {
    */
   at(index: number): T | null {
     if (index < 0) return null;
-    if (index < FAST_CAPACITY) {
-      if (index === 0) return this.#fastSlot0;
-      if (index === 1) return this.#fastSlot1;
-      if (index === 2) return this.#fastSlot2;
-      if (index === 3) return this.#fastSlot3;
-    } else {
-      const overflowBuffer = this.#overflowBuffer;
-      if (overflowBuffer !== null && index < this.#physicalCapacity) {
-        return overflowBuffer[index - FAST_CAPACITY] ?? null;
+    switch (index) {
+      case 0:
+        return this.#fastSlot0;
+      case 1:
+        return this.#fastSlot1;
+      case 2:
+        return this.#fastSlot2;
+      case 3:
+        return this.#fastSlot3;
+      default: {
+        const overflowBuffer = this.#overflowBuffer;
+        if (overflowBuffer !== null && index < this.#physicalCapacity) {
+          return overflowBuffer[index - 4] ?? null;
+        }
+        return null;
       }
     }
-    return null;
   }
 
   /** Return true if the buffer contains the given item. */
   has(item: T): boolean {
-    if (item === null || item === undefined) return false;
-    if (this.#activeItemsCount === 0) return false;
-
-    if (this.#fastSlot0 === item) return true;
-    if (this.#fastSlot1 === item) return true;
-    if (this.#fastSlot2 === item) return true;
-    if (this.#fastSlot3 === item) return true;
-
-    const overflowCount = this.#physicalCapacity - FAST_CAPACITY;
-    if (overflowCount <= 0) return false;
-
-    const overflowBuffer = this.#overflowBuffer;
-    if (overflowBuffer !== null) {
-      for (let i = 0; i < overflowCount; i++) {
-        if (overflowBuffer[i] === item) return true;
-      }
-    }
-    return false;
+    return this.#indexOf(item) !== -1;
   }
 
   /**
@@ -100,8 +87,10 @@ export class SlotBuffer<T> {
       const s3 = this.#fastSlot3;
       if (s3 !== null) callback(s3);
 
-      for (let i = 0; i < this.#physicalCapacity - FAST_CAPACITY; i++) {
-        const item = this.#overflowBuffer?.[i];
+      for (let i = 0; i < this.#physicalCapacity - 4; i++) {
+        const ov = this.#overflowBuffer;
+        if (ov === null) break;
+        const item = ov[i];
         if (item !== null && item !== undefined) callback(item);
       }
     } finally {
@@ -126,8 +115,10 @@ export class SlotBuffer<T> {
       const s3 = this.#fastSlot3;
       if (s3 !== null && predicate(s3)) return true;
 
-      for (let i = 0; i < this.#physicalCapacity - FAST_CAPACITY; i++) {
-        const item = this.#overflowBuffer?.[i];
+      for (let i = 0; i < this.#physicalCapacity - 4; i++) {
+        const ov = this.#overflowBuffer;
+        if (ov === null) break;
+        const item = ov[i];
         if (item !== null && item !== undefined && predicate(item)) return true;
       }
       return false;
@@ -152,26 +143,20 @@ export class SlotBuffer<T> {
    * @returns True if the item was found and removed.
    */
   remove(item: T): boolean {
-    if (item === null || item === undefined) return false;
-    if (this.#activeItemsCount === 0) return false;
+    const idx = this.#indexOf(item);
+    if (idx === -1) return false;
 
-    if (this.#fastSlot0 === item) return this.#removeAt(0);
-    if (this.#fastSlot1 === item) return this.#removeAt(1);
-    if (this.#fastSlot2 === item) return this.#removeAt(2);
-    if (this.#fastSlot3 === item) return this.#removeAt(3);
-
-    const overflowCount = this.#physicalCapacity - FAST_CAPACITY;
-    if (overflowCount <= 0) return false;
-
-    const overflowBuffer = this.#overflowBuffer;
-    if (overflowBuffer !== null) {
-      for (let i = 0; i < overflowCount; i++) {
-        if (overflowBuffer[i] === item) {
-          return this.#removeAt(i + FAST_CAPACITY);
-        }
-      }
+    this.#rawWrite(idx, null);
+    this.#activeItemsCount--;
+    if (this.#lockCount > 0) {
+      this.#hasPendingCompact = true;
+    } else if (idx === this.#physicalCapacity - 1 && this.#activeItemsCount === idx) {
+      this.#physicalCapacity = idx;
+      this.#syncOverflowLength(idx);
+    } else {
+      this.compact();
     }
-    return false;
+    return true;
   }
 
   /**
@@ -192,11 +177,7 @@ export class SlotBuffer<T> {
         while (this.#physicalCapacity > 0 && this.at(this.#physicalCapacity - 1) === null) {
           this.#physicalCapacity--;
         }
-        if (this.#physicalCapacity <= FAST_CAPACITY) {
-          this.#overflowBuffer = null;
-        } else if (this.#overflowBuffer !== null) {
-          this.#overflowBuffer.length = this.#physicalCapacity - FAST_CAPACITY;
-        }
+        this.#syncOverflowLength(this.#physicalCapacity);
       }
     } else {
       this.#rawWrite(index, item);
@@ -214,23 +195,50 @@ export class SlotBuffer<T> {
     const physicalCapacityLimit = this.#physicalCapacity;
     if (targetIndex >= physicalCapacityLimit) return;
 
-    for (let i = targetIndex; i < physicalCapacityLimit; i++) {
-      if (this.at(i) !== null) {
-        this.#activeItemsCount--;
+    if (targetIndex < 4) {
+      const fastLimit = Math.min(physicalCapacityLimit, 4);
+      for (let i = targetIndex; i < fastLimit; i++) {
+        switch (i) {
+          case 0:
+            if (this.#fastSlot0 !== null) {
+              this.#fastSlot0 = null;
+              this.#activeItemsCount--;
+            }
+            break;
+          case 1:
+            if (this.#fastSlot1 !== null) {
+              this.#fastSlot1 = null;
+              this.#activeItemsCount--;
+            }
+            break;
+          case 2:
+            if (this.#fastSlot2 !== null) {
+              this.#fastSlot2 = null;
+              this.#activeItemsCount--;
+            }
+            break;
+          case 3:
+            if (this.#fastSlot3 !== null) {
+              this.#fastSlot3 = null;
+              this.#activeItemsCount--;
+            }
+            break;
+        }
       }
     }
 
-    const fastCapacityLimit = Math.min(physicalCapacityLimit, FAST_CAPACITY);
-    for (let i = targetIndex; i < fastCapacityLimit; i++) {
-      this.#rawWrite(i, null);
+    const ov = this.#overflowBuffer;
+    if (ov !== null && physicalCapacityLimit > 4) {
+      const ovStart = Math.max(0, targetIndex - 4);
+      const ovEnd = physicalCapacityLimit - 4;
+      for (let i = ovStart; i < ovEnd; i++) {
+        if (ov[i] !== null && ov[i] !== undefined) {
+          this.#activeItemsCount--;
+        }
+      }
     }
 
-    if (targetIndex <= FAST_CAPACITY) {
-      this.#overflowBuffer = null;
-    } else if (this.#overflowBuffer !== null) {
-      this.#overflowBuffer.length = targetIndex - FAST_CAPACITY;
-    }
-
+    this.#syncOverflowLength(targetIndex);
     this.#physicalCapacity = targetIndex;
   }
 
@@ -265,11 +273,7 @@ export class SlotBuffer<T> {
     }
 
     this.#physicalCapacity = activeItemsCount;
-    const ov = this.#overflowBuffer;
-    if (ov !== null) {
-      if (writeIndex <= FAST_CAPACITY) this.#overflowBuffer = null;
-      else ov.length = writeIndex - FAST_CAPACITY;
-    }
+    this.#syncOverflowLength(writeIndex);
     this.#hasPendingCompact = false;
   }
 
@@ -295,32 +299,55 @@ export class SlotBuffer<T> {
     this.#hasPendingCompact = false;
   }
 
-  /** Alias for `clear`. */
-  dispose(): void {
-    this.clear();
+  #indexOf(item: T): number {
+    if (item === null || item === undefined) return -1;
+    if (this.#activeItemsCount === 0) return -1;
+
+    if (this.#fastSlot0 === item) return 0;
+    if (this.#fastSlot1 === item) return 1;
+    if (this.#fastSlot2 === item) return 2;
+    if (this.#fastSlot3 === item) return 3;
+
+    const overflowCount = this.#physicalCapacity - 4;
+    if (overflowCount <= 0) return -1;
+
+    const overflowBuffer = this.#overflowBuffer;
+    if (overflowBuffer !== null) {
+      for (let i = 0; i < overflowCount; i++) {
+        if (overflowBuffer[i] === item) return i + 4;
+      }
+    }
+    return -1;
+  }
+
+  #syncOverflowLength(capacity: number): void {
+    const ov = this.#overflowBuffer;
+    if (ov === null) return;
+    if (capacity <= 4) {
+      this.#overflowBuffer = null;
+    } else {
+      ov.length = capacity - 4;
+    }
   }
 
   #rawWrite(index: number, item: T | null): void {
-    if (index < FAST_CAPACITY) {
-      if (index === 0) this.#fastSlot0 = item;
-      else if (index === 1) this.#fastSlot1 = item;
-      else if (index === 2) this.#fastSlot2 = item;
-      else this.#fastSlot3 = item;
-    } else {
-      if (this.#overflowBuffer === null) this.#overflowBuffer = [];
-      this.#overflowBuffer[index - FAST_CAPACITY] = item;
+    switch (index) {
+      case 0:
+        this.#fastSlot0 = item;
+        break;
+      case 1:
+        this.#fastSlot1 = item;
+        break;
+      case 2:
+        this.#fastSlot2 = item;
+        break;
+      case 3:
+        this.#fastSlot3 = item;
+        break;
+      default:
+        if (this.#overflowBuffer === null) this.#overflowBuffer = [];
+        this.#overflowBuffer[index - 4] = item;
+        break;
     }
-  }
-
-  /** Helper method to remove item at specific index. */
-  #removeAt(index: number): boolean {
-    this.#rawWrite(index, null);
-    this.#activeItemsCount--;
-    if (this.#lockCount > 0) {
-      this.#hasPendingCompact = true;
-    } else {
-      this.compact();
-    }
-    return true;
   }
 }

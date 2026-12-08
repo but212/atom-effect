@@ -8,13 +8,18 @@ export default defineViteConfig(
       insertTypesEntry: true,
     },
   },
-  {
+  ({ isBundle }) => ({
+    ...(isBundle ? { define: { 'import.meta': '{}' } } : {}),
     build: {
       rollupOptions: {
+        onwarn(warning, warn) {
+          if (warning.code === 'EMPTY_IMPORT_META') return;
+          warn(warning);
+        },
         output: {
           preserveModules: false,
         },
       },
     },
-  }
+  })
 );

@@ -47,19 +47,42 @@ function buildGraph(randomGenerator: () => number, atomCount = 5, computedCount 
 }
 
 describe('Fuzz Testing (Deterministic)', () => {
-  it('computed values equal the dependency sum after random single-atom mutations', () => {
-    const randomGenerator = seededRandom(12345);
-    const { atoms, computeds, depMap } = buildGraph(randomGenerator);
+  it.each([
+    { mode: 'single', seed: 12345, iterations: 100, computedCount: 20 },
+    { mode: 'batch', seed: 77777, iterations: 30, computedCount: 10 },
+    { mode: 'invalidate', seed: 54321, iterations: 30, computedCount: 10 },
+  ] as const)(
+    'maintains consistent dependency sums across $mode mutations',
+    ({ mode, seed, iterations, computedCount }) => {
+      const randomGenerator = seededRandom(seed);
+      const { atoms, computeds, depMap } = buildGraph(randomGenerator, 5, computedCount);
 
-    for (let i = 0; i < 100; i++) {
-      const targetAtom = atoms[Math.floor(randomGenerator() * atoms.length)];
-      if (targetAtom) targetAtom.value = Math.floor(randomGenerator() * 100);
+      for (let i = 0; i < iterations; i++) {
+        if (mode === 'batch') {
+          batch(() => {
+            for (const someAtom of atoms) {
+              someAtom.value = Math.floor(randomGenerator() * 100);
+            }
+          });
+          for (let idx = 0; idx < computeds.length; idx++) {
+            const expected = depMap[idx]?.reduce((sum, dep) => sum + dep.value, 0);
+            expect(computeds[idx]?.value).toBe(expected);
+          }
+        } else {
+          const targetAtom = atoms[Math.floor(randomGenerator() * atoms.length)];
+          if (targetAtom) targetAtom.value = Math.floor(randomGenerator() * 100);
 
-      const idx = Math.floor(randomGenerator() * computeds.length);
-      const expected = depMap[idx]?.reduce((sum, dependency) => sum + dependency.value, 0);
-      expect(computeds[idx]?.value).toBe(expected);
+          const idx = Math.floor(randomGenerator() * computeds.length);
+          const computedInstance = computeds[idx];
+          if (computedInstance) {
+            if (mode === 'invalidate') computedInstance.invalidate();
+            const expected = depMap[idx]?.reduce((sum, dep) => sum + dep.value, 0);
+            expect(computedInstance.value).toBe(expected);
+          }
+        }
+      }
     }
-  });
+  );
 
   it('effects observe the settled value of every computed after batched mutations', async () => {
     const randomGenerator = seededRandom(24680);
@@ -87,47 +110,6 @@ describe('Fuzz Testing (Deterministic)', () => {
       }
     } finally {
       for (const fx of effects) fx.dispose();
-    }
-  });
-
-  it('batch mutations produce glitch-free final state across the graph', () => {
-    const randomGenerator = seededRandom(77777);
-    const { atoms, computeds, depMap } = buildGraph(randomGenerator, 5, 10);
-
-    for (let i = 0; i < 30; i++) {
-      batch(() => {
-        for (const someAtom of atoms) {
-          someAtom.value = Math.floor(randomGenerator() * 100);
-        }
-      });
-
-      for (let idx = 0; idx < computeds.length; idx++) {
-        const computedInstance = computeds[idx];
-        if (computedInstance) {
-          const expected = depMap[idx]?.reduce((sum, dependency) => sum + dependency.value, 0);
-          expect(computedInstance.value).toBe(expected);
-        }
-      }
-    }
-  });
-
-  it('invalidate forces recomputation to a consistent value', () => {
-    const randomGenerator = seededRandom(54321);
-    const { atoms, computeds, depMap } = buildGraph(randomGenerator, 5, 10);
-
-    for (let i = 0; i < 30; i++) {
-      const targetAtom = atoms[Math.floor(randomGenerator() * atoms.length)];
-      if (targetAtom) targetAtom.value = Math.floor(randomGenerator() * 100);
-
-      const computedInstance = computeds[Math.floor(randomGenerator() * computeds.length)];
-      if (computedInstance) {
-        const idx = computeds.indexOf(computedInstance);
-        if (idx !== -1) {
-          computedInstance.invalidate();
-          const expected = depMap[idx]?.reduce((sum, dependency) => sum + dependency.value, 0);
-          expect(computedInstance.value).toBe(expected);
-        }
-      }
     }
   });
 });

@@ -17,20 +17,19 @@ import {
   BRAND,
   BrandFlags,
   DEBUG_CONFIG,
-  EFFECT_STATE_FLAGS,
-  EPOCH_CONSTANTS,
+  ERROR_CODES,
   ERROR_MESSAGES,
+  FLAGS,
   IS_DEV,
   SCHEDULER_CONFIG,
+  UNINITIALIZED_EPOCH,
 } from '@/constants';
 import { runInTrackingContext } from '@/core/base';
 import type { Dependency, EffectFunction, EffectObject, EffectOptions, Subscriber } from '@/types';
-import { debug, EffectError, wrapError } from '@/utils';
+import { debug, EffectError, invokeErrorHandler, SchedulerError, wrapError } from '@/utils';
 import { isPromise } from '@/utils/type-guards';
-import { isAggregateExecutionLimitError, runInFlushScope, scheduler } from './scheduler';
+import { runInFlushScope, scheduler } from './scheduler';
 import { ReactiveTracker } from './tracker';
-
-const EMPTY_EFFECT: EffectFunction = () => undefined;
 
 class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   /** @internal */
@@ -42,14 +41,14 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   #trackSessionId = 0;
   #cleanupCallback: (() => void) | null = null;
 
-  #effectCallback: EffectFunction;
+  #effectCallback: EffectFunction | null;
   #onErrorCallback: ((error: unknown) => void) | null;
   #notifyCallback: () => void;
 
   #maxExecutionsPerFlushLimit: number;
   #maxExecutionsPerSecondLimit: number;
   #flushIterationCount = 0;
-  #lastFlushEpoch = EPOCH_CONSTANTS.UNINITIALIZED;
+  #lastFlushEpoch = UNINITIALIZED_EPOCH;
   #windowExecutionCount = 0;
   #windowStartTimestampMs = 0;
   #totalExecutionCount = 0;
@@ -69,13 +68,16 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
         ? () => {
             const executionResult = runInFlushScope(() => this.execute());
             if (
-              Result.isErr(executionResult) &&
-              !isAggregateExecutionLimitError(executionResult.error)
+              !executionResult.ok &&
+              !(
+                executionResult.error instanceof SchedulerError &&
+                executionResult.error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT
+              )
             ) {
               console.error(executionResult.error);
             }
           }
-        : () => Result.unwrap(scheduler.schedule(this));
+        : () => scheduler.schedule(this);
 
     if (IS_DEV) debug.attachDebugInfo(this, 'effect', this.id, options.name);
   }
@@ -94,10 +96,10 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
    */
   dispose(): void {
     if (this.isDisposed) return;
-    this.flags |= EFFECT_STATE_FLAGS.DISPOSED;
+    this.flags |= FLAGS.DISPOSED;
 
     this.#execCleanup();
-    this.disposeDeps();
+    this.truncateDepsFrom(0);
     if (!this.isExecuting) this.#releaseCallbacks();
   }
 
@@ -108,12 +110,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
 
   /** Returns true if the effect is currently executing its function. */
   get isExecuting(): boolean {
-    return (this.flags & EFFECT_STATE_FLAGS.EXECUTING) !== 0;
-  }
-
-  /** Returns true if the effect has been permanently stopped. */
-  get isDisposed(): boolean {
-    return (this.flags & EFFECT_STATE_FLAGS.DISPOSED) !== 0;
+    return (this.flags & FLAGS.EFFECT_EXECUTING) !== 0;
   }
 
   /**
@@ -122,32 +119,33 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
    */
   execute(force = false): Result<void, Error> {
     const flags = this.flags;
-    if ((flags & (EFFECT_STATE_FLAGS.DISPOSED | EFFECT_STATE_FLAGS.EXECUTING)) !== 0) {
+    const effectCallback = this.#effectCallback;
+    if ((flags & (FLAGS.DISPOSED | FLAGS.EFFECT_EXECUTING)) !== 0 || !effectCallback) {
       return Result.ok(undefined);
     }
 
-    if (!(force || this._depSlots.size === 0 || this.hasDirtyDeps())) {
+    if (!(force || this._depSlots.size === 0 || this.isDepsDirty(true))) {
       return Result.ok(undefined);
     }
 
     const budgetValidationResult = this.#validateBudget();
-    if (Result.isErr(budgetValidationResult)) return budgetValidationResult;
+    if (!budgetValidationResult.ok) return budgetValidationResult;
     if (IS_DEV) debug.trackUpdate(this.id, debug.getDebugName(this));
 
-    this.flags |= EFFECT_STATE_FLAGS.EXECUTING;
+    this.flags |= FLAGS.EFFECT_EXECUTING;
     this.#execCleanup();
     const sessionId = ++this.#trackSessionId;
 
     this.startTracking();
 
     try {
-      const executionResult = runInTrackingContext(this, this.#effectCallback);
-      this.commitDeps();
+      const executionResult = runInTrackingContext(this, effectCallback);
+      this.truncateDepsFrom(this._trackCount);
       this.#handleResult(executionResult, sessionId);
     } catch (executionError) {
       this.#handleExecutionError(executionError);
     } finally {
-      this.flags &= ~EFFECT_STATE_FLAGS.EXECUTING;
+      this.flags &= ~FLAGS.EFFECT_EXECUTING;
       if (this.isDisposed) this.#releaseCallbacks();
     }
 
@@ -224,7 +222,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   }
 
   #releaseCallbacks(): void {
-    this.#effectCallback = EMPTY_EFFECT;
+    this.#effectCallback = null;
     this.#onErrorCallback = null;
   }
 
@@ -245,7 +243,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
 
     // Constraint: Global safeguard against aggregate scheduler instability.
     const globalExecutionCountResult = scheduler.incrementFlushExecutionCount(this);
-    if (Result.isErr(globalExecutionCountResult)) {
+    if (!globalExecutionCountResult.ok) {
       return globalExecutionCountResult;
     }
 
@@ -279,13 +277,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   ): void {
     const wrappedError = wrapError(executionError, EffectError, message);
     console.error(wrappedError);
-    if (this.#onErrorCallback) {
-      try {
-        this.#onErrorCallback(wrappedError);
-      } catch (error) {
-        console.error(ERROR_MESSAGES.CALLBACK_ERROR_IN_ERROR_HANDLER, error);
-      }
-    }
+    invokeErrorHandler(this.#onErrorCallback, wrappedError);
   }
 }
 

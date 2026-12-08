@@ -7,7 +7,7 @@
  */
 
 import { SMI_MAX } from '@/constants';
-import type { Dependency, MergedDependencyValue } from '@/types';
+import type { Dependency, DependencyId, MergedDependencyValue } from '@/types';
 
 /**
  * Optimization: SMI-safe Arithmetic
@@ -18,6 +18,17 @@ import type { Dependency, MergedDependencyValue } from '@/types';
 export const nextSmi = (value: number): number => {
   const next = (value + 1) & SMI_MAX;
   return next === 0 ? 1 : next;
+};
+
+let nextNodeId = 0;
+
+/**
+ * Generates a process-local SMI-safe numeric ID for each reactive node.
+ * @internal
+ */
+export const generateId = (): DependencyId => {
+  nextNodeId = nextSmi(nextNodeId);
+  return nextNodeId;
 };
 
 /**
@@ -50,8 +61,7 @@ export function mergeAtomValues<T extends Dependency<unknown>[]>(
   return mergedResult;
 }
 
-export { NO_DEFAULT_VALUE } from '@/constants';
-export { debug, generateId } from './debug';
+export { debug } from './debug';
 export {
   AtomError,
   ComputedError,
@@ -59,6 +69,8 @@ export {
   type ErrorMetadata,
   getErrorChain,
   getErrorMetadata,
+  invokeErrorHandler,
+  isSystemError,
   SchedulerError,
   serializeError,
   wrapError,

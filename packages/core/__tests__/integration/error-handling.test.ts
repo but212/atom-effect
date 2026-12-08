@@ -2,7 +2,6 @@
  * @fileoverview Consolidated error handling and propagation tests
  */
 
-import { sleep } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { aeNextTick, atom, computed, effect } from '@/index';
 
@@ -63,14 +62,55 @@ describe('Core - Error Handling and Propagation', () => {
       expect(computedZ.lastError).toBeNull();
       expect(computedZ.errors).toEqual([]);
     });
+
+    it('propagates errors through diamond graph and clears cleanly upon shared root recovery', async () => {
+      const someAtom = atom(true);
+      const computedB = computed(
+        () => {
+          if (someAtom.value) throw new Error('B fail');
+          return 1;
+        },
+        { defaultValue: 0 }
+      );
+      const computedC = computed(
+        () => {
+          if (someAtom.value) throw new Error('C fail');
+          return 1;
+        },
+        { defaultValue: 0 }
+      );
+      const computedD = computed(() => computedB.value + computedC.value, { defaultValue: -1 });
+
+      try {
+        computedB.value;
+      } catch {
+        /* expected */
+      }
+      try {
+        computedC.value;
+      } catch {
+        /* expected */
+      }
+
+      expect(computedD.value).toBe(0);
+      expect(computedD.hasError).toBe(true);
+      expect(computedD.errors.some((err) => err.message.includes('B fail'))).toBe(true);
+      expect(computedD.errors.some((err) => err.message.includes('C fail'))).toBe(true);
+
+      someAtom.value = false;
+      await aeNextTick();
+      expect(computedD.value).toBe(2);
+      expect(computedD.hasError).toBe(false);
+    });
   });
 
   describe('Async Lifecycle Error Propagation', () => {
     it('transitions asynchronously to rejected state and recovers fully upon retry', async () => {
+      vi.useFakeTimers();
       const shouldFail = atom(true);
       const user = computed(
         async () => {
-          await sleep(10);
+          await new Promise((resolve) => setTimeout(resolve, 10));
           if (shouldFail.value) throw new Error('API Fail');
           return { name: 'Test' };
         },
@@ -81,7 +121,7 @@ describe('Core - Error Handling and Propagation', () => {
       user.value;
       expect(user.state).toBe('pending');
 
-      await sleep(30);
+      await vi.advanceTimersByTimeAsync(10);
 
       expect(user.state).toBe('rejected');
       expect(user.hasError).toBe(true);
@@ -92,7 +132,7 @@ describe('Core - Error Handling and Propagation', () => {
       user.invalidate();
       user.value;
 
-      await sleep(30);
+      await vi.advanceTimersByTimeAsync(10);
 
       expect(user.state).toBe('resolved');
       expect(user.hasError).toBe(false);

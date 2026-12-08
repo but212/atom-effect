@@ -22,14 +22,6 @@ describe('Debug Module (Black-box)', () => {
   afterEach(() => {
     vi.restoreAllMocks();
     $.debug.enabled = false;
-
-    // Clean up any styles or elements created during tests
-    for (const styleTag of document.querySelectorAll('style[data-atom-debug]')) {
-      styleTag.remove();
-    }
-    if ('adoptedStyleSheets' in document) {
-      document.adoptedStyleSheets = [];
-    }
   });
 
   describe('Visibility & Gating', () => {
@@ -105,24 +97,6 @@ describe('Debug Module (Black-box)', () => {
 
       expect(logSpy).not.toHaveBeenCalled();
       expect(disconnected.hasAttribute('data-atom-debug')).toBe(false);
-    });
-
-    it('should ensure idempotent style injection occurs', () => {
-      $.debug.enabled = true;
-      const element = document.createElement('div');
-      document.body.appendChild(element);
-
-      // Trigger multiple times; should not cause multiple redundant injections
-      $.debug.domUpdated('[UI]', element, 'a', '1');
-      $.debug.domUpdated('[UI]', element, 'b', '2');
-
-      const styleTags = document.querySelectorAll('style[data-atom-debug]');
-      const adoptedSheetsCount = (document.adoptedStyleSheets as unknown[])?.length || 0;
-
-      // Black-box check: some mechanism is providing the styles
-      expect(styleTags.length + adoptedSheetsCount).toBeGreaterThan(0);
-
-      element.remove();
     });
   });
 

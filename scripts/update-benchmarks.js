@@ -194,7 +194,7 @@ const OVERVIEW_SCHEMAS = [
         format: 'hz',
       },
       '**Input (DOM→Atom)** | 100 events': {
-        key: 'DOM → atom: input val (trigger 100 events)',
+        key: 'Standard input event propagation (100 events)',
         format: 'hz',
       },
       '**Todo App** | Full workflow': {
@@ -225,7 +225,7 @@ const OVERVIEW_SCHEMAS = [
         format: 'hz',
       },
       'atomVal DOM→Atom (100 events)': {
-        key: 'DOM → atom: input val (trigger 100 events)',
+        key: 'Standard input event propagation (100 events)',
         format: 'hz',
       },
       'Todo full workflow': {
@@ -233,7 +233,6 @@ const OVERVIEW_SCHEMAS = [
         format: 'hz',
       },
       'Dashboard fan-in': { key: 'fan-in: 100 atoms → 1 computed → 1 DOM binding', format: 'hz' },
-      'atomForm O(1) Scaling': { key: 'Update 1 field in 100-field form', format: 'hz' },
     },
   },
   {

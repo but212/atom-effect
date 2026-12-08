@@ -32,12 +32,9 @@ export type EffectResult = undefined | EffectCleanup | ComponentLifecycle;
 export type EqualFn<T> = (first: T, second: T) => boolean;
 
 /**
- * Logic: Polymorphic Input
- * Supports raw values for static initialization, reactive atoms for state-driven
- * updates, or functional getters for deferred execution of complex logic.
+ * Supports raw values, reactive atoms, or functional getters.
  *
- * When to use:
- * - In component props or binding options where the input source is uncertain.
+ * @public
  */
 export type ReactiveValue<T> = T | ReadonlyAtom<T> | (() => T);
 
@@ -91,18 +88,9 @@ export type CssBindings = Record<string, CssValue>;
  * });
  */
 /** @internal */
-export type UnwrapAsyncReactiveValue<T> =
-  T extends ReadonlyAtom<infer U>
-    ? U extends Promise<infer P>
-      ? P
-      : U
-    : T extends Promise<infer U>
-      ? U
-      : T extends () => infer U
-        ? U extends Promise<infer P>
-          ? P
-          : U
-        : T;
+export type UnwrapAsyncReactiveValue<T> = Awaited<
+  T extends ReadonlyAtom<infer U> ? U : T extends () => infer U ? U : T
+>;
 
 export interface BindingOptions<T = unknown, TText = unknown> {
   /** Binds the element's text content. Can include an optional formatter. */
@@ -130,14 +118,6 @@ export interface BindingOptions<T = unknown, TText = unknown> {
   val?: WritableAtom<T> | [atom: WritableAtom<T>, options?: ValOptions<T> | null | undefined];
   /** Two-way binding for checkbox and radio checked states. */
   checked?: WritableAtom<boolean>;
-  /** Orchestrates two-way bindings for an entire form element. */
-  form?:
-    | WritableAtom<T extends object ? T : unknown>
-    | WritableAtom<unknown>[]
-    | [
-        atom: WritableAtom<T extends object ? T : unknown> | WritableAtom<unknown>[],
-        options?: FormOptions<T extends object ? T : unknown> | null | undefined,
-      ];
   /** Registers event listeners with automatic lifecycle management. */
   on?: Record<string, (event: JQuery.Event) => void>;
 }
@@ -186,7 +166,7 @@ export interface ListOptions<T> {
   /** Event handlers bound to individual list items. */
   events?: Record<string, (item: T, index: number, e: JQuery.TriggeredEvent) => void>;
   /** Optional function for custom item equality checks. */
-  isEqual?: (first: T, second: T) => boolean;
+  isEqual?: EqualFn<T>;
 }
 
 /** Options for customizing two-way value bindings. */
@@ -201,16 +181,6 @@ export interface ValOptions<T> {
   format?: (v: T) => string;
   /** Function for custom value equality checks. */
   equal?: EqualFn<T>;
-}
-
-/** Options for orchestrating form-wide reactive synchronization. */
-export interface FormOptions<T> extends ValOptions<T> {
-  /** Function to transform field values based on their object path before synchronization. */
-  transform?: (path: string, value: unknown) => unknown;
-  /** Callback triggered whenever any field in the form changes. */
-  onChange?: (path: string, value: unknown) => void;
-  /** Reactive validation schema mapping paths to validators. */
-  validation?: Record<string, (fieldValue: unknown) => string | boolean>;
 }
 
 /** Definition for a mountable component that manages its own reactive lifecycle. */

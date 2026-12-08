@@ -9,7 +9,6 @@
  * by blacklisting sensitive keys like `__proto__`.
  */
 
-import { DEFAULT_EQUAL, type LENS_CONFIG } from '@/constants';
 import type { Equal } from '@/types';
 
 /**
@@ -55,14 +54,14 @@ export type TerminalTypes =
  * Computes a union of all valid dot-separated paths for type T.
  *
  * Constraint: Depth Limit
- * Recursion is capped by `LENS_CONFIG.MAX_PATH_DEPTH` to prevent infinite
+ * Recursion is capped at depth 8 to prevent infinite
  * type instantiation for circular or deeply nested structures.
  */
 export type Paths<T, D extends unknown[] = []> =
   // biome-ignore lint/suspicious/noExplicitAny: 'any' check is required to prevent infinite recursion in paths
   Equal<T, any> extends true
     ? string
-    : D['length'] extends typeof LENS_CONFIG.MAX_PATH_DEPTH
+    : D['length'] extends 8
       ? never
       : T extends TerminalTypes
         ? never
@@ -120,9 +119,6 @@ export type PathValue<T, P extends string> =
  * Blacklists keys that could be exploited to modify object prototypes.
  */
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-/** @internal */
-const isForbiddenKey = (key: string) => FORBIDDEN_KEYS.has(key);
 
 /**
  * Optimization: Structural Sharing
@@ -185,7 +181,7 @@ export function setDeepValue(
     key === undefined ||
     targetObject == null ||
     typeof targetObject !== 'object' ||
-    isForbiddenKey(key)
+    FORBIDDEN_KEYS.has(key)
   )
     return targetObject;
 
@@ -195,7 +191,7 @@ export function setDeepValue(
       : (targetObject as Record<string, unknown>)[key];
   const newValue = setDeepValue(previousValue, keys, index + 1, value);
 
-  return DEFAULT_EQUAL(previousValue, newValue)
+  return Object.is(previousValue, newValue)
     ? targetObject
     : cloneAndSet(targetObject as CloneContainer, key, newValue);
 }
@@ -208,7 +204,7 @@ export function setDeepValue(
 export function getPathValue(sourceObject: unknown, parts: string[]): any {
   let resolvedValue = sourceObject;
   for (const part of parts) {
-    if (resolvedValue == null || isForbiddenKey(part)) return undefined;
+    if (resolvedValue == null || FORBIDDEN_KEYS.has(part)) return undefined;
     resolvedValue =
       resolvedValue instanceof Map
         ? resolvedValue.get(part)

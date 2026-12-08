@@ -11,31 +11,16 @@
  */
 
 import { SlotBuffer } from '@but212/atom-effect-utils';
-import type {
-  Dependency,
-  DependencyId,
-  DependencyLink,
-  DependencySubscriber,
-  ReactiveDependencyTracker,
-  SubscriberTarget,
-} from '@/types';
-import { generateId, nextSmi } from '@/utils';
-import {
-  BUFFER_FLAGS,
-  claimExisting,
-  depBufferTruncateFrom,
-  insertNew,
-  isBufferDirty,
-} from './buffers';
+import { FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
+import type { Dependency, DependencyLink, DependencySubscriber, SubscriberTarget } from '@/types';
+import { debug, isSystemError, nextSmi } from '@/utils';
+import { ReactiveNodeBase, trackingContext, untracked } from './base';
 
 let trackingSessionEpoch = 0;
 
-export abstract class ReactiveTracker implements ReactiveDependencyTracker, DependencySubscriber {
-  flags: number = 0;
-  readonly id: DependencyId = generateId();
-
+export abstract class ReactiveTracker extends ReactiveNodeBase implements DependencySubscriber {
   _depSlots: SlotBuffer<DependencyLink> = new SlotBuffer<DependencyLink>();
-  _depFlags: number = BUFFER_FLAGS.NONE;
+  _hasComputedDeps = false;
   _trackEpoch: number = 0;
   _trackCount: number = 0;
   _nextEpoch: number | undefined = undefined;
@@ -52,14 +37,6 @@ export abstract class ReactiveTracker implements ReactiveDependencyTracker, Depe
     this._trackEpoch = epoch;
     this._trackCount = 0;
     return epoch;
-  }
-
-  /**
-   * Finalizes tracking by pruning inactive dependencies from the SlotBuffer
-   * and refreshing buffer flags.
-   */
-  commitDeps(): void {
-    depBufferTruncateFrom(this, this._trackCount);
   }
 
   /**
@@ -84,31 +61,107 @@ export abstract class ReactiveTracker implements ReactiveDependencyTracker, Depe
 
     const trackIndex = this._trackCount++;
 
-    if (!claimExisting(this, dependency, trackIndex)) {
+    if (!this.#claimExisting(dependency, trackIndex)) {
       const unsubscribe = dependency.subscribe(notifyCallback);
-      insertNew(this, trackIndex, {
+      const occupant = this._depSlots.at(trackIndex);
+      this._depSlots.setAt(trackIndex, {
         node: dependency,
         version: dependency.version,
         unsubscribeCallback: unsubscribe,
       });
+      if (occupant !== null) this._depSlots.push(occupant);
     }
 
-    if (!(this._depFlags & BUFFER_FLAGS.HAS_COMPUTEDS) && dependency.isComputed) {
-      this._depFlags |= BUFFER_FLAGS.HAS_COMPUTEDS;
+    if (!this._hasComputedDeps && dependency.isComputed) {
+      this._hasComputedDeps = true;
     }
   }
 
   /**
-   * Disposes of all dependency links and resets dependency flags.
+   * Attempts to reuse an existing subscription for a dependency during re-evaluation.
    */
-  disposeDeps(): void {
-    depBufferTruncateFrom(this, 0);
+  #claimExisting(dependency: Dependency, trackIndex: number): boolean {
+    const slots = this._depSlots;
+    if (slots.length <= trackIndex) return false;
+
+    const current = slots.at(trackIndex);
+    if (current?.node === dependency) {
+      current.version = dependency.version;
+      return true;
+    }
+
+    for (let i = trackIndex + 1, slotsLength = slots.length; i < slotsLength; i++) {
+      const link = slots.at(i);
+      if (link?.node !== dependency) continue;
+      link.version = dependency.version;
+
+      const swappedLink = slots.at(trackIndex);
+      slots.setAt(trackIndex, link);
+      slots.setAt(i, swappedLink);
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * Cleans up subscriptions and state for all slots from the given index onwards.
+   */
+  truncateDepsFrom(index: number): void {
+    const slots = this._depSlots;
+    const slotsLength = slots.length;
+    if (index < slotsLength) {
+      for (let i = index; i < slotsLength; i++) {
+        const link = slots.at(i);
+        if (link) {
+          try {
+            link.unsubscribeCallback();
+          } catch (unsubscribeError) {
+            if (IS_DEV) console.error(`${LOG_PREFIX} Unsubscribe failed:`, unsubscribeError);
+          }
+        }
+      }
+      slots.truncateFrom(index);
+    }
+
+    if (!this._hasComputedDeps) return;
+
+    this._hasComputedDeps = slots.some((link) => link.node.isComputed);
   }
 
   /**
    * Checks whether any upstream dependency has changed or is dirty.
+   * When `deep` is true, reading computed dependencies forces re-evaluation.
    */
-  hasDirtyDeps(): boolean {
-    return isBufferDirty(this);
+  isDepsDirty(deep = true): boolean {
+    const slots = this._depSlots;
+    const slotsLength = slots.length;
+    if (slotsLength === 0) return false;
+
+    for (let i = 0; i < slotsLength; i++) {
+      const link = slots.at(i);
+      if (!link) continue;
+
+      const dependency = link.node;
+
+      if (deep && dependency.isComputed) {
+        try {
+          if (trackingContext.current) {
+            untracked(() => dependency.value);
+          } else {
+            dependency.value;
+          }
+        } catch (error) {
+          if (IS_DEV) debug.trackEvaluationFailure(dependency.id);
+          if (isSystemError(error)) {
+            throw error;
+          }
+          return true;
+        }
+      }
+
+      if (dependency.version !== link.version) return true;
+      if (!deep && (dependency.flags & FLAGS.DIRTY) !== 0) return true;
+    }
+    return false;
   }
 }

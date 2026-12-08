@@ -12,12 +12,13 @@
  */
 
 import type {
-  AtomOptions,
-  ComputedAtom,
-  ComputedOptions,
-  EffectFunction,
-  EffectObject,
-  EffectOptions,
+  aeNextTick,
+  atom,
+  batch,
+  computed,
+  effect,
+  isAtom,
+  isPromise,
   ReadonlyAtom,
   WritableAtom,
 } from '@but212/atom-effect';
@@ -28,11 +29,11 @@ import type {
   ComponentFn,
   CssBindings,
   CssValue,
-  FormOptions,
   ListOptions,
   PrimitiveValue,
   ValOptions,
 } from './types';
+import type { debug } from './utils/debug';
 
 declare global {
   interface Window {
@@ -46,202 +47,14 @@ declare global {
    * @public
    */
   interface JQueryStatic {
-    /**
-     * Creates a reactive atom to manage mutable state.
-     *
-     * When to use:
-     * - As the primary source of truth for local or shared application state.
-     * - When data needs to be manually updated via the `.value` property.
-     *
-     * @param initialValue The starting value of the atom.
-     * @param options Configuration for custom equality logic or delivery strategy.
-     *
-     * @example
-     * ```typescript
-     * const count = $.atom(0);
-     *
-     * // Subscribing to changes
-     * count.subscribe((next, prev) => console.log(`${prev} -> ${next}`));
-     *
-     * // Updating value
-     * count.value += 1; // Logs: "0 -> 1"
-     * ```
-     */
-    atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom<T>;
-    /**
-     * Creates an asynchronous reactive computation.
-     *
-     * When to use:
-     * - For logic involving fetch, database queries, or long-running tasks.
-     *
-     * Attention:
-     * A `defaultValue` is mandatory for async computations to provide a valid
-     * state while the Promise is PENDING.
-     */
-    computed<T>(
-      computationCallback: () => Promise<T>,
-      options: ComputedOptions<T> & { defaultValue: T }
-    ): ComputedAtom<T>;
-    /**
-     * Creates an asynchronous reactive computation without a default value.
-     */
-    computed<T>(
-      computationCallback: () => Promise<T>,
-      options?: ComputedOptions<T>
-    ): ComputedAtom<T>;
-    /**
-     * Creates a reactive computation derived from other atoms or computed nodes.
-     *
-     * When to use:
-     * - To define values that automatically update when their dependencies change.
-     * - To optimize performance through caching of expensive calculations.
-     * - To transform or aggregate raw state for UI presentation.
-     *
-     * @param computationCallback The computation function.
-     * @param options Configuration for custom equality checks or error handlers.
-     *
-     * @example
-     * ```typescript
-     * const count = $.atom(1);
-     * const doubled = $.computed(() => count.value * 2);
-     *
-     * console.log(doubled.value); // 2
-     * count.value = 5;
-     * console.log(doubled.value); // 10
-     * ```
-     */
-    computed<T>(
-      computationCallback: () => T extends Promise<unknown> ? never : T,
-      options?: ComputedOptions<T>
-    ): ComputedAtom<T>;
-    /**
-     * Creates a reactive side-effect that synchronizes state with external systems.
-     *
-     * When to use:
-     * - To update the DOM or integrate with third-party libraries.
-     * - To perform logging, monitoring, or diagnostic tasks.
-     * - To manage timers, network requests, or global subscriptions.
-     *
-     * @param effectCallback The function to execute. Can return a synchronous or asynchronous cleanup handle.
-     * @param options Configuration for execution limits, custom error handlers, and sync delivery.
-     * @returns An `EffectObject` used to manually trigger or stop the effect.
-     *
-     * @throws {EffectError} If the provided `effectCallback` is not a function.
-     *
-     * @example
-     * ```typescript
-     * const count = $.atom(0);
-     *
-     * // Automatically logs whenever 'count' changes
-     * const subscribe = $.effect(() => {
-     *   console.log('Value:', count.value);
-     *
-     *   // Optional teardown called before the next run or on disposal
-     *   return () => console.log('Cleaning up...');
-     * });
-     *
-     * count.value++; // Logs: "Value: 1"
-     * subscribe.dispose(); // Stops the effect
-     * ```
-     */
-    effect(effectCallback: EffectFunction, options?: EffectOptions): EffectObject;
-    /**
-     * Logic: Atomic Update Batching
-     * Groups multiple state updates into a single atomic change cycle.
-     *
-     * When to use:
-     * - When performing multiple related updates to different atoms.
-     * - To prevent intermediate re-computations or redundant effect executions.
-     *
-     * @param fn The function containing multiple state updates.
-     * @returns The value returned by the provided function.
-     *
-     * @example
-     * ```typescript
-     * const firstName = $.atom('John');
-     * const lastName = $.atom('Doe');
-     *
-     * $.effect(() => console.log(`Full name: ${firstName.value} ${lastName.value}`));
-     *
-     * // Without batch, the effect would run twice.
-     * $.batch(() => {
-     *   firstName.value = 'Jane';
-     *   lastName.value = 'Smith';
-     * }); // Effect runs once here.
-     * ```
-     */
-    batch<T>(fn: () => T): T;
-    /**
-     * Determines whether a value is a ReadonlyAtom.
-     *
-     * When to use:
-     * - To validate user input in APIs that expect reactive atoms.
-     * - To differentiate between raw values and reactive containers.
-     *
-     * @example
-     * ```typescript
-     * if ($.isAtom(maybeAtom)) {
-     *   console.log(maybeAtom.value);
-     * }
-     * ```
-     */
-    isAtom(obj: unknown): obj is WritableAtom<unknown> | ReadonlyAtom<unknown>;
-    /**
-     * Determines whether a value is a Promise or a Thenable.
-     *
-     * When to use:
-     * - When you need to handle potentially asynchronous values from third-party
-     *   libraries that might not use native Promises.
-     *
-     * Logic:
-     * - Implements a tiered detection strategy. It prioritizes native `Promise`
-     *   performance via `instanceof` before falling back to duck-typed thenable
-     *   identification for Promises/A+ compatibility.
-     *
-     * @example
-     * if ($.isPromise(value)) {
-     *   value.then(result => console.log(result));
-     * }
-     */
-    isPromise<T = unknown>(value: unknown): value is PromiseLike<T>;
-    /**
-     * Logic: Asynchronous Update Synchronization
-     * Returns a promise that resolves after the next reactive update cycle.
-     *
-     * When to use:
-     * - Perform manual DOM measurements after reactive changes.
-     * - Coordinate external library initializations dependent on current DOM state.
-     */
-    nextTick(): Promise<void>;
-
-    /**
-     * Global diagnostic system for inspecting reactive behavior.
-     *
-     * When to use:
-     * - Debugging reactive updates and DOM mutations in real-time.
-     * - Inspecting error causes and call stacks in binding hooks.
-     *
-     * Logic: Runtime Control
-     * Toggle `debug.enabled` at runtime (e.g., via the browser console) to
-     * activate visual instrumentation without requiring a page reload.
-     *
-     * @example
-     * ```typescript
-     * $.debug.enabled = true; // Activate visual highlights
-     * ```
-     *
-     * @public
-     */
-    debug: {
-      /** Whether diagnostic logging and visual highlighting are active. */
-      enabled: boolean;
-      /** Logs a diagnostic warning message. */
-      warn(prefix: string, message: string, ...rest: unknown[]): void;
-      /** Logs a diagnostic error and its cause. */
-      error(prefix: string, message: string, cause: unknown): void;
-      /** Logs a DOM mutation and triggers a visual highlight on the target. */
-      domUpdated(prefix: string, target: Element | JQuery, type: string, value: unknown): void;
-    };
+    atom: typeof atom;
+    computed: typeof computed;
+    effect: typeof effect;
+    batch: typeof batch;
+    isAtom: typeof isAtom;
+    isPromise: typeof isPromise;
+    nextTick: typeof aeNextTick;
+    debug: typeof debug;
 
     /**
      * Role: Library Orchestrator
@@ -437,37 +250,13 @@ declare global {
     atomChecked(atom: WritableAtom<boolean>): this;
 
     /**
-     * Orchestrates two-way binding for an entire form element.
-     *
-     * When to use:
-     * - Recommended for synchronizing complex data models with HTML forms.
-     *
-     * Logic: Field Mapping
-     * Maps form fields (via `name` attributes) to nested properties within a
-     * reactive object atom using structural lenses.
-     *
-     * @param atom The writable atom containing the form's data model.
-     * @param options Configuration for validation or submission handling.
-     * @returns The original jQuery collection for chaining.
-     *
-     * @example
-     * ```typescript
-     * $('form').atomForm(userProfileAtom);
-     * ```
-     */
-    atomForm<T extends object>(
-      atom: WritableAtom<T> | WritableAtom<unknown>[],
-      options?: FormOptions<T>
-    ): this;
-
-    /**
      * Binds a reactive event listener to elements.
      *
      * @param event The name of the DOM event.
-     * @param handler The event handler function.
+     * @param handler The event handler, or `false` to prevent default and stop propagation.
      * @returns The original jQuery collection for chaining.
      */
-    atomOn(event: string, handler: (event: JQuery.Event) => void): this;
+    atomOn(event: string, handler: ((event: JQuery.Event) => void) | false): this;
 
     /**
      * A unified entry point for declaring multiple reactive bindings in a single call.
@@ -546,12 +335,9 @@ declare global {
      * ```
      */
     atomMount<P>(comp: ComponentFn<P>, props?: P): this;
+
     /**
-     * Logic: Manual Resource Teardown
-     * Explicitly triggers unmounting and resource cleanup for elements in the collection.
-     *
-     * When to use:
-     * - When you need to manually destroy a component before its host element is removed.
+     * Unmounts reactive components and cleans up resources.
      */
     atomUnmount(): this;
 

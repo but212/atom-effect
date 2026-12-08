@@ -10,72 +10,277 @@
  * of reactive synchronization and automated lifecycle management.
  */
 
+import { batch, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
-import { bindForm } from '@/bindings/form';
+import { bindChecked, createInputBinding } from '@/bindings/input-binding';
 import {
-  bindAttr,
-  bindChecked,
-  bindClass,
-  bindCss,
-  bindEvents,
-  bindHtml,
-  bindOn,
-  bindProp,
-  bindText,
-  bindVal,
-  bindVisibility,
-} from '@/bindings/unified';
-import { SYSTEM_BINDING } from '@/constants';
-import { atomEachElement } from '@/core/dom';
-import { registerBatchedEffects, withBatchCollection } from '@/core/effect-factory';
-import { registry } from '@/core/registry';
+  registerMapEffect,
+  registerReactiveEffect,
+  withBatchedEffects,
+} from '@/core/effect-factory';
+import { rawOff, rawOn } from '@/core/jquery-patch';
+import { cleanupDescendants, cleanupTree, onCleanup, setTeardown } from '@/core/registry';
 import type {
   AsyncReactiveValue,
   BindingOptions,
+  ComponentFn,
+  CssBindings,
   CssValue,
-  FormOptions,
+  PrimitiveValue,
   ValOptions,
   WritableAtom,
 } from '@/types';
-
+import { atomEachElement } from '@/utils';
 import { debug } from '@/utils/debug';
+import {
+  filterSafeBindingMap,
+  isDangerousCssValue,
+  isUnsafeBindingValue,
+  sanitizeHtml,
+} from '@/utils/sanitize';
 
-/**
- * Logic: Argument Normalization
- * Standardizes jQuery-style overloads (key-value pair or mapping object) into
- * a consistent Record for downstream binding operations.
- *
- * @param keyOrMap A property name string or a mapping object.
- * @param bindingValue The reactive value (required if `keyOrMap` is a string).
- * @internal
- */
-function resolveArgs<V>(
-  keyOrMap: string | Record<string, V>,
-  bindingValue: V | undefined
-): Record<string, V> | null {
-  return typeof keyOrMap === 'string'
-    ? bindingValue === undefined
-      ? null
-      : { [keyOrMap]: bindingValue }
-    : keyOrMap || null;
+function bindText<T = unknown>(
+  element: HTMLElement,
+  value: AsyncReactiveValue<T>,
+  formatter?: (value: T) => string
+): void {
+  registerReactiveEffect(
+    element,
+    value,
+    (rawValue) => {
+      const textContent = formatter ? formatter(rawValue) : String(rawValue ?? '');
+      if (element.textContent !== textContent) {
+        element.textContent = textContent;
+      }
+    },
+    'text'
+  );
+}
+
+function bindHtml(element: HTMLElement, value: AsyncReactiveValue<string>): void {
+  let prevHtml: string | null = null;
+
+  registerReactiveEffect(
+    element,
+    value,
+    (rawHtml) => {
+      const sanitized = sanitizeHtml(rawHtml);
+      if (prevHtml !== sanitized) {
+        cleanupDescendants(element);
+        element.innerHTML = sanitized;
+        prevHtml = sanitized;
+      }
+    },
+    'html'
+  );
+}
+
+function bindClass(
+  element: HTMLElement,
+  classMap: Record<string, AsyncReactiveValue<boolean>>
+): void {
+  const tokensMap = new Map<string, string[]>();
+
+  for (const key in classMap) {
+    if (Object.hasOwn(classMap, key)) {
+      tokensMap.set(key, key.trim().split(/\s+/).filter(Boolean));
+    }
+  }
+
+  registerMapEffect(
+    element,
+    classMap,
+    (states) => {
+      const activeTokens = new Set<string>();
+      for (const [key, isActive] of states) {
+        if (isActive) {
+          const tokens = tokensMap.get(key);
+          if (tokens) {
+            for (let i = 0; i < tokens.length; i++) {
+              const token = tokens[i];
+              if (token !== undefined) activeTokens.add(token);
+            }
+          }
+        }
+      }
+
+      for (const tokens of tokensMap.values()) {
+        for (let i = 0, tokensLength = tokens.length; i < tokensLength; i++) {
+          const token = tokens[i];
+          if (token !== undefined) {
+            element.classList.toggle(token, activeTokens.has(token));
+          }
+        }
+      }
+    },
+    'class'
+  );
+}
+
+function bindCss(element: HTMLElement, cssMap: CssBindings): void {
+  const { style } = element;
+  const reactiveMap = new Map<string, AsyncReactiveValue<unknown>>();
+  const descriptors: { property: string; kebab: string; unit: string }[] = [];
+  const previousStyles = new Map<string, string>();
+
+  for (const [property, value] of Object.entries(cssMap)) {
+    const [source, unit] = Array.isArray(value) ? value : [value, ''];
+    reactiveMap.set(property, source);
+    descriptors.push({
+      property,
+      kebab: property.replace(/[A-Z]/g, (matchedLetter) => `-${matchedLetter.toLowerCase()}`),
+      unit,
+    });
+  }
+
+  registerMapEffect(
+    element,
+    reactiveMap,
+    (states) => {
+      for (const desc of descriptors) {
+        const value = states.get(desc.property);
+        const cssValueString = desc.unit ? `${value}${desc.unit}` : String(value);
+
+        if (previousStyles.get(desc.property) !== cssValueString) {
+          if (!isDangerousCssValue(cssValueString)) {
+            style.setProperty(desc.kebab, cssValueString);
+          }
+          previousStyles.set(desc.property, cssValueString);
+        }
+      }
+    },
+    'css'
+  );
+}
+
+function bindSafeMap<T, V>(
+  element: HTMLElement,
+  sourceMap: Record<string, AsyncReactiveValue<T>>,
+  isProperty: boolean,
+  debugType: string,
+  normalizeValue: (name: string, value: T) => V,
+  applyValue: (name: string, value: V) => void,
+  getInitialValue?: (name: string) => V
+): void {
+  const safeMap = filterSafeBindingMap(sourceMap, isProperty);
+  const previousValues = new Map<string, V>();
+  if (getInitialValue) {
+    for (const name of safeMap.keys()) {
+      previousValues.set(name, getInitialValue(name));
+    }
+  }
+
+  registerMapEffect(
+    element,
+    safeMap,
+    (states) => {
+      for (const [name, rawValue] of states) {
+        const value = normalizeValue(name, rawValue);
+        if (isUnsafeBindingValue(name, value, !isProperty)) continue;
+        if (previousValues.has(name) && previousValues.get(name) === value) continue;
+
+        applyValue(name, value);
+        previousValues.set(name, value);
+      }
+    },
+    debugType
+  );
+}
+
+function bindAttr(
+  element: HTMLElement,
+  attrMap: Record<string, AsyncReactiveValue<PrimitiveValue>>
+): void {
+  bindSafeMap<PrimitiveValue, string | null>(
+    element,
+    attrMap,
+    false,
+    'attr',
+    (name, value) => {
+      if (value === null || value === undefined) return null;
+      if (typeof value === 'boolean') {
+        const isAria = name.toLowerCase().startsWith('aria-');
+        return value ? (isAria ? 'true' : name) : isAria ? 'false' : null;
+      }
+      return String(value);
+    },
+    (name, attributeValue) => {
+      if (attributeValue === null) {
+        element.removeAttribute(name);
+      } else {
+        element.setAttribute(name, attributeValue);
+      }
+    },
+    (name) => element.getAttribute(name)
+  );
+}
+
+function bindProp(
+  element: HTMLElement,
+  propMap: Record<string, AsyncReactiveValue<unknown>>
+): void {
+  bindSafeMap(
+    element,
+    propMap,
+    true,
+    'prop',
+    (_name, value) => value,
+    (name, value) => {
+      Reflect.set(element, name, value);
+    }
+  );
+}
+
+function bindVisibility(
+  element: HTMLElement,
+  condition: AsyncReactiveValue<boolean>,
+  invert: boolean
+): void {
+  const $element = $(element);
+  registerReactiveEffect(
+    element,
+    condition,
+    (conditionValue) => {
+      const isVisible = invert !== !!conditionValue;
+      $element.toggle(isVisible);
+    },
+    invert ? 'hide' : 'show'
+  );
 }
 
 /**
- * Binds the text content of elements to a reactive source.
+ * Binds a single event listener or an event map to an element.
  *
- * When to use:
- * - Recommended for label synchronization, counters, or status messages.
- * - Suitable for displaying formatted strings derived from reactive data.
- *
- * @param source The reactive atom or computed value.
- * @param formatter Optional function to transform the value into a string.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.count-display').atomText(counterAtom, (rawValue) => `Total: ${rawValue}`);
- * ```
+ * @internal
  */
+export function bindOn(
+  element: HTMLElement,
+  event: string,
+  handler: ((event: JQuery.TriggeredEvent) => void) | false
+): void;
+export function bindOn(element: HTMLElement, eventMap: NonNullable<BindingOptions['on']>): void;
+export function bindOn(
+  element: HTMLElement,
+  eventOrMap: string | NonNullable<BindingOptions['on']>,
+  handler?: ((event: JQuery.TriggeredEvent) => void) | false
+): void {
+  const $element = $(element);
+  if (typeof eventOrMap === 'string') {
+    if (!handler && handler !== false) return;
+    if (handler === false) {
+      const listener = () => false;
+      rawOn($element, eventOrMap, listener);
+      onCleanup(element, () => rawOff($element, eventOrMap, listener));
+    } else {
+      $element.on(eventOrMap, handler);
+      onCleanup(element, () => $element.off(eventOrMap, handler));
+    }
+  } else {
+    $element.on(eventOrMap);
+    onCleanup(element, () => $element.off(eventOrMap));
+  }
+}
+
 $.fn.atomText = function <T>(
   source: AsyncReactiveValue<T>,
   formatter?: (rawValue: T) => string
@@ -83,365 +288,146 @@ $.fn.atomText = function <T>(
   return atomEachElement(this, (element) => bindText(element, source, formatter));
 };
 
-/**
- * Binds the HTML content of elements to a reactive source.
- *
- * Security: XSS Prevention
- * Ensure the source data is trusted. Rendering unsanitized HTML from user
- * input can lead to XSS vulnerabilities.
- *
- * When to use:
- * - Recommended for rendering complex markup or rich text with formatting tags.
- *
- * @param source The reactive atom containing the HTML string.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.content').atomHtml(htmlAtom);
- * ```
- */
 $.fn.atomHtml = function (source: AsyncReactiveValue<string>): JQuery {
   return atomEachElement(this, (element) => bindHtml(element, source));
 };
 
-/**
- * Role: Method Factory
- *
- * Logic: Method HOC
- * Encapsulates argument normalization and element iteration to provide a
- * declarative interface for chainable plugin methods.
- *
- * @param binder The underlying binding function.
- * @param errorMessage Error message to display if arguments are invalid.
- * @internal
- */
-function createChainableMethod<V, O = V>(
-  binder: (element: HTMLElement, map: Record<string, O>) => void,
+/** Normalizes `(key, value)` or `map` arguments and applies a map binding across a jQuery collection. @internal */
+function bindKeyMap<V>(
+  $collection: JQuery,
+  keyOrMap: string | Record<string, V>,
+  value: V | undefined,
   errorMessage: string,
-  transformValue?: (inputValue: V, extra?: unknown) => O
-) {
-  return function (
-    this: JQuery,
-    keyOrMap: string | Record<string, V>,
-    value?: V,
-    extra?: unknown
-  ): JQuery {
-    const resolvedValue =
-      transformValue && value !== undefined ? transformValue(value, extra) : (value as O);
-    const map = resolveArgs<O>(keyOrMap as string | Record<string, O>, resolvedValue);
-    if (!map) {
-      debug.warn(SYSTEM_BINDING.PREFIX, errorMessage);
-      return this;
-    }
-    return atomEachElement(this, (element) => binder(element, map));
-  };
+  bind: (element: HTMLElement, map: Record<string, V>) => void
+): JQuery {
+  const map =
+    typeof keyOrMap === 'string'
+      ? value === undefined
+        ? null
+        : { [keyOrMap]: value }
+      : keyOrMap || null;
+  if (!map) {
+    debug.warn('[atom-binding]', errorMessage);
+    return $collection;
+  }
+  return atomEachElement($collection, (element) => bind(element, map));
 }
 
-/**
- * Binds CSS classes to reactive conditions.
- *
- * When to use:
- * - Recommended for toggling stateful classes (e.g., 'is-active', 'is-loading').
- * - Suitable for managing complex UI states defined by multiple simultaneous flags.
- *
- * Logic: Class Toggling
- * Supports both toggling a single class based on a condition and managing
- * multiple classes through a mapping object.
- *
- * @param classNameOrMap A class name string or a map of `{ className: conditionAtom }`.
- * @param condition The condition for the class (required if `classNameOrMap` is a string).
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.tab').atomClass('active', activeAtom);
- * ```
- */
-$.fn.atomClass = createChainableMethod(
-  bindClass,
-  SYSTEM_BINDING.ERRORS.MISSING_CONDITION('atomClass')
-);
+$.fn.atomClass = function (
+  this: JQuery,
+  classNameOrMap: string | Record<string, AsyncReactiveValue<boolean>>,
+  condition?: AsyncReactiveValue<boolean>
+): JQuery {
+  return bindKeyMap(this, classNameOrMap, condition, '[atomClass] condition required.', bindClass);
+};
 
-/**
- * Binds HTML attributes to reactive sources.
- *
- * @example
- * ```typescript
- * $('.link').atomAttr('href', urlAtom);
- * ```
- */
-$.fn.atomAttr = createChainableMethod(bindAttr, SYSTEM_BINDING.ERRORS.MISSING_SOURCE('atomAttr'));
+$.fn.atomAttr = function (
+  this: JQuery,
+  nameOrMap: string | Record<string, AsyncReactiveValue<PrimitiveValue>>,
+  source?: AsyncReactiveValue<PrimitiveValue>
+): JQuery {
+  return bindKeyMap(this, nameOrMap, source, '[atomAttr] source required.', bindAttr);
+};
 
-/**
- * Binds DOM properties directly to reactive sources.
- *
- * @example
- * ```typescript
- * $('.input').atomProp('disabled', disabledAtom);
- * ```
- */
-$.fn.atomProp = createChainableMethod(bindProp, SYSTEM_BINDING.ERRORS.MISSING_SOURCE('atomProp'));
+$.fn.atomProp = function (
+  this: JQuery,
+  nameOrMap: string | Record<string, AsyncReactiveValue<unknown>>,
+  source?: AsyncReactiveValue<unknown>
+): JQuery {
+  return bindKeyMap(this, nameOrMap, source, '[atomProp] source required.', bindProp);
+};
 
-/**
- * Binds inline CSS properties to reactive sources.
- *
- * Logic: Unit Support
- * Standardizes property values with optional units (e.g., 'px', 'em')
- * before applying them to the element's style.
- *
- * @param propOrMap A CSS property name or a binding map.
- * @param source The reactive atom providing the value.
- * @param unit Optional unit suffix (e.g., 'px').
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.box').atomCss('width', widthAtom, 'px');
- * ```
- */
-$.fn.atomCss = createChainableMethod<CssValue, CssValue>(
-  bindCss,
-  SYSTEM_BINDING.ERRORS.MISSING_SOURCE('atomCss'),
-  (source, unit) =>
-    unit === undefined ? source : [source as AsyncReactiveValue<number>, String(unit)]
-);
+$.fn.atomCss = function (
+  this: JQuery,
+  propOrMap: string | CssBindings,
+  source?: CssValue,
+  unit?: string
+): JQuery {
+  const resolvedValue: CssValue | undefined =
+    source !== undefined && unit !== undefined
+      ? [source as AsyncReactiveValue<number>, String(unit)]
+      : source;
+  return bindKeyMap(this, propOrMap, resolvedValue, '[atomCss] source required.', bindCss);
+};
 
-/**
- * Controls the visibility of elements based on a reactive condition.
- *
- * When to use:
- * - Recommended for conditional rendering where the element should be
- *   visible when the condition is truthy.
- *
- * @param condition The reactive condition governing visibility.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.modal').atomShow(isOpenAtom);
- * ```
- */
 $.fn.atomShow = function (condition: AsyncReactiveValue<boolean>): JQuery {
   return atomEachElement(this, (element) => bindVisibility(element, condition, false));
 };
 
-/**
- * Controls the invisibility of elements based on a reactive condition.
- *
- * When to use:
- * - Recommended for conditional rendering where the element should be
- *   hidden when the condition is truthy.
- *
- * @param condition The reactive condition governing invisibility.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.overlay').atomHide(isLoadedAtom);
- * ```
- */
 $.fn.atomHide = function (condition: AsyncReactiveValue<boolean>): JQuery {
   return atomEachElement(this, (element) => bindVisibility(element, condition, true));
 };
 
-/**
- * Performs two-way binding for form input values.
- *
- * When to use:
- * - Recommended for text inputs, textareas, and select menus.
- *
- * Logic: Two-Way Sync
- * Synchronizes the input's `value` with a writable atom, handling both
- * atom-to-DOM updates and DOM-to-atom changes (via `input` or `change` events).
- *
- * @param atom The writable atom to synchronize with the input value.
- * @param options Configuration for debouncing or event triggers.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.search-input').atomVal(queryAtom, { debounce: 300 });
- * ```
- */
 $.fn.atomVal = function <T>(atom: WritableAtom<T>, options: ValOptions<T> = {}): JQuery {
-  return atomEachElement(this, (element) => bindVal(element, atom, options));
+  return atomEachElement(this, (element) => createInputBinding(element, atom, options));
 };
 
-/**
- * Performs two-way binding for checkbox and radio button checked states.
- *
- * @param atom The writable atom to synchronize with the checked state.
- * @returns The original jQuery collection for chaining.
- */
 $.fn.atomChecked = function (atom: WritableAtom<boolean>): JQuery {
   return atomEachElement(this, (element) => bindChecked(element, atom));
 };
 
-/**
- * Orchestrates two-way binding for an entire form element.
- *
- * When to use:
- * - Recommended for synchronizing complex data models with HTML forms.
- *
- * Logic: Field Mapping
- * Maps form fields (via `name` attributes) to nested properties within a
- * reactive object atom using structural lenses.
- *
- * @param atom The writable atom containing the form's data model.
- * @param options Configuration for validation or submission handling.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('form').atomForm(userProfileAtom);
- * ```
- */
-$.fn.atomForm = function <T extends object>(
-  atom: WritableAtom<T> | WritableAtom<unknown>[],
-  options: FormOptions<T> = {}
-): JQuery {
-  return atomEachElement(this, (element) => {
-    if (element instanceof HTMLFormElement) {
-      bindForm(element, atom, options);
-    } else {
-      debug.warn(SYSTEM_BINDING.PREFIX, 'Skipping non-Form element for atomForm');
-    }
-  });
-};
-
-/**
- * Binds a reactive event listener to elements.
- *
- * @param event The name of the DOM event.
- * @param handler The event handler function.
- * @returns The original jQuery collection for chaining.
- */
-$.fn.atomOn = function (event: string, handler: (event: JQuery.Event) => void): JQuery {
+$.fn.atomOn = function (event: string, handler: ((event: JQuery.Event) => void) | false): JQuery {
   return atomEachElement(this, (element) => bindOn(element, event, handler));
 };
 
-function unpack<T, O>(unpackedValue: T | [T, O]): [T, O?] {
-  if (Array.isArray(unpackedValue) && unpackedValue.length === 2) {
-    const second = unpackedValue[1];
-    if (
-      second == null ||
-      typeof second === 'function' ||
-      (typeof second === 'object' && !('value' in second) && !('then' in second))
-    ) {
-      return unpackedValue as [T, O];
-    }
-  }
-  return [unpackedValue as T];
-}
-
-/**
- * Logic: Binding Order
- * Single source of truth for which `atomBind` option keys exist and the deterministic order in
- * which they are applied.
- *
- * @internal
- */
-const BINDERS: readonly (readonly [
-  keyof BindingOptions,
-  (element: HTMLElement, options: BindingOptions) => void,
-])[] = [
-  [
-    'text',
-    (element, options) => {
-      const [source, formatter] = unpack(options.text as unknown) as [
-        AsyncReactiveValue<unknown>,
-        (((v: unknown) => string) | null)?,
-      ];
-      bindText(element, source, formatter || undefined);
-    },
-  ],
-  ['html', (element, options) => bindHtml(element, options.html as never)],
-  ['class', (element, options) => bindClass(element, options.class as never)],
-  ['css', (element, options) => bindCss(element, options.css as never)],
-  ['attr', (element, options) => bindAttr(element, options.attr as never)],
-  ['prop', (element, options) => bindProp(element, options.prop as never)],
-  ['show', (element, options) => bindVisibility(element, options.show as never, false)],
-  ['hide', (element, options) => bindVisibility(element, options.hide as never, true)],
-  [
-    'val',
-    (element, options) => {
-      const [atom, valueOptions] = unpack(options.val as unknown) as [
-        WritableAtom<unknown>,
-        ValOptions<unknown>?,
-      ];
-      bindVal(element, atom, valueOptions);
-    },
-  ],
-  ['checked', (element, options) => bindChecked(element, options.checked as never)],
-  [
-    'form',
-    (element, options) => {
-      if (!(element instanceof HTMLFormElement)) return;
-      const [atomOrArr, formOptions] = unpack(options.form as unknown) as [
-        WritableAtom<object> | WritableAtom<unknown>[],
-        FormOptions<unknown>?,
-      ];
-      bindForm(element, atomOrArr, formOptions);
-    },
-  ],
-  ['on', (element, options) => bindEvents(element, options.on as never)],
-];
-
-/**
- * A unified entry point for declaring multiple reactive bindings in a single call.
- *
- * When to use:
- * - Recommended for efficiently initializing multiple bindings on an element.
- * - Suitable for maintaining organized declarations in complex UIs.
- *
- * Logic: Task Orchestration
- * Executes the corresponding binding tasks in a predefined, deterministic order.
- *
- * @param options A configuration object defining multiple bindings.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.submit-btn').atomBind({
- *   text: labelAtom,
- *   class: { 'is-loading': loadingAtom },
- *   on: { click: handleSubmit }
- * });
- * ```
- */
 $.fn.atomBind = function <T, TText>(this: JQuery, options: BindingOptions<T, TText>): JQuery {
-  const bindingOptions = options as BindingOptions<unknown, unknown>;
-
-  if (!BINDERS.some(([key]) => bindingOptions[key] !== undefined)) return this;
+  if (!Object.values(options).some((v) => v !== undefined)) {
+    return this;
+  }
 
   return atomEachElement(this, (element) => {
-    const tasks = withBatchCollection(() => {
-      for (const [key, bind] of BINDERS) {
-        if (bindingOptions[key] !== undefined) bind(element, bindingOptions);
+    withBatchedEffects(element, () => {
+      if (options.text !== undefined) {
+        const [source, formatter] =
+          Array.isArray(options.text) &&
+          (options.text.length === 1 ||
+            (options.text.length === 2 &&
+              (options.text[1] == null || typeof options.text[1] === 'function')))
+            ? (options.text as [
+                AsyncReactiveValue<unknown>,
+                (((v: unknown) => string) | null | undefined)?,
+              ])
+            : [options.text as AsyncReactiveValue<unknown>, undefined];
+        bindText(element, source, formatter || undefined);
       }
+      if (options.html !== undefined) bindHtml(element, options.html);
+      if (options.class !== undefined) bindClass(element, options.class);
+      if (options.css !== undefined) bindCss(element, options.css);
+      if (options.attr !== undefined) bindAttr(element, options.attr);
+      if (options.prop !== undefined) bindProp(element, options.prop);
+      if (options.show !== undefined) bindVisibility(element, options.show, false);
+      if (options.hide !== undefined) bindVisibility(element, options.hide, true);
     });
 
-    if (tasks.length > 0) {
-      registerBatchedEffects(element, tasks);
+    if (options.val !== undefined) {
+      const [atom, valueOptions] = Array.isArray(options.val)
+        ? [options.val[0], options.val[1] ?? undefined]
+        : [options.val, undefined];
+      createInputBinding(element, atom, valueOptions);
     }
+    if (options.checked !== undefined) bindChecked(element, options.checked);
+    if (options.on !== undefined) bindOn(element, options.on);
   });
 };
 
-/**
- * Removes all reactive bindings and cleans up resources.
- *
- * Caution: Teardown Order
- * This method should be called when elements are permanently removed from
- * the DOM to prevent memory leaks from active effects.
- *
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('.list-item').atomUnbind().remove();
- * ```
- */
 $.fn.atomUnbind = function (this: JQuery): JQuery {
-  return atomEachElement(this, (element) => registry.cleanupTree(element));
+  return atomEachElement(this, (element) => cleanupTree(element));
+};
+
+$.fn.atomUnmount = $.fn.atomUnbind;
+
+/** Shared read-only default props to prevent cross-element mutation across collections. */
+const EMPTY_PROPS = Object.freeze({});
+
+$.fn.atomMount = function <P>(this: JQuery, component: ComponentFn<P>, props?: P): JQuery {
+  const resolvedProps = props ?? (EMPTY_PROPS as P);
+  return atomEachElement(this, (element) => {
+    cleanupTree(element);
+
+    const mountResult = untracked(() => batch(() => component($(element), resolvedProps)));
+    const teardown = typeof mountResult === 'function' ? mountResult : mountResult?.unmount;
+    if (teardown) {
+      setTeardown(element, teardown);
+    }
+  });
 };

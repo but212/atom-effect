@@ -2,9 +2,10 @@
 
 Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effect-jquery`, and `@but212/atom-effect-utils`, newest first. Every section mirrors the matching entry in [CHANGELOG.md](./CHANGELOG.md).
 
-| Version | Package | Breaking change                                                                                                                  |
-| ------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| v0.35.0 | jQuery  | `$.route`, `$.atomFetch`, `$.useAtomComponent`, `$.provideAtom`, `$.injectAtom` and their types removed                          |
+| Version    | Package | Breaking change                                                                                                                  |
+| ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Unreleased | Utils   | `Result.isErr()` and `SlotBuffer.dispose()` removed                                                                              |
+| v0.35.0    | jQuery  | `$.route`, `$.atomFetch`, `$.useAtomComponent`, `$.provideAtom`, `$.injectAtom` and their types removed                          |
 | v0.35.0 | jQuery  | `$.atomNav` removed                                                                                                              |
 | v0.35.0 | jQuery  | `$.atomLens`, `$.composeLens`, `$.lensFor`, `$.mergeLenses`, `$.mergeAtoms`, `$.isComputed`, `$.isEffect`, `$.untracked` removed |
 | v0.35.0 | Utils   | Most `Result` helpers and `isResult()` removed                                                                                   |
@@ -12,6 +13,15 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 | v0.34.0 | jQuery  | Web Component setup and dependency injection reworked                                                                            |
 | v0.33.0 | Core    | Build output partitioned; `AtomErrorConstructor` and `AtomErrorJSON` relocated                                                   |
 | v0.33.0 | jQuery  | Core externalized in library builds; CDN entry point changed                                                                     |
+
+---
+
+## Unreleased
+
+### Utils: `Result.isErr()` and `SlotBuffer.dispose()` removed
+
+- `Result.isErr()` is removed; narrow `Err` by checking `!result.ok`.
+- `SlotBuffer.prototype.dispose()` is removed; call `buffer.clear()` directly.
 
 ---
 

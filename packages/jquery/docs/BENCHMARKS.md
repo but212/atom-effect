@@ -61,7 +61,6 @@ Located in `__benchmarks__/macro/`, these test combined DOM scenarios:
 
 - **Todo App**: Add, toggle, filter, and delete operations with full DOM rendering.
 - **Dashboard**: Multi-widget updates, mount/unmount cycles, and computed-to-DOM chains.
-- **Form Scaling**: Verification of O(1) field dispatch performance across different form sizes.
 
 ## Interpreting Results
 
@@ -109,7 +108,6 @@ Located in `__benchmarks__/macro/`, these test combined DOM scenarios:
 | atomVal DOM→Atom (100 events) | 2.0K ops/sec | Frequency for 100 sequential input events |
 | Todo full workflow | 34.2K ops/sec | Frequency for combined CRUD operations |
 | Dashboard fan-in | 465.3 ops/sec | Frequency for multi-level fan-in propagation |
-| atomForm O(1) Scaling | 15.0K ops/sec | Validates consistent performance across form sizes |
 
 ## Contributing Benchmarks
 
@@ -157,7 +155,6 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ----------------------------------------------------------- | ------------ | --------- | -------- |
 | atom → DOM: input val (100 inputs x 100 updates) | 181.06 | 5.5230 | 11.3000 |
-| DOM → atom: input val (trigger 100 events) | 2,038.39 | 0.4906 | 0.6000 |
 | checkbox toggle (100 elements x 100 toggles) | 480.83 | 2.1867 | 9.2860 |
 | textarea val (100 textareas x 100 updates) | 198.49 | 5.0380 | 9.8000 |
 | select single option (100 selects x 100 updates) | 163.85 | 6.4790 | 19.3310 |
@@ -165,15 +162,6 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | radio check toggle (100 radio groups x 100 updates) | 95.80 | 10.9045 | 17.7290 |
 | sequential chain calls (text+class+css+show) x 100 elements | 304.85 | 3.5946 | 10.6960 |
 | unified atomBind (text+class+css+show) x 100 elements | 344.16 | 2.9634 | 6.6560 |
-
-#### Bindings: Form (atomForm)
-
-| Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
-| ------------------------------------------------------ | ------------ | --------- | -------- |
-| atomForm initial setup x 10 forms | 51.89 | 20.1840 | 26.9030 |
-| atomForm update via state (10 forms x 50 updates) | 28.21 | 36.6480 | 49.4030 |
-| atomForm update via DOM trigger (10 forms x 50 events) | 17.37 | 57.9655 | 65.5000 |
-| atomForm setup with validation hooks x 10 forms | 13.57 | 74.8580 | 91.0320 |
 
 #### List Rendering: atomList
 
@@ -192,7 +180,7 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ------------------------------------------------------- | ------------ | --------- | -------- |
 | atomMount initial setup (100 elements) | 1,077.18 | 0.9906 | 3.3550 |
-| atomMount replacement (10 elements x 10 re-mounts) | 2,739.45 | 0.3974 | 0.8000 |
+| atomMount replacement (1 element x 100 re-mounts) | 2,739.45 | 0.3974 | 0.8000 |
 | atomUnmount (100 elements) | 996.80 | 1.0691 | 3.4200 |
 | mount and deep unmount (depth 4, breadth 3 ~ 120 nodes) | 8,655.85 | 0.1151 | 0.3000 |
 
@@ -221,9 +209,7 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ---------------------------------------------------------------- | ------------ | --------- | -------- |
-| Single reactive binding setup (atomText x 100) | 17.27 | 57.9110 | 59.5050 |
 | Map reactive binding setup (atomClass with 5 keys x 20 elements) | 52.00 | 19.2540 | 22.5120 |
-| Synchronous path updates (10 elements x 50 updates) | 157.37 | 6.3620 | 7.9040 |
 | Asynchronous path updates (10 elements x 50 updates) | 155.45 | 6.4359 | 6.7450 |
 
 #### Patch: jQuery method overrides overhead
@@ -276,14 +262,3 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | Deep Propagation: 10-level Chain → 100 DOM Widgets (50 updates) | 1,756.06 | 0.6354 | 2.4800 |
 | Fan-out: 1 Atom → 100 Computed → 100 DOM Bindings | 1,611.99 | 0.6783 | 2.6000 |
 | Fan-in: 100 Atoms → 1 Computed → 1 DOM Binding | 465.29 | 2.1682 | 3.7000 |
-
-#### atomForm O(1) Scaling
-
-| Scenario | ops/sec (Hz) | Mean (ms) | p99 (ms) |
-| --------------------------------------------------------- | ------------ | --------- | -------- |
-| Update 1 field in 10-field form (x100) | 101,512.22 | 0.0091 | 0.1000 |
-| Update 1 field in 100-field form (x100) | 15,010.20 | 0.0505 | 0.2000 |
-| Update 1 field in 1000-field form (O(1) validation, x100) | 2,275.67 | 0.4508 | 0.7000 |
-
-> [!NOTE]
-> Field updates scale efficiently from 10 fields (851K ops/sec) to 100 fields (373.8K ops/sec) and 1000 fields (58.0K ops/sec), representing highly optimized performance across form sizes.

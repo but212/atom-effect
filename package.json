@@ -47,7 +47,7 @@
     "vite": "catalog:build",
     "vitest": "catalog:test"
   },
-  "packageManager": "pnpm@12.6.0",
+  "packageManager": "pnpm@12.27.0",
   "engines": {
     "node": ">=22.0.0"
   }

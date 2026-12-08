@@ -10,41 +10,50 @@
  * while maintaining memory safety via automated lifecycle cleanup.
  */
 
-import { type EffectObject, effect, untracked } from '@but212/atom-effect';
+import { effect, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
-import { atomEachElement } from '@/core/dom';
-import { registry } from '@/core/registry';
-import type { ListKeyFn, ListOptions, ReadonlyAtom } from '@/types';
-import {
-  createListContext,
-  disposeContext,
-  isNodeRemoving,
-  type ListContext,
-  removeNode,
-  resolveEventTarget,
-} from './context';
+import { onCleanup } from '@/core/registry';
+import type { ListKey, ListKeyFn, ListOptions, ReadonlyAtom } from '@/types';
+import { atomEachElement } from '@/utils';
 import { buildIndices } from './diff';
-import { handleEmpty, placeItems, renderItems } from './dom';
-import type { EventBinding } from './types';
+import {
+  disposeContext,
+  handleEmpty,
+  type ListContext,
+  placeItems,
+  removeNode,
+  renderItems,
+} from './dom';
 
-/**
- * Role: Registry for active list instances.
- *
- * Why: Enables external tools and the core registry to access reactive context
- * without polluting DOM nodes with internal properties.
- */
-const instances = new WeakMap<
-  Element,
-  { reactiveEffect: EffectObject; ctx: ListContext<unknown> }
->();
-
-function disposeInstance(instance: {
-  reactiveEffect: EffectObject;
-  ctx: ListContext<unknown>;
-}): void {
-  instance.reactiveEffect.dispose();
-  disposeContext(instance.ctx);
+/** Resolves the nearest active list item's DOM element, its index, and the corresponding item. */
+export function resolveEventTarget<T>(
+  listContext: ListContext<T>,
+  startingElement: Element,
+  container: Element
+): { target: Element; index: number; item: T } | null {
+  let currentElement: Element | null = startingElement;
+  while (currentElement && currentElement !== container) {
+    const rawKey = currentElement.getAttribute('data-atom-key');
+    if (rawKey !== null) {
+      let index = listContext.keyToIndex.get(rawKey);
+      if (index === undefined) {
+        const numericKey = Number(rawKey);
+        if (!Number.isNaN(numericKey)) index = listContext.keyToIndex.get(numericKey);
+      }
+      if (index !== undefined) {
+        const snapshot = listContext.snapshots[index];
+        if (snapshot) {
+          return { target: currentElement, index, item: snapshot.item };
+        }
+      }
+    }
+    currentElement = currentElement.parentElement;
+  }
+  return null;
 }
+
+/** Stores the active list context for cleanup and replacement. */
+const instances = new WeakMap<Element, ListContext<unknown>>();
 
 /**
  * Role: List Reconciliation Engine
@@ -56,24 +65,24 @@ function disposeInstance(instance: {
  *
  * @internal
  */
-export function applyListBinding<T>(
+function applyListBinding<T>(
   element: HTMLElement,
   source: ReadonlyAtom<T[]>,
   options: ListOptions<T>
-): { reactiveEffect: EffectObject; ctx: ListContext<T> } {
+): ListContext<T> {
   const { key, update, isEqual, empty, events, onRemove } = options;
   const containerElement = $(element);
 
   // 1. Lifecycle: Enforce single-binding per element by disposing old instances.
   const previousInstance = instances.get(element);
   if (previousInstance) {
-    disposeInstance(previousInstance);
+    disposeContext(previousInstance);
   } else {
     // Register once per element lifecycle to avoid zombie cleanup accumulation
-    registry.onCleanup(element, () => {
+    onCleanup(element, () => {
       const active = instances.get(element);
       if (active) {
-        disposeInstance(active);
+        disposeContext(active);
         instances.delete(element);
       }
     });
@@ -89,13 +98,20 @@ export function applyListBinding<T>(
             ? rawValue
             : String(rawValue);
         };
-  const eventBindings = normalizeEvents(events);
 
-  const ctx = createListContext<T>(containerElement, onRemove);
+  const ctx: ListContext<T> = {
+    snapshots: [],
+    removingNodes: new Set<Node[]>(),
+    keyToIndex: new Map<ListKey, number>(),
+    $emptyElement: null,
+    reactiveEffect: undefined,
+    $container: containerElement,
+    onRemove,
+  };
 
   let prevItems: T[] | undefined;
 
-  const reactiveEffect = effect(() => {
+  ctx.reactiveEffect = effect(() => {
     // Accessing .value establishes the reactive dependency.
     const items = source.value;
     const count = items.length;
@@ -104,15 +120,15 @@ export function applyListBinding<T>(
       if (items === prevItems) return;
       prevItems = items;
 
-      handleEmpty(ctx, count, containerElement, empty);
+      handleEmpty(ctx, count, empty);
       if (count === 0) return;
 
-      const isInitial = ctx.snapshots.length === 0 && ctx.removingKeys.size === 0;
+      const isInitial = ctx.snapshots.length === 0 && ctx.removingNodes.size === 0;
 
       // Pipeline: Diff -> Render -> Cleanup -> Place
       const diff = buildIndices(
         ctx.snapshots,
-        ctx.removingKeys,
+        ctx.removingNodes,
         ctx.keyToIndex,
         items,
         count,
@@ -120,9 +136,8 @@ export function applyListBinding<T>(
         update,
         isEqual
       );
-      ctx.keyToIndex = diff.keyToIndex;
 
-      const fragment = renderItems(diff, options, isInitial);
+      renderItems(diff, options, isInitial);
 
       // Tear down previous snapshots not claimed by any slot in the new diff
       // (e.g. duplicate-key occurrences superseded by fresh renders). Key-based
@@ -133,88 +148,44 @@ export function applyListBinding<T>(
       }
       for (let i = 0; i < ctx.snapshots.length; i++) {
         const snapshot = ctx.snapshots[i];
-        if (
-          snapshot &&
-          !claimedOldIndices.has(i) &&
-          !isNodeRemoving(ctx.removingKeys, snapshot.key, snapshot.node)
-        ) {
-          removeNode(ctx, snapshot.key, snapshot.node);
+        if (snapshot && !claimedOldIndices.has(i) && !ctx.removingNodes.has(snapshot.node)) {
+          removeNode(ctx, snapshot.node);
         }
       }
-      placeItems(ctx, diff, element, options, fragment);
+      placeItems(ctx, diff, options);
 
-      // Snapshot current state for the next O(N) diff cycle.
+      // Snapshot current state and dense key-to-snapshot indices for the next O(N) diff cycle.
       ctx.snapshots = [];
+      const snapshotKeyToIndex = new Map<ListKey, number>();
       for (const slot of diff.slots) {
         if (slot?.nodes) {
+          if (!snapshotKeyToIndex.has(slot.key)) {
+            snapshotKeyToIndex.set(slot.key, ctx.snapshots.length);
+          }
           ctx.snapshots.push({ key: slot.key, item: slot.item, node: slot.nodes });
         }
       }
+      ctx.keyToIndex = snapshotKeyToIndex;
     });
   });
 
-  ctx.reactiveEffect = reactiveEffect;
-
-  if (eventBindings.length > 0) {
-    setupEvents(ctx, containerElement, eventBindings, element);
+  if (events) {
+    setupEvents(ctx, events);
   }
 
-  instances.set(element, { reactiveEffect: reactiveEffect, ctx });
-
-  return { reactiveEffect: reactiveEffect, ctx };
+  instances.set(element, ctx);
+  return ctx;
 }
 
-/**
- * Synchronizes an element's children with a reactive list source.
- *
- * When to use:
- * - Recommended for rendering dynamic collections with high-performance O(N) updates.
- * - Suitable for lists requiring complex item templates or delegated event handling.
- *
- * @param source The reactive atom containing the array of items.
- * @param options Configuration for rendering, identification, and lifecycle hooks.
- * @returns The original jQuery collection for chaining.
- *
- * @example
- * ```typescript
- * $('#todo-list').atomList(todosAtom, {
- *   key: 'id',
- *   render: (todo) => `<li class="item">${todo.text}</li>`,
- *   events: {
- *     'click .remove': (todo, index, e) => removeTodo(todo.id)
- *   }
- * });
- * ```
- */
-function atomList<T>(this: JQuery, source: ReadonlyAtom<T[]>, options: ListOptions<T>): JQuery {
+$.fn.atomList = function <T>(
+  this: JQuery,
+  source: ReadonlyAtom<T[]>,
+  options: ListOptions<T>
+): JQuery {
   return atomEachElement(this, (element) => {
     applyListBinding(element, source, options);
   });
-}
-
-/**
- * Logic: Event Normalization
- * Standardizes event strings into efficient binding tables.
- *
- * Optimization: Memory Pressure Reduction
- * Uses manual string slicing instead of Regex to minimize memory allocations
- * in the hot path of binding initialization.
- *
- * @internal
- */
-function normalizeEvents<T>(events: ListOptions<T>['events']): EventBinding<T>[] {
-  return Object.entries(events || {}).map(([key, callback]) => {
-    const trimmed = key.trim();
-    const spaceIndex = trimmed.indexOf(' ');
-    const type = spaceIndex === -1 ? trimmed : trimmed.slice(0, spaceIndex);
-    const selector = spaceIndex === -1 ? '> *' : trimmed.slice(spaceIndex + 1).trim() || '> *';
-    return {
-      type,
-      selector,
-      callback,
-    };
-  });
-}
+};
 
 /**
  * Logic: Delegated Event Mapping
@@ -226,14 +197,18 @@ function normalizeEvents<T>(events: ListOptions<T>['events']): EventBinding<T>[]
  *
  * @internal
  */
-function setupEvents<T>(
-  ctx: ListContext<T>,
-  $container: JQuery,
-  bindings: EventBinding<T>[],
-  containerEl: HTMLElement
-): void {
-  for (const { type, selector, callback } of bindings) {
-    $container.on(
+function setupEvents<T>(ctx: ListContext<T>, events: NonNullable<ListOptions<T>['events']>): void {
+  const containerEl = ctx.$container[0];
+  if (!containerEl) return;
+  for (const key in events) {
+    if (!Object.hasOwn(events, key)) continue;
+    const callback = events[key];
+    if (!callback) continue;
+    const trimmed = key.trim();
+    const spaceIndex = trimmed.indexOf(' ');
+    const type = spaceIndex === -1 ? trimmed : trimmed.slice(0, spaceIndex);
+    const selector = spaceIndex === -1 ? '> *' : trimmed.slice(spaceIndex + 1).trim() || '> *';
+    ctx.$container.on(
       `${type}.atomList`,
       selector,
       function (this: HTMLElement, e: JQuery.TriggeredEvent) {
@@ -245,5 +220,3 @@ function setupEvents<T>(
     );
   }
 }
-
-$.fn.atomList = atomList;

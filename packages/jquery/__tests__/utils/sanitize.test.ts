@@ -1,11 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import $ from '@/index';
-import {
-  isDangerousCssValue,
-  type SanitizationPolicy,
-  sanitizeCache,
-  sanitizeHtml,
-} from '@/utils/sanitize';
+import { isDangerousCssValue, isDangerousUrl, sanitizeCache, sanitizeHtml } from '@/utils/sanitize';
 
 // ─── Security Test Kit ───────────────────────────────────────────────────────
 
@@ -170,14 +165,14 @@ describe('Atom-Effect: Security Specification', () => {
     });
 
     it('should prevent DOM Clobbering via sensitive attribute names', async () => {
-      const payloads = [
-        '<form><input id="attributes"></form>',
-        '<img id="tagName">',
-        '<iframe name="nodeName"></iframe>',
+      const cases: Array<[string, string]> = [
+        ['<form><input id="attributes"></form>', 'id="attributes"'],
+        ['<img id="tagName">', 'id="tagname"'],
+        ['<iframe name="nodeName"></iframe>', 'name="nodename"'],
       ];
-      for (const payload of payloads) {
+      for (const [payload, forbiddenAttr] of cases) {
         const result = (await TestKit.sanitize(payload)).toLowerCase();
-        expect(result).not.toContain('id="attributes"');
+        expect(result).not.toContain(forbiddenAttr);
       }
     });
 
@@ -297,23 +292,16 @@ describe('Atom-Effect: Security Specification', () => {
       expect(result).toContain('style="data-unsafe-css:"');
     });
 
-    it('should neutralize dangerous CSS inside style element', async () => {
-      const payload = '<style>body { background: url(javascript:alert(1)); }</style>';
-      const result = await TestKit.sanitize(payload);
-      expect(result).toContain('<span>/* blocked */</span>');
+    it('should neutralize dangerous CSS inside style element and handle empty style element', async () => {
+      const dangerous = '<style>body { background: url(javascript:alert(1)); }</style>';
+      expect(await TestKit.sanitize(dangerous)).toContain('<span>/* blocked */</span>');
+
+      const empty = '<style></style>';
+      expect(await TestKit.sanitize(empty)).toContain('<span></span>');
     });
 
-    it('should handle empty style element', async () => {
-      const payload = '<style></style>';
-      const result = await TestKit.sanitize(payload);
-      expect(result).toContain('<span></span>');
-    });
-
-    it('should return false for isDangerousCssValue with invalid input', () => {
+    it('should return false for isDangerousCssValue with invalid input or out of range numeric entities', () => {
       expect(isDangerousCssValue(null)).toBe(false);
-    });
-
-    it('should resolve out of range numeric entities to empty string in CSS validation', () => {
       expect(isDangerousCssValue('&#x120000;color:red')).toBe(false);
     });
   });
@@ -333,19 +321,32 @@ describe('Atom-Effect: Security Specification', () => {
       expect(result).toMatch(/\[script\]/);
     });
 
-    it('should maintain srcdoc integrity while neutralizing internal scripts', async () => {
-      const payload = '<iframe srcdoc="&lt;b&gt;test&lt;/b&gt; &quot;quote&quot;"></iframe>';
-      const result = await TestKit.sanitize(payload);
-      expect(result).toContain('srcdoc="');
-      expect(result).toContain('&lt;b&gt;test&lt;/b&gt;');
-      expect(result).toContain('&quot;quote&quot;');
+    it('should maintain srcdoc integrity while recursively sanitizing internal scripts', async () => {
+      const safePayload = '<iframe srcdoc="&lt;b&gt;test&lt;/b&gt; &quot;quote&quot;"></iframe>';
+      const safeResult = await TestKit.sanitize(safePayload);
+      expect(safeResult).toContain('srcdoc="');
+      expect(safeResult).toContain('&lt;b&gt;test&lt;/b&gt;');
+      expect(safeResult).toContain('&quot;quote&quot;');
+
+      const scriptPayload = '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>';
+      const scriptResult = (await TestKit.sanitize(scriptPayload)).toLowerCase();
+      expect(scriptResult).not.toContain('<script');
+      expect(scriptResult).toContain('&lt;span');
     });
 
-    it('should recursively sanitize srcdoc content', async () => {
-      const payload = '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>';
-      const result = (await TestKit.sanitize(payload)).toLowerCase();
-      expect(result).not.toContain('<script');
-      expect(result).toContain('&lt;span');
+    it('should preserve comment separators and filter dangerous tags', () => {
+      expect(sanitizeHtml('<div>A</div><!--sep--><span>B</span>')).toContain('<!--sep-->');
+
+      const combined = ['<p>1</p>', '<p>2</p>', '<p>3</p>'].join('<!--sep-->');
+      expect(sanitizeHtml(combined).split('<!--sep-->')).toHaveLength(3);
+
+      const xssPayload =
+        '<div>Safe</div><!--sep--><script>alert(1)</script><!--sep--><span>OK</span>';
+      const fragments = sanitizeHtml(xssPayload).split('<!--sep-->');
+
+      expect(fragments).toHaveLength(3);
+      expect(fragments[1]).not.toContain('script');
+      expect(fragments[2]).toContain('OK');
     });
 
     it('should sanitize dynamic updates via atoms (Reactive Integration)', async () => {
@@ -358,19 +359,6 @@ describe('Atom-Effect: Security Specification', () => {
       expect(sanitizeHtml(null)).toBe('');
       expect(sanitizeHtml(undefined)).toBe('');
       expect(sanitizeHtml('')).toBe('');
-    });
-
-    it('should sanitizeHtml with custom policy', () => {
-      const customPolicy: SanitizationPolicy = {
-        urlAttributes: ['src'],
-        blacklistedTags: ['script'],
-      };
-      const html =
-        '<iframe src="javascript:alert(1)"></iframe><a href="javascript:alert(2)"></a><script>alert(3)</script>';
-      const result = sanitizeHtml(html, customPolicy);
-      expect(result).toContain('<iframe src="data-unsafe-protocol:"></iframe>');
-      expect(result).toContain('<a></a>');
-      expect(result).toContain('<span>alert(3)</span>');
     });
 
     it('should handle SVG sensitive SMIL/animation attributes', async () => {
@@ -405,10 +393,71 @@ describe('Atom-Effect: Security Specification', () => {
       const resultSpaced = await TestKit.sanitize(payloadSpaced);
       expect(resultSpaced).toContain('data-unsafe-css:');
     });
+
+    it('should not crash on __proto__ or bypass isDangerousContent on constructor attributes', () => {
+      sanitizeCache.clear();
+      expect(sanitizeHtml('<div __proto__="x">ok</div>')).toBe('<div __proto__="x">ok</div>');
+
+      const constructorResult = sanitizeHtml('<div constructor="javascript:alert(1)">ok</div>');
+      expect(constructorResult).toBe('<div>ok</div>');
+      expect(constructorResult).not.toContain('javascript');
+    });
+
+    it('should validate srcset candidate URLs in isDangerousUrl', () => {
+      expect(isDangerousUrl('srcset', 'javascript:alert(1) 1x')).toBe(true);
+      expect(isDangerousUrl('srcset', 'safe.png 1x, javascript:alert(1) 2x')).toBe(true);
+      expect(
+        isDangerousUrl('SRCSET', '  safe.png 1x , data:text/html,<script>1</script> 2x ')
+      ).toBe(true);
+      expect(isDangerousUrl('srcset', 'safe.png 1x, https://example.com/a.png 2x')).toBe(false);
+    });
+
+    it('should fail closed when required native DOM operations are unavailable', async () => {
+      const globalRecord = globalThis as Record<string, unknown>;
+      const originalTreeWalker = Object.getOwnPropertyDescriptor(globalRecord, 'TreeWalker');
+      const originalDocument = Object.getOwnPropertyDescriptor(globalRecord, 'Document');
+      const loadFreshSanitize = (tag: string) =>
+        import(
+          /* @vite-ignore */ new URL(`../../src/utils/sanitize.ts?${tag}`, import.meta.url).href
+        ) as Promise<typeof import('@/utils/sanitize')>;
+
+      try {
+        Object.defineProperty(globalRecord, 'TreeWalker', {
+          configurable: true,
+          value: undefined,
+        });
+        const withoutWalker = await loadFreshSanitize('no-walker');
+        const payload = '<script>alert(1)</script><img src=x onerror=alert(1)>';
+        expect(() => withoutWalker.sanitizeHtml(payload)).toThrow(TypeError);
+        expect(withoutWalker.sanitizeCache.has(payload)).toBe(false);
+
+        if (originalTreeWalker) {
+          Object.defineProperty(globalRecord, 'TreeWalker', originalTreeWalker);
+        }
+        Object.defineProperty(globalRecord, 'Document', {
+          configurable: true,
+          value: undefined,
+        });
+        const withoutDocument = await loadFreshSanitize('no-document');
+        expect(() => withoutDocument.sanitizeHtml('<p>Hello</p>')).toThrow(TypeError);
+        expect(withoutDocument.sanitizeCache.has('<p>Hello</p>')).toBe(false);
+      } finally {
+        if (originalTreeWalker) {
+          Object.defineProperty(globalRecord, 'TreeWalker', originalTreeWalker);
+        } else {
+          Reflect.deleteProperty(globalRecord, 'TreeWalker');
+        }
+        if (originalDocument) {
+          Object.defineProperty(globalRecord, 'Document', originalDocument);
+        } else {
+          Reflect.deleteProperty(globalRecord, 'Document');
+        }
+      }
+    });
   });
 
   describe('sanitizeCache FIFO eviction strategy', () => {
-    it('should evict the oldest cache entry and store new entries when size exceeds 1000', () => {
+    it('evicts the oldest insertion even if it was recently read', () => {
       // Clear cache first to have a clean state
       sanitizeCache.clear();
 
@@ -418,6 +467,7 @@ describe('Atom-Effect: Security Specification', () => {
       }
       expect(sanitizeCache.size).toBe(1000);
       expect(sanitizeCache.has('<div>Template 0</div>')).toBe(true);
+      expect(sanitizeHtml('<div>Template 0</div>')).toBe('<div>Template 0</div>');
 
       // Add one more entry (1001st) to trigger eviction
       sanitizeHtml('<div>Template 1000</div>');

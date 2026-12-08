@@ -13,12 +13,17 @@
 
 import { type EffectObject, effect, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
-import { SYSTEM_BINDING } from '@/constants';
-import { markInternal } from '@/core/symbols';
+import { rawOff, rawOn } from '@/core/jquery-patch';
+import { onCleanup } from '@/core/registry';
 import type { ValOptions, WritableAtom } from '@/types';
 import { debug } from '@/utils/debug';
 
 type FormElement = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
+
+function isFocused(element: HTMLElement): boolean {
+  const root = element.getRootNode();
+  return 'activeElement' in root && root.activeElement === element;
+}
 
 /**
  * Checks if the element type supports selection API.
@@ -36,118 +41,101 @@ function supportsSelection(
   return false;
 }
 
-/** Represents a specialized synchronization strategy for different form element types. @internal */
-interface BindingStrategy<T, E extends FormElement = FormElement> {
-  readonly read: (element: E, parse?: (value: string) => T) => T;
-  readonly write: (element: E, value: T, formatted: string) => void;
-  readonly equal: (first: T, second: T, baseEqual: (first: T, second: T) => boolean) => boolean;
-  readonly format: (value: T, customFormat?: (value: T) => string) => string;
-}
-
-/**
- * Logic: Specialized Input Strategies
- * Registry of strategies for various form controls (Single vs Multiple Select).
- * @internal
- */
-const STRATEGIES = {
-  multipleSelect: {
-    read: (element) => Array.from(element.selectedOptions, (opt) => opt.value),
-    write: (element, value) => {
-      $(element).val(value as string[]);
-    },
-    equal: (first, second, baseEqual) => {
-      if (baseEqual(first, second)) return true;
-      if (!Array.isArray(first) || !Array.isArray(second) || first.length !== second.length)
-        return false;
-      return first.every((val, i) => Object.is(val, second[i]));
-    },
-    format: (formattedValue, customFormatter) =>
-      customFormatter
-        ? customFormatter(formattedValue)
-        : Array.isArray(formattedValue)
-          ? formattedValue.join(',')
-          : String(formattedValue ?? ''),
-  } as BindingStrategy<unknown, HTMLSelectElement>,
-
-  default: {
-    read: (element, parse) => (parse ? parse(element.value) : element.value),
-    write: (element, _, formatted) => {
-      if (supportsSelection(element) && document.activeElement === element) {
-        try {
-          const { selectionStart, selectionEnd } = element;
-          element.value = formatted;
-          if (selectionStart !== null && selectionEnd !== null) {
-            const formattedLength = formatted.length;
-            element.setSelectionRange(
-              Math.min(selectionStart, formattedLength),
-              Math.min(selectionEnd, formattedLength)
-            );
-          }
-          return;
-        } catch {}
-      }
-      element.value = formatted;
-    },
-    equal: (first, second, baseEqual) => baseEqual(first, second),
-    format: (value, custom) => (custom ? custom(value) : String(value ?? '')),
-  } as BindingStrategy<unknown, FormElement>,
-} as const;
-
 let instanceCounter = 0;
 
 /**
- * Applies a two-way reactive binding to a form control element.
- *
- * When to use:
- * - When synchronizing a form control (input, textarea, select) with a `WritableAtom`.
- * - When custom parsing, formatting, or input debouncing is required.
- *
- * @param $element The jQuery element wrap targeting a compatible form control.
- * @param atom The reactive writable atom acting as the source of truth.
- * @param options Configuration options for debouncing, custom events, parsing, and formatting.
- *
- * @returns An object containing the reactive effect and a cleanup function.
- *
- * @example
- * const name = $.atom('Jane Doe');
- * const binding = applyInputBinding($('#name-input'), name, {
- *   debounce: 100,
- *   format: (value) => value.toUpperCase(),
- * });
- * // To tear down bindings:
- * binding.cleanup();
+ * Creates and activates a two-way input binding, registering its disposal with the element registry.
  */
-export function applyInputBinding<T>(
-  $element: JQuery,
-  atom: WritableAtom<T>,
-  options: ValOptions<T>
-): { reactiveEffect: EffectObject; cleanup: () => void } {
-  const element = $element[0] as FormElement;
+export function createInputBinding<T>(
+  target: HTMLElement,
+  atom: Pick<WritableAtom<T>, 'value' | 'peek'>,
+  options: ValOptions<T> = {}
+): void {
+  const tagName = target.tagName.toLowerCase();
+  if (
+    !(
+      target instanceof HTMLInputElement ||
+      target instanceof HTMLTextAreaElement ||
+      target instanceof HTMLSelectElement
+    ) &&
+    !tagName.includes('-')
+  ) {
+    debug.warn('[atom-binding]', `Invalid element <${tagName}> for val.`);
+    return;
+  }
+  const element = target as FormElement;
+  const $element = $(element);
   const eventNamespace = `.atomBind-${++instanceCounter}`;
 
-  // Logic: Monomorphic Dispatch
-  // Strategies are resolved at initialization time to ensure monomorphic
-  // execution paths in high-frequency synchronization loops.
   const isMultipleSelect = element.tagName === 'SELECT' && (element as HTMLSelectElement).multiple;
-  const strategy = (
-    isMultipleSelect ? STRATEGIES.multipleSelect : STRATEGIES.default
-  ) as BindingStrategy<T>;
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
+  let reactiveEffect: EffectObject | undefined;
   let isInternalWrite = false;
+  let disposed = false;
 
-  const readValue = () => strategy.read(element, options.parse);
-  const writeToDom = (value: T, formatted: string) => strategy.write(element, value, formatted);
-  const areEqual = (first: T, second: T) =>
-    strategy.equal(first, second, options.equal ?? Object.is);
-  const formatValue = (value: T) => strategy.format(value, options.format);
+  const baseEqual = options.equal ?? Object.is;
+
+  const readValue = (): T => {
+    if (isMultipleSelect) {
+      return Array.from(
+        (element as HTMLSelectElement).selectedOptions,
+        (opt) => opt.value
+      ) as unknown as T;
+    }
+    return options.parse ? options.parse(element.value) : (element.value as unknown as T);
+  };
+
+  const writeToDom = (value: T, formatted: string): void => {
+    if (isMultipleSelect) {
+      $element.val(value as string[]);
+      return;
+    }
+    if (supportsSelection(element) && isFocused(element)) {
+      try {
+        const { selectionStart, selectionEnd } = element;
+        element.value = formatted;
+        if (selectionStart !== null && selectionEnd !== null) {
+          const formattedLength = formatted.length;
+          element.setSelectionRange(
+            Math.min(selectionStart, formattedLength),
+            Math.min(selectionEnd, formattedLength)
+          );
+        }
+      } catch {
+        // Retry the write without preserving the selection.
+        element.value = formatted;
+      }
+      return;
+    }
+    element.value = formatted;
+  };
+
+  const areEqual = (first: T, second: T): boolean => {
+    if (baseEqual(first, second)) return true;
+    if (
+      !isMultipleSelect ||
+      !Array.isArray(first) ||
+      !Array.isArray(second) ||
+      first.length !== second.length
+    ) {
+      return false;
+    }
+    return first.every((val, i) => Object.is(val, second[i]));
+  };
+
+  const formatValue = (value: T): string => {
+    if (options.format) return options.format(value);
+    if (isMultipleSelect && Array.isArray(value)) return value.join(',');
+    return String(value ?? '');
+  };
 
   const isDomUpToDate = (atomValue: T) => {
     if (!areEqual(readValue(), atomValue)) return false;
 
     // Logic: While the input is focused, we allow minor discrepancies (e.g.,
     // "1.0" in DOM vs 1 in Atom) to avoid disruptive formatting while the user is typing.
-    if (document.activeElement === element) return true;
+    if (isFocused(element)) return true;
 
     // Multiple Select doesn't use formatting for DOM writes, so matching parsed values is sufficient.
     if (isMultipleSelect) return true;
@@ -156,32 +144,40 @@ export function applyInputBinding<T>(
   };
 
   const syncToAtom = () => {
-    if (isInternalWrite) return;
+    if (disposed || isInternalWrite) return;
     try {
       const domValue = readValue();
-      if (!areEqual(atom.peek(), domValue)) {
+      if (!areEqual(atom.peek(), domValue) && !disposed) {
         atom.value = domValue;
       }
     } catch (error) {
-      debug.warn(SYSTEM_BINDING.PREFIX, 'syncToAtom failed:', error);
+      debug.warn('[atom-binding]', 'syncToAtom failed:', error);
+    }
+  };
+
+  const writeFormattedToDom = (atomValue: T, debugLabel: string, logUpdate: boolean): void => {
+    if (disposed) return;
+    let wrote = false;
+    try {
+      if (isDomUpToDate(atomValue)) return;
+      isInternalWrite = true;
+      wrote = true;
+      const formatted = formatValue(atomValue);
+      if (disposed) return;
+      writeToDom(atomValue, formatted);
+      if (logUpdate) debug.domUpdated('[atom-binding]', element, 'val', formatted);
+    } catch (error) {
+      debug.warn('[atom-binding]', debugLabel, error);
+    } finally {
+      if (wrote) isInternalWrite = false;
     }
   };
 
   const syncToDom = () => {
+    if (disposed) return;
     const atomValue = atom.value;
-    untracked(() => {
-      if (isDomUpToDate(atomValue)) return;
-      isInternalWrite = true;
-      try {
-        const formatted = formatValue(atomValue);
-        writeToDom(atomValue, formatted);
-        debug.domUpdated(SYSTEM_BINDING.PREFIX, $(element), 'val', formatted);
-      } catch (error) {
-        debug.warn(SYSTEM_BINDING.PREFIX, 'syncToDom failed:', error);
-      } finally {
-        isInternalWrite = false;
-      }
-    });
+    if (disposed) return;
+    untracked(() => writeFormattedToDom(atomValue, 'syncToDom failed:', true));
   };
 
   const handleBlur = () => {
@@ -190,26 +186,13 @@ export function applyInputBinding<T>(
       debounceTimer = undefined;
     }
     syncToAtom();
-
-    // Logic: Value normalization ensures that the physical DOM value exactly
-    // matches the reactive state once user interaction has concluded.
-    const atomValue = atom.peek();
-    try {
-      if (!isDomUpToDate(atomValue)) {
-        isInternalWrite = true;
-        writeToDom(atomValue, formatValue(atomValue));
-      }
-    } catch (error) {
-      debug.warn(SYSTEM_BINDING.PREFIX, 'syncToDom (blur format) failed:', error);
-    } finally {
-      isInternalWrite = false;
-    }
+    writeFormattedToDom(atom.peek(), 'syncToDom (blur format) failed:', false);
   };
 
-  const debounce = options.debounce ?? SYSTEM_BINDING.INPUT_DEFAULTS.debounce;
+  const debounce = options.debounce ?? 0;
 
   const handleInput = (event?: Event | JQuery.TriggeredEvent) => {
-    if (isInternalWrite) return;
+    if (disposed || isInternalWrite) return;
 
     const native = (event && 'originalEvent' in event ? event.originalEvent : event) as InputEvent;
     // Logic: Synchronization is deferred while an IME composition is active (Standard InputEvent).
@@ -217,31 +200,102 @@ export function applyInputBinding<T>(
 
     if (debounce > 0) {
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(syncToAtom, debounce);
+      try {
+        debounceTimer = setTimeout(syncToAtom, debounce);
+      } catch (error) {
+        debug.warn('[atom-binding]', 'syncToAtom failed:', error);
+      }
     } else {
       syncToAtom();
     }
   };
 
-  markInternal(handleBlur);
-  markInternal(handleInput);
-
-  const rawEventNames = options.event ?? SYSTEM_BINDING.INPUT_DEFAULTS.event;
-  const eventNames = rawEventNames
+  const rawEventNames = options.event ?? 'input change';
+  const events = rawEventNames
     .trim()
     .split(/\s+/)
-    .map((name) => name + eventNamespace)
+    .filter(Boolean)
+    .map((name) => `${name}${eventNamespace}`)
     .join(' ');
+  const blurEvent = `blur${eventNamespace}`;
 
-  $(element).on(`blur${eventNamespace}`, handleBlur).on(eventNames, handleInput);
-
-  return {
-    reactiveEffect: effect(syncToDom),
-    cleanup: () => {
-      $(element).off(eventNamespace);
-      if (debounceTimer) {
-        clearTimeout(debounceTimer);
-      }
-    },
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    try {
+      reactiveEffect?.dispose();
+    } finally {
+      clearTimeout(debounceTimer);
+      rawOff($element, eventNamespace);
+    }
   };
+
+  onCleanup(element, dispose);
+
+  rawOn($element, blurEvent, handleBlur);
+  if (events) {
+    rawOn($element, events, handleInput);
+  }
+
+  if (disposed) {
+    rawOff($element, eventNamespace);
+    return;
+  }
+
+  // The initial evaluation can synchronously dispose the binding.
+  const runningEffect = effect(syncToDom);
+  if (disposed) runningEffect.dispose();
+  else reactiveEffect = runningEffect;
+}
+
+function syncRadios(radioElement: HTMLInputElement): void {
+  if (radioElement.type === 'radio' && radioElement.name) {
+    const root = radioElement.form || radioElement.getRootNode();
+    const safeName = CSS.escape(radioElement.name);
+    if (root instanceof Document || root instanceof DocumentFragment || root instanceof Element) {
+      const group = root.querySelectorAll(`input[type="radio"][name="${safeName}"]`);
+      for (let i = 0; i < group.length; i++) {
+        const element = group[i];
+        if (element && element !== radioElement) {
+          $(element).trigger('change.atomRadioSync');
+        }
+      }
+    }
+  }
+}
+
+/**
+ * Establishes a two-way reactive binding for checkbox and radio checked states.
+ */
+export function bindChecked(element: HTMLElement, atom: WritableAtom<boolean>): void {
+  if (!(element instanceof HTMLInputElement)) {
+    debug.warn('[atom-binding]', 'atomChecked called on non-input element');
+    return;
+  }
+
+  const $element = $(element);
+
+  const onChange = () => {
+    if (atom.peek() !== element.checked) {
+      atom.value = element.checked;
+      syncRadios(element);
+    }
+  };
+
+  rawOn($element, 'change.atomRadioSync', onChange);
+  onCleanup(element, () => {
+    rawOff($element, 'change.atomRadioSync', onChange);
+  });
+
+  const fx = effect(() => {
+    const isChecked = !!atom.value;
+    untracked(() => {
+      if (element.checked !== isChecked) {
+        element.checked = isChecked;
+        debug.domUpdated('[atom-binding]', element, 'checked', isChecked);
+        if (isChecked) syncRadios(element);
+      }
+    });
+  });
+  onCleanup(element, () => fx.dispose());
 }

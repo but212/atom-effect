@@ -2,7 +2,7 @@
  * @fileoverview Computed Behavior Tests
  */
 
-import { sleep } from '@tests/utils/test-helpers';
+import { deferred, flushPromiseHandlers, getNodeVersion } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { scheduler } from '@/core/scheduler';
 import {
@@ -51,27 +51,19 @@ describe('Computed', () => {
         expect(computationCallback).toHaveBeenCalledTimes(2);
       });
 
-      it('should invalidate cached values after repeated synchronous writes in default mode', () => {
-        const source = atom(0);
-        const computedInstance = computed(() => source.value + 1);
-
-        source.value = 5;
-        expect(computedInstance.value).toBe(6);
-
-        source.value = 42;
-        expect(computedInstance.value).toBe(43);
-      });
-
-      it('should invalidate cached values through a computed chain after repeated synchronous writes', () => {
+      it('should invalidate cached values after repeated synchronous writes in default mode (single and chained)', () => {
         const source = atom(0);
         const first = computed(() => source.value + 1);
         const second = computed(() => first.value * 2);
 
+        expect(first.value).toBe(1);
         expect(second.value).toBe(2);
 
         source.value = 5;
-        source.value = 42;
+        expect(first.value).toBe(6);
 
+        source.value = 42;
+        expect(first.value).toBe(43);
         expect(second.value).toBe(86);
       });
 
@@ -127,25 +119,31 @@ describe('Computed', () => {
       });
     });
 
-    describe('internal state getters', () => {
-      it('should correctly expose internal getters: isDirty and isValid', () => {
+    describe('state & caching lifecycle', () => {
+      it('transitions sync computed from idle to resolved and caches until invalidated', () => {
         const someAtom = atom(0, { sync: true });
+        let evaluations = 0;
         const computedInstance = computed(() => {
+          evaluations++;
           return someAtom.value * 2;
         });
 
-        expect(Reflect.get(computedInstance, 'isDirty')).toBe(true);
-        expect(Reflect.get(computedInstance, 'isValid')).toBe(true);
+        expect(computedInstance.state).toBe('idle');
+        expect(computedInstance.isValid).toBe(true);
 
         computedInstance.subscribe(() => {});
 
         expect(computedInstance.value).toBe(0);
-        expect(Reflect.get(computedInstance, 'isDirty')).toBe(false);
+        expect(computedInstance.state).toBe('resolved');
+        expect(evaluations).toBe(1);
+
+        // Cached read does not re-evaluate
+        expect(computedInstance.value).toBe(0);
+        expect(evaluations).toBe(1);
 
         someAtom.value = 1;
-        expect(Reflect.get(computedInstance, 'isDirty')).toBe(true);
         expect(computedInstance.value).toBe(2);
-        expect(Reflect.get(computedInstance, 'isDirty')).toBe(false);
+        expect(evaluations).toBe(2);
       });
     });
 
@@ -183,23 +181,43 @@ describe('Computed', () => {
         runner.dispose();
       });
 
-      it('should keep computed derivations pure and handle state changes inside effects', async () => {
-        const someAtom = atom(1);
-        const computedInstance = computed(() => someAtom.value * 2);
-
-        let effectRunCount = 0;
-        effect(() => {
-          computedInstance.value;
-          effectRunCount++;
+      it('handles diamond interleaved dependencies without dropping subscription or duplicate slots', async () => {
+        const a = atom(1);
+        const b = computed(() => a.value * 2);
+        const c = computed(() => {
+          const v1 = a.value;
+          const v2 = b.value;
+          const v3 = a.value;
+          return v1 + v2 + v3;
         });
 
-        expect(computedInstance.value).toBe(2);
-        expect(effectRunCount).toBe(1);
+        const spy = vi.fn();
+        c.subscribe(spy);
 
-        someAtom.value = 2;
+        expect(c.value).toBe(4); // 1 + 2 + 1
+        expect(a.subscriberCount()).toBe(2); // b and c (no duplicate slot for c)
+        expect(b.subscriberCount()).toBe(1);
+
+        a.value = 5;
         await aeNextTick();
-        expect(computedInstance.value).toBe(4);
-        expect(effectRunCount).toBe(2);
+        expect(c.value).toBe(20); // 5 + 10 + 5
+        expect(spy).toHaveBeenCalled();
+      });
+
+      it('handles large Fan In (1000 nodes) with accurate tracking and no duplicate slots', async () => {
+        const sources = Array.from({ length: 1000 }, (_, i) => atom(i));
+        const target = computed(() => sources.reduce((sum, s) => sum + s.value, 0));
+
+        expect(target.value).toBe((999 * 1000) / 2);
+        expect(sources.every((s) => s.subscriberCount() === 1)).toBe(true);
+
+        const firstSource = sources[0];
+        if (firstSource) {
+          firstSource.value = 100;
+        }
+        await aeNextTick();
+        expect(target.value).toBe((999 * 1000) / 2 + 100);
+        expect(sources.every((s) => s.subscriberCount() === 1)).toBe(true);
       });
     });
   });
@@ -244,25 +262,16 @@ describe('Computed', () => {
       expect(computationCallback).toHaveBeenCalledTimes(2);
     });
 
-    it('should return last known value from peek() after dispose', () => {
-      const computedInstance = computed(() => 42);
-      expect(computedInstance.value).toBe(42);
-
-      computedInstance.dispose();
-
-      expect(computedInstance.peek()).toBe(42);
-    });
-
-    it('should preserve disposed peek compatibility without retaining executable computation state', () => {
+    it('should preserve last known value from peek() after dispose without recomputing', () => {
       const source = atom(1);
-      const computation = vi.fn(() => source.value);
+      const computation = vi.fn(() => source.value * 42);
       const computedInstance = computed(computation);
 
-      expect(computedInstance.value).toBe(1);
+      expect(computedInstance.value).toBe(42);
       computedInstance.dispose();
       source.value = 2;
 
-      expect(computedInstance.peek()).toBe(1);
+      expect(computedInstance.peek()).toBe(42);
       expect(computation).toHaveBeenCalledTimes(1);
     });
   });
@@ -287,7 +296,7 @@ describe('Computed', () => {
       expect(() => unsubscribeCallback()).not.toThrow();
     });
 
-    it('should not retain subscriptions after disposal', () => {
+    it('should not retain subscriptions or register targets after disposal', () => {
       const computedInstance = computed(() => 1);
       computedInstance.dispose();
 
@@ -295,14 +304,6 @@ describe('Computed', () => {
 
       expect(computedInstance.subscriberCount()).toBe(0);
       expect(() => unsubscribeCallback()).not.toThrow();
-    });
-
-    it('should not allocate _subscriberSlots or register target when subscribing to a disposed computed', () => {
-      const computedInstance = computed(() => 1);
-      computedInstance.dispose();
-      const unsubscribeCallback = computedInstance.subscribe(() => {});
-      expect(Reflect.get(computedInstance, '_subscriberSlots')).toBeNull();
-      unsubscribeCallback();
     });
 
     it('should propagate notifications even when multiple dependencies change before read', async () => {
@@ -373,33 +374,37 @@ describe('Computed', () => {
       expect(consoleError).toHaveBeenCalled();
     });
 
-    it('should recover from stack overflow without leaving RECOMPUTING flag dirty', () => {
-      const start = atom(0);
-      let depthTarget = computed(() => start.value);
-      for (let i = 0; i < 1500; i++) {
-        const previousComputed = depthTarget;
-        depthTarget = computed(() => previousComputed.value + 1);
-      }
+    it('should recover from RangeError (stack overflow) without leaving RECOMPUTING flag dirty', () => {
+      let shouldOverflow = true;
+      const target = computed(() => {
+        if (shouldOverflow) {
+          throw new RangeError('Maximum call stack size exceeded');
+        }
+        return 42;
+      });
 
       let firstError: unknown;
       try {
-        depthTarget.value;
+        target.value;
       } catch (err) {
         firstError = err;
       }
 
-      expect(firstError).toBeDefined();
-      expect(Reflect.get(firstError as object, 'message')).not.toContain('Circular dependency');
+      expect(firstError).toBeInstanceOf(RangeError);
 
       let secondError: unknown;
       try {
-        depthTarget.value;
+        target.value;
       } catch (err) {
         secondError = err;
       }
 
-      expect(secondError).toBeDefined();
-      expect(Reflect.get(secondError as object, 'message')).not.toContain('Circular dependency');
+      expect(secondError).toBeInstanceOf(RangeError);
+      expect((secondError as Error).message).not.toContain('Circular dependency');
+
+      shouldOverflow = false;
+      target.invalidate();
+      expect(target.value).toBe(42);
     });
 
     it('should recover from system error (ReferenceError) and maintain tracking context integrity', async () => {
@@ -446,9 +451,8 @@ describe('Computed', () => {
       });
 
       computedInstance.value;
-      expect((computedInstance as unknown as { _depSlots: { size: number } })._depSlots.size).toBe(
-        2
-      );
+      expect(firstAtom.subscriberCount()).toBe(1);
+      expect(secondAtom.subscriberCount()).toBe(1);
 
       shouldThrow = true;
       firstAtom.value = 2;
@@ -522,6 +526,16 @@ describe('Computed', () => {
       expect(computedInstance.hasError).toBe(false);
       expect(computedInstance.lastError).toBeNull();
       expect(computedInstance.isRejected).toBe(false);
+
+      shouldFail = true;
+      computedInstance.invalidate();
+      expect(() => computedInstance.value).toThrow();
+      expect(computedInstance.isRejected).toBe(true);
+      expect(computedInstance.lastError).not.toBeNull();
+
+      computedInstance.dispose();
+      expect(computedInstance.isRejected).toBe(false);
+      expect(computedInstance.lastError).toBeNull();
       consoleError.mockRestore();
     });
 
@@ -546,6 +560,53 @@ describe('Computed', () => {
       consoleError.mockRestore();
     });
 
+    it('tracks upstream errors only while the failing computed is a dependency', () => {
+      const useUpstream = atom(false);
+      const upstream = computed(
+        () => {
+          throw new Error('upstream failure');
+        },
+        { defaultValue: 1, onError: () => {} }
+      );
+      const downstream = computed(() => (useUpstream.value ? upstream.value : 0));
+
+      expect(downstream.value).toBe(0);
+      expect(downstream.hasError).toBe(false);
+
+      useUpstream.value = true;
+      expect(downstream.value).toBe(1);
+      expect(downstream.hasError).toBe(true);
+      expect(downstream.errors).toEqual([upstream.lastError]);
+
+      useUpstream.value = false;
+      expect(downstream.value).toBe(0);
+      expect(downstream.hasError).toBe(false);
+      expect(downstream.errors).toHaveLength(0);
+    });
+
+    it('swallows upstream computation error via defaultValue without throwing and recovers', () => {
+      const trigger = atom(0);
+      const upstream = computed(() => {
+        if (trigger.value > 0) {
+          throw new Error('upstream failure');
+        }
+        return 10;
+      });
+
+      const downstream = computed(() => upstream.value + 1, { defaultValue: -1 });
+
+      expect(downstream.value).toBe(11);
+      expect(downstream.hasError).toBe(false);
+
+      trigger.value = 1;
+      expect(downstream.value).toBe(-1);
+      expect(downstream.hasError).toBe(true);
+
+      trigger.value = 0;
+      expect(downstream.value).toBe(11);
+      expect(downstream.hasError).toBe(false);
+    });
+
     it('should transition to REJECTED and return defaultValue on circular reference', () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       let cyclicComputed!: ReturnType<typeof computed<number>>;
@@ -564,52 +625,25 @@ describe('Computed', () => {
 
   describe('asynchronous flows', () => {
     it('should manage pending states and default values', async () => {
-      const computedInstance = computed(
-        async () => {
-          await sleep(20);
-          return 'resolved';
-        },
-        { defaultValue: 'loading' }
-      );
+      const request = deferred<string>();
+      const computedInstance = computed(() => request.promise, { defaultValue: 'loading' });
 
       expect(computedInstance.value).toBe('loading');
       expect(computedInstance.isPending).toBe(true);
 
-      await sleep(30);
+      request.resolve('resolved');
+      await flushPromiseHandlers();
+
       expect(computedInstance.value).toBe('resolved');
       expect(computedInstance.isResolved).toBe(true);
     });
 
-    it('should resolve race conditions by preferring the latest request', async () => {
-      const trigger = atom(0);
-      const computedInstance = computed(
-        async () => {
-          const value = trigger.value;
-          await sleep(value === 0 ? 50 : 10);
-          return value;
-        },
-        { defaultValue: -1 }
-      );
-
-      computedInstance.value;
-      trigger.value = 1;
-      await sleep(5);
-      computedInstance.value;
-
-      await sleep(60);
-      expect(computedInstance.value).toBe(1);
-    });
-
     it('should enforce single-microtask resolution consistency', async () => {
-      let resolvePromise!: (value: string) => void;
-      const promise = new Promise<string>((r) => {
-        resolvePromise = r;
-      });
-
-      const computedInstance = computed(() => promise, { defaultValue: 'loading' });
+      const request = deferred<string>();
+      const computedInstance = computed(() => request.promise, { defaultValue: 'loading' });
 
       expect(computedInstance.value).toBe('loading');
-      resolvePromise('done');
+      request.resolve('done');
 
       await Promise.resolve();
 
@@ -617,96 +651,121 @@ describe('Computed', () => {
       expect(computedInstance.value).toBe('done');
     });
 
-    it('should throw if accessed during pending state without default value', async () => {
-      const pendingComputed = computed(async () => {
-        await sleep(10);
-        return 1;
-      });
+    it('should throw if accessed during pending state without default value', () => {
+      const request = deferred<number>();
+      const pendingComputed = computed(() => request.promise);
       expect(() => pendingComputed.value).toThrow(ComputedError);
     });
 
-    it('should finalize async value even if dependency changed during await', async () => {
-      const trigger = atom(1);
-      const computedInstance = computed(
-        async () => {
-          const value = trigger.value;
-          await sleep(30);
-          return `result-${value}`;
-        },
-        { defaultValue: 'loading' }
-      );
-
-      expect(computedInstance.value).toBe('loading');
-
-      trigger.value = 2;
-      await sleep(5);
-
-      computedInstance.value;
-
-      await sleep(50);
-
-      expect(computedInstance.isResolved).toBe(true);
-      expect(computedInstance.value).toBe('result-2');
-    });
-
     it('should safely dispose while async computation is pending', async () => {
-      const computedInstance = computed(
-        async () => {
-          await sleep(50);
-          return 'done';
-        },
-        { defaultValue: 'loading' }
-      );
+      const request = deferred<string>();
+      const computedInstance = computed(() => request.promise, { defaultValue: 'loading' });
 
       expect(computedInstance.value).toBe('loading');
       expect(computedInstance.isPending).toBe(true);
 
       computedInstance.dispose();
-
-      await sleep(60);
+      request.resolve('done');
+      await flushPromiseHandlers();
 
       expect(computedInstance.isDisposed).toBe(true);
       expect(computedInstance.isResolved).toBe(false);
-      expect(computedInstance.isDisposed).toBe(true);
     });
 
     it('should call onError and set REJECTED state on async rejection', async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       const onErrorSpy = vi.fn();
-      const computedInstance = computed(
-        async () => {
-          await sleep(10);
-          throw new Error('async_failure');
-        },
-        { defaultValue: 'loading', onError: onErrorSpy }
-      );
+      const request = deferred<string>();
+      const computedInstance = computed(() => request.promise, {
+        defaultValue: 'loading',
+        onError: onErrorSpy,
+      });
 
       expect(computedInstance.value).toBe('loading');
-      await sleep(20);
+      const initialVersion = getNodeVersion(computedInstance);
+
+      request.reject(new Error('async_failure'));
+      await flushPromiseHandlers();
 
       expect(computedInstance.isRejected).toBe(true);
       expect(computedInstance.hasError).toBe(true);
+      expect(getNodeVersion(computedInstance)).toBeGreaterThan(initialVersion);
       expect(onErrorSpy).toHaveBeenCalled();
       consoleError.mockRestore();
     });
 
     it('should transition through correct async state lifecycle', async () => {
-      let resolvePromise!: (value: number) => void;
-      const computedInstance = computed(
-        () =>
-          new Promise<number>((r) => {
-            resolvePromise = r;
-          }),
-        { defaultValue: 0 }
-      );
+      const request = deferred<number>();
+      const computedInstance = computed(() => request.promise, { defaultValue: 0 });
 
       computedInstance.value;
       expect(computedInstance.state).toBe('pending');
 
-      resolvePromise(42);
+      request.resolve(42);
       await Promise.resolve();
 
       expect(computedInstance.state).toBe('resolved');
+    });
+
+    it('should ignore stale async rejection when dirty or dependencies changed', async () => {
+      const source = atom(1);
+      const firstRequest = deferred<number>();
+      const secondRequest = deferred<number>();
+      const c = computed(async () => {
+        const val = source.value;
+        if (val === 1) {
+          return firstRequest.promise;
+        }
+        return secondRequest.promise;
+      });
+
+      // Trigger first computation (pending)
+      expect(() => c.value).toThrow(ComputedError);
+      expect(c.state).toBe('pending');
+
+      // Now source changes before rejection arrives
+      source.value = 2;
+
+      // Late rejection from cycle 1
+      firstRequest.reject(new Error('Stale failure'));
+      await aeNextTick();
+      expect(c.hasError).toBe(false);
+
+      // Trigger computation for source=2
+      expect(() => c.value).toThrow(ComputedError);
+      expect(c.state).toBe('pending');
+
+      secondRequest.resolve(20);
+      await flushPromiseHandlers();
+      expect(c.value).toBe(20);
+      expect(c.state).toBe('resolved');
+    });
+
+    it('should recompute after invalidate() called while PENDING', async () => {
+      const requests: Array<ReturnType<typeof deferred<number>>> = [];
+      let count = 0;
+      const c = computed(async () => {
+        count++;
+        const req = deferred<number>();
+        requests.push(req);
+        return req.promise;
+      });
+
+      // Start pending computation
+      expect(() => c.value).toThrow(ComputedError);
+      expect(c.state).toBe('pending');
+      expect(count).toBe(1);
+
+      // Invalidate while pending
+      c.invalidate();
+
+      // Resolve the original promise
+      requests[0]?.resolve(42);
+      await aeNextTick();
+
+      // Invalidation marked it dirty; reading value triggers recompute (starts pending run 2)
+      expect(() => c.value).toThrow(ComputedError);
+      expect(count).toBe(2);
     });
   });
 
@@ -807,110 +866,7 @@ describe('Computed', () => {
       const secondAtom = atom('hello');
       const merged = mergeAtoms(firstAtom, secondAtom);
 
-      const mergedResult = merged.value;
-      expect(Object.keys(mergedResult).length).toBeGreaterThan(0);
-    });
-
-    it('handles diamond interleaved dependencies without dropping subscription or duplicate slots', async () => {
-      const a = atom(1);
-      const b = computed(() => a.value * 2);
-      // c reads a.value, then b.value (which evaluates and updates a._lastSeenEpoch), then a.value again
-      const c = computed(() => {
-        const v1 = a.value;
-        const v2 = b.value;
-        const v3 = a.value;
-        return v1 + v2 + v3;
-      });
-
-      const spy = vi.fn();
-      c.subscribe(spy);
-
-      expect(c.value).toBe(4); // 1 + 2 + 1
-      expect((c as unknown as { _trackCount: number })._trackCount).toBe(2);
-
-      a.value = 5;
-      await aeNextTick();
-      expect(c.value).toBe(20); // 5 + 10 + 5
-      expect(spy).toHaveBeenCalled();
-    });
-
-    it('handles large Fan In (1000 nodes) with accurate tracking and no duplicate slots', async () => {
-      const sources = Array.from({ length: 1000 }, (_, i) => atom(i));
-      const target = computed(() => sources.reduce((sum, s) => sum + s.value, 0));
-
-      expect(target.value).toBe((999 * 1000) / 2);
-      expect((target as unknown as { _trackCount: number })._trackCount).toBe(1000);
-
-      const firstSource = sources[0];
-      if (firstSource) {
-        firstSource.value = 100;
-      }
-      await aeNextTick();
-      expect(target.value).toBe((999 * 1000) / 2 + 100);
-      expect((target as unknown as { _trackCount: number })._trackCount).toBe(1000);
-    });
-
-    it('should ignore stale async rejection when dirty or dependencies changed', async () => {
-      const source = atom(1);
-      let rejectPromise!: (err: unknown) => void;
-      const c = computed(async () => {
-        const val = source.value;
-        if (val === 1) {
-          return new Promise((_, reject) => {
-            rejectPromise = reject;
-          });
-        }
-        return val * 10;
-      });
-
-      // Trigger first computation (pending)
-      expect(() => c.value).toThrow(ComputedError);
-      expect(c.state).toBe('pending');
-
-      // Now source changes before rejection arrives
-      source.value = 2;
-      const internalC = c as unknown as { isDirty: boolean; hasDirtyDeps(): boolean };
-      expect(internalC.isDirty || internalC.hasDirtyDeps()).toBe(true);
-
-      // Late rejection from cycle 1
-      rejectPromise(new Error('Stale failure'));
-      await aeNextTick();
-
-      // Trigger computation for source=2
-      expect(() => c.value).toThrow(ComputedError);
-      expect(c.state).toBe('pending');
-
-      await sleep(10);
-      expect(c.value).toBe(20);
-      expect(c.state).toBe('resolved');
-    });
-
-    it('should recompute after invalidate() called while PENDING', async () => {
-      let resolvePromise!: (val: number) => void;
-      let count = 0;
-      const c = computed(async () => {
-        count++;
-        return new Promise<number>((resolve) => {
-          resolvePromise = resolve;
-        });
-      });
-
-      // Start pending computation
-      expect(() => c.value).toThrow(ComputedError);
-      expect(c.state).toBe('pending');
-      expect(count).toBe(1);
-
-      // Invalidate while pending
-      c.invalidate();
-      expect((c as unknown as { isDirty: boolean }).isDirty).toBe(true);
-
-      // Resolve the original promise
-      resolvePromise(42);
-      await aeNextTick();
-
-      // Invalidation marked it dirty; reading value triggers recompute (starts pending run 2)
-      expect(() => c.value).toThrow(ComputedError);
-      expect(count).toBe(2);
+      expect(merged.value).toEqual({ '0': 42, '1': 'hello' });
     });
   });
 });

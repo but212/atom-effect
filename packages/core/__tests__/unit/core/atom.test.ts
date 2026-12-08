@@ -7,23 +7,6 @@ import { SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
 
 describe('Atom', () => {
-  it('should manage lifecycle: creation, non-reactive read, and disposal', () => {
-    const someAtom = atom(42);
-    const spy = vi.fn();
-    someAtom.subscribe(spy);
-
-    expect(someAtom.value).toBe(42);
-    expect(someAtom.peek()).toBe(42);
-
-    someAtom.dispose();
-    someAtom.value = 99; // Update after disposal
-    expect(someAtom.subscriberCount()).toBe(0);
-    expect(spy).not.toHaveBeenCalled();
-
-    // @ts-expect-error Testing invalid subscriber
-    expect(() => someAtom.subscribe(null)).toThrow(AtomError);
-  });
-
   describe('atom() constructor', () => {
     it('sets initial value', () => {
       const someAtom = atom(42);
@@ -57,13 +40,6 @@ describe('Atom', () => {
 
         // Should batch rapid updates into one notification
         expect(notificationLog).toEqual([[3, 0]]);
-      });
-
-      it('does not carry unused consumer tracking or error fields', () => {
-        const testAtom = atom(0);
-        expect('_trackEpoch' in testAtom).toBe(false);
-        expect('_trackCount' in testAtom).toBe(false);
-        expect('_error' in testAtom).toBe(false);
       });
 
       it('ignores structurally identical updates (Object.is)', async () => {
@@ -262,7 +238,7 @@ describe('Atom', () => {
   });
 
   describe('subscribe()', () => {
-    it('rejects invalid subscribers', () => {
+    it('rejects invalid subscribers and notifies valid function/object subscribers', async () => {
       const someAtom = atom(42);
       // @ts-expect-error
       expect(() => someAtom.subscribe('invalid')).toThrow(AtomError);
@@ -271,149 +247,110 @@ describe('Atom', () => {
       // @ts-expect-error
       expect(() => someAtom.subscribe({})).toThrow(AtomError);
 
-      // Valid subscriber with execute method should not throw
-      expect(() => someAtom.subscribe({ execute: vi.fn() })).not.toThrow();
+      const fnCalls: number[] = [];
+      const objCalls: number[] = [];
+      const unsubFn = someAtom.subscribe((value) => fnCalls.push(value ?? 0));
+      const unsubObj = someAtom.subscribe({ execute: () => objCalls.push(someAtom.peek()) });
+
+      someAtom.value = 50;
+      await aeNextTick();
+
+      expect(fnCalls).toEqual([50]);
+      expect(objCalls).toEqual([50]);
+      unsubFn();
+      unsubObj();
     });
 
-    it('manages counts, duplicate warnings, and unsubscription idempotently', () => {
+    it('manages counts, duplicate warnings, and unsubscription idempotently across all slots and overflow', () => {
       const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const someAtom = atom(0);
-      const spyCallback = vi.fn();
+      const firstCallback = vi.fn();
+      const callbacks = [firstCallback, ...Array.from({ length: 5 }, () => vi.fn())];
+      const unsubFirst = someAtom.subscribe(firstCallback);
+      const unsubDup = someAtom.subscribe(firstCallback);
 
-      const unsub1 = someAtom.subscribe(spyCallback);
+      expect(consoleWarn).toHaveBeenCalledTimes(1);
       expect(someAtom.subscriberCount()).toBe(1);
 
-      const unsub2 = someAtom.subscribe(spyCallback);
-      expect(consoleWarn).toHaveBeenCalled();
+      // Calling the duplicate no-op handle must not remove the original subscription
+      unsubDup();
       expect(someAtom.subscriberCount()).toBe(1);
 
-      unsub1();
-      expect(someAtom.subscriberCount()).toBe(0);
-      expect(() => unsub2()).not.toThrow(); // Safe double unsubscribe
+      for (const cb of callbacks.slice(1)) {
+        someAtom.subscribe(cb);
+      }
+      expect(someAtom.subscriberCount()).toBe(6);
+
+      // Duplicate checks across inline slots and overflow
+      for (const cb of callbacks) {
+        someAtom.subscribe(cb);
+      }
+      expect(consoleWarn).toHaveBeenCalledTimes(7);
+
+      unsubFirst();
+      expect(someAtom.subscriberCount()).toBe(5);
+      expect(() => unsubFirst()).not.toThrow();
+      consoleWarn.mockRestore();
     });
 
-    it('should isolate subscriber errors to prevent chain collapse', async () => {
+    it('should isolate subscriber errors and log across all slots and overflow', async () => {
       const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
       const someAtom = atom(0);
       const good = vi.fn();
 
-      someAtom.subscribe(() => {
-        throw new Error('boom');
-      });
+      for (let i = 0; i < 6; i++) {
+        someAtom.subscribe(() => {
+          throw new Error(`bad${i}`);
+        });
+      }
       someAtom.subscribe(good);
 
       someAtom.value = 1;
       await aeNextTick();
 
-      expect(good).toHaveBeenCalled();
-      expect(consoleError).toHaveBeenCalled();
-    });
-
-    it('Duplicate subscription checks across all slots and overflow', () => {
-      const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const someAtom = atom(0);
-      const callback0 = () => {};
-      const callback1 = () => {};
-      const callback2 = () => {};
-      const callback3 = () => {};
-      const callback4 = () => {};
-      const callback5 = () => {};
-
-      someAtom.subscribe(callback0);
-      someAtom.subscribe(callback1);
-      someAtom.subscribe(callback2);
-      someAtom.subscribe(callback3);
-      someAtom.subscribe(callback4);
-      someAtom.subscribe(callback5);
-
-      someAtom.subscribe(callback0);
-      expect(consoleWarn).toHaveBeenCalledTimes(1);
-      someAtom.subscribe(callback1);
-      expect(consoleWarn).toHaveBeenCalledTimes(2);
-      someAtom.subscribe(callback2);
-      expect(consoleWarn).toHaveBeenCalledTimes(3);
-      someAtom.subscribe(callback3);
-      expect(consoleWarn).toHaveBeenCalledTimes(4);
-      someAtom.subscribe(callback4);
-      expect(consoleWarn).toHaveBeenCalledTimes(5);
-      someAtom.subscribe(callback5);
-      expect(consoleWarn).toHaveBeenCalledTimes(6);
-    });
-
-    it('Subscriber error logging across all slots and overflow', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const someAtom = atom(0);
-      const throwingCallback = (msg: string) => () => {
-        throw new Error(msg);
-      };
-
-      for (let i = 0; i < 6; i++) {
-        someAtom.subscribe(throwingCallback(`bad${i}`));
-      }
-
-      someAtom.value = 1;
-      await aeNextTick();
-
+      expect(good).toHaveBeenCalledTimes(1);
       expect(consoleError).toHaveBeenCalledTimes(6);
+      consoleError.mockRestore();
     });
   });
 
   describe('dispose()', () => {
-    it('rigidly clears listeners', async () => {
-      const someAtom = atom(0);
+    it('enforces complete teardown lifecycle on disposal', async () => {
+      const dataAtom = atom<{ data: string } | null>({ data: 'initial' });
       const spy = vi.fn();
+      dataAtom.subscribe(spy);
+      dataAtom.dispose();
 
-      someAtom.subscribe(spy);
+      dataAtom.value = { data: 'leak' };
+      await aeNextTick();
+
+      expect(dataAtom.subscriberCount()).toBe(0);
+      expect(spy).not.toHaveBeenCalled();
+      expect(dataAtom.peek()).toBeUndefined();
+      expect(dataAtom.value).toBeUndefined();
+
+      const unsubscribeCallback = dataAtom.subscribe(() => {});
+      expect(dataAtom.subscriberCount()).toBe(0);
+      expect(() => unsubscribeCallback()).not.toThrow();
+    });
+
+    it('should not retain disposed atoms in computed/effect dependency buffers', async () => {
+      const someAtom = atom(42);
       someAtom.dispose();
 
+      let runs = 0;
+      const computedInstance = computed(() => {
+        runs++;
+        return someAtom.value;
+      });
+
+      expect(computedInstance.value).toBeUndefined();
       expect(someAtom.subscriberCount()).toBe(0);
 
       someAtom.value = 99;
       await aeNextTick();
-      expect(spy).not.toHaveBeenCalled();
-    });
-
-    it('should not allow value update or retention after disposal', () => {
-      const someAtom = atom<{ data: string } | null>({ data: 'initial' });
-      someAtom.dispose();
-      someAtom.value = { data: 'leak' };
-      expect(someAtom.peek()).toBeUndefined();
-    });
-
-    it('should not allow or retain subscriptions after disposal', () => {
-      const someAtom = atom(0);
-      someAtom.dispose();
-      const unsubscribeCallback = someAtom.subscribe(() => {});
-      expect(someAtom.subscriberCount()).toBe(0);
-      expect(() => unsubscribeCallback()).not.toThrow();
-      expect(Reflect.get(someAtom, '_subscriberSlots')).toBeNull();
-    });
-
-    it('should return undefined on read access after disposal', () => {
-      const someAtom = atom(42);
-      someAtom.dispose();
-      expect(someAtom.value).toBeUndefined();
-    });
-
-    it('should not retain disposed atoms in computed/effect dependency buffers', () => {
-      const someAtom = atom(42);
-      someAtom.dispose();
-
-      const computedInstance = computed(() => {
-        return someAtom.value;
-      });
-
-      computedInstance.value;
-
-      const slots = Reflect.get(computedInstance, '_depSlots');
-      if (slots) {
-        for (let i = 0; i < slots.length; i++) {
-          const link = slots.at(i);
-          if (link && link.node === someAtom) {
-            throw new Error('Disposed atom retained in dependencies');
-          }
-        }
-      }
+      expect(computedInstance.value).toBeUndefined();
+      expect(runs).toBe(1);
     });
   });
 });

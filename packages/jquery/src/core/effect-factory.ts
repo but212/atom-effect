@@ -8,45 +8,16 @@
  */
 
 import { effect, isAtom, isPromise, untracked } from '@but212/atom-effect';
-import { SYSTEM_BINDING } from '@/constants';
-import { registry } from '@/core/registry';
+import { onCleanup } from '@/core/registry';
 import type { AsyncReactiveValue } from '@/types';
 import { debug } from '@/utils/debug';
 
-/**
- * Enumeration of binding types for debugging and performance tracking.
- * @internal
- */
-export type BindingDebugType =
-  | 'text'
-  | 'html'
-  | 'show'
-  | 'hide'
-  | 'checked'
-  | `class.${string & {}}`
-  | `css.${string & {}}`
-  | `attr.${string & {}}`
-  | `prop.${string & {}}`
-  | (string & {});
-
-export interface BatchedTask {
+interface BatchedTask {
   isReactive: boolean;
-  run: (element: Element) => () => void;
+  run: () => void;
 }
 
-let activeBatchCollector: BatchedTask[] | null = null;
-
-export function withBatchCollection(callback: () => void): BatchedTask[] {
-  const previous = activeBatchCollector;
-  const current: BatchedTask[] = [];
-  activeBatchCollector = current;
-  try {
-    callback();
-  } finally {
-    activeBatchCollector = previous;
-  }
-  return current;
-}
+let activeCollector: BatchedTask[] | null = null;
 
 /**
  * Resolves the current value of a source (atom, function, or static value).
@@ -67,11 +38,7 @@ const getSourceValue = <T>(source: AsyncReactiveValue<T>): T | Promise<T> => {
  *
  * @internal
  */
-function createAsyncRunner<T>(
-  element: Element,
-  debugType: BindingDebugType,
-  updater: (value: T) => void
-) {
+function createAsyncRunner<T>(element: Element, debugType: string, updater: (value: T) => void) {
   let activeVersion = 0;
   let isDisposed = false;
   let isCleanupRegistered = false;
@@ -82,15 +49,15 @@ function createAsyncRunner<T>(
       try {
         updater(targetValue);
         debug.domUpdated(
-          SYSTEM_BINDING.PREFIX,
+          '[atom-binding]',
           element,
           isAsync ? `${debugType} (async)` : debugType,
           targetValue
         );
       } catch (error) {
         debug.error(
-          SYSTEM_BINDING.PREFIX,
-          SYSTEM_BINDING.ERRORS.UPDATER_ERROR(debugType, !isAsync),
+          '[atom-binding]',
+          `Updater failed: "${debugType}"${isAsync ? '' : ' (static)'}`,
           error
         );
       }
@@ -106,7 +73,7 @@ function createAsyncRunner<T>(
     }
 
     if (!isCleanupRegistered) {
-      registry.onCleanup(element, () => {
+      onCleanup(element, () => {
         isDisposed = true;
       });
       isCleanupRegistered = true;
@@ -120,11 +87,7 @@ function createAsyncRunner<T>(
       },
       (error) => {
         if (version === activeVersion && !isDisposed) {
-          debug.error(
-            SYSTEM_BINDING.PREFIX,
-            SYSTEM_BINDING.ERRORS.UPDATER_ERROR(debugType, false),
-            error
-          );
+          debug.error('[atom-binding]', `Updater failed: "${debugType}"`, error);
         }
       }
     );
@@ -134,43 +97,33 @@ function createAsyncRunner<T>(
 const isReactiveSource = (source: unknown): boolean =>
   isAtom(source) || typeof source === 'function';
 
-/** Runs `fn` inside a registry-tracked effect when any input is reactive, otherwise once. */
-function trackOrRun(element: Element, hasReactive: boolean, fn: () => void, name: string): void {
+function scheduleEffect(
+  element: Element,
+  hasReactive: boolean,
+  name: string,
+  run: () => void
+): void {
+  if (activeCollector) {
+    activeCollector.push({ isReactive: hasReactive, run });
+    return;
+  }
   if (hasReactive) {
-    registry.trackEffect(element, effect(fn, { name }));
+    const fx = effect(run, { name });
+    onCleanup(element, () => fx.dispose());
   } else {
-    fn();
+    run();
   }
 }
 
-/**
- * Logic: Effect Registration
- * Defers to the active batch collector when one exists; otherwise runs `read` inside a registry-tracked
- * effect for reactive inputs, or applies it once for static inputs.
- *
- * @internal
- */
 function registerEffect<T>(
   element: Element,
   hasReactive: boolean,
-  debugType: BindingDebugType,
+  collect: () => T | Promise<T>,
   updater: (value: T) => void,
-  read: () => T | Promise<T>
+  debugType: string
 ): void {
-  if (activeBatchCollector) {
-    activeBatchCollector.push({
-      isReactive: hasReactive,
-      run: (element) => {
-        const runner = createAsyncRunner(element, debugType, updater);
-        return () => runner(read());
-      },
-    });
-    return;
-  }
-
   const runner = createAsyncRunner(element, debugType, updater);
-
-  trackOrRun(element, hasReactive, () => runner(read()), debugType);
+  scheduleEffect(element, hasReactive, debugType, () => runner(collect()));
 }
 
 /**
@@ -187,11 +140,15 @@ export function registerReactiveEffect<T>(
   element: Element,
   source: AsyncReactiveValue<T>,
   updater: (value: T) => void,
-  debugType: BindingDebugType
+  debugType: string
 ): void {
-  const hasReactive = isReactiveSource(source);
-
-  registerEffect(element, hasReactive, debugType, updater, () => getSourceValue(source));
+  registerEffect(
+    element,
+    isReactiveSource(source),
+    () => getSourceValue(source),
+    updater,
+    debugType
+  );
 }
 
 /**
@@ -206,61 +163,68 @@ export function registerReactiveEffect<T>(
  */
 export function registerMapEffect<T>(
   element: Element,
-  sourceMap: Record<string, AsyncReactiveValue<T>>,
-  updater: (map: Record<string, T>) => void,
-  debugType: BindingDebugType
+  sourceMap: Record<string, AsyncReactiveValue<T>> | Map<string, AsyncReactiveValue<T>>,
+  updater: (map: Map<string, T>) => void,
+  debugType: string
 ): void {
-  const keys = Object.keys(sourceMap);
+  const entries =
+    sourceMap instanceof Map ? Array.from(sourceMap.entries()) : Object.entries(sourceMap);
 
-  const hasReactive = keys.some((key) => isReactiveSource(sourceMap[key]));
+  const hasReactive = entries.some(([, source]) => isReactiveSource(source));
 
   const collect = () => {
-    const resolvedMap: Record<string, T> = {};
-    const promises: Promise<{ key: string; value: T }>[] = [];
+    const resolvedMap = new Map<string, T>();
+    const promises: Promise<void>[] = [];
 
-    for (const key of keys) {
-      const value = getSourceValue(sourceMap[key]);
+    for (const [key, source] of entries) {
+      const value = getSourceValue(source);
 
       if (isPromise(value)) {
         promises.push(
-          (value as Promise<T>).then((resolvedValue) => ({ key, value: resolvedValue }))
+          (value as Promise<T>).then((resolvedValue) => {
+            resolvedMap.set(key, resolvedValue);
+          })
         );
       } else {
-        resolvedMap[key] = value as T;
+        resolvedMap.set(key, value as T);
       }
     }
 
     if (promises.length > 0) {
-      return Promise.all(promises).then((results) => {
-        for (const result of results) {
-          resolvedMap[result.key] = result.value;
-        }
-        return resolvedMap;
-      });
+      return Promise.all(promises).then(() => resolvedMap);
     }
     return resolvedMap;
   };
 
-  registerEffect(element, hasReactive, debugType, updater, collect);
+  registerEffect(element, hasReactive, collect, updater, debugType);
 }
 
-export function registerBatchedEffects(element: Element, tasks: BatchedTask[]): void {
-  const hasReactive = tasks.some((task) => task.isReactive);
+export function withBatchedEffects(element: Element, collect: () => void): void {
+  const tasks: BatchedTask[] = [];
+  const previousCollector = activeCollector;
+  activeCollector = tasks;
+  try {
+    collect();
+  } finally {
+    activeCollector = previousCollector;
+  }
 
-  const runners = tasks.map((task) => task.run(element));
+  if (tasks.length === 0) return;
+
+  const hasReactive = tasks.some((task) => task.isReactive);
 
   // Constraint: Binding Isolation
   // A source that throws while being read must not stop its siblings, matching
   // the behavior of chained bindings that each own a separate effect.
   const runAll = () => {
-    for (let i = 0; i < runners.length; i++) {
+    for (let i = 0; i < tasks.length; i++) {
       try {
-        runners[i]?.();
+        tasks[i]?.run();
       } catch (error) {
-        debug.error(SYSTEM_BINDING.PREFIX, SYSTEM_BINDING.ERRORS.UPDATER_ERROR('batch'), error);
+        debug.error('[atom-binding]', 'Updater failed: "batch"', error);
       }
     }
   };
 
-  trackOrRun(element, hasReactive, runAll, 'batch');
+  scheduleEffect(element, hasReactive, 'batch', runAll);
 }

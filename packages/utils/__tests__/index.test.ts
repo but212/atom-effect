@@ -1,28 +1,67 @@
 import { describe, expect, it } from 'vitest';
-import { shallowEqual } from '../src/index';
+import { isPromise, shallowEqual } from '@/index';
+
+const thenMethod = {
+  then(resolve: () => void) {
+    resolve();
+  },
+};
+
+class CustomThenable {
+  then(resolve: () => void) {
+    resolve();
+  }
+}
+
+describe('Type Guards', () => {
+  describe('isPromise', () => {
+    it.each<[string, unknown]>([
+      ['native Promise.resolve', Promise.resolve(42)],
+      ['native new Promise', new Promise((resolve) => resolve(42))],
+      ['native caught rejection', Promise.reject(new Error('fail')).catch(() => {})],
+      ['object with a then method', { ...thenMethod }],
+      ['function with a then method', Object.assign(() => {}, thenMethod)],
+      ['custom class with a then method', new CustomThenable()],
+      ['array with a then method', Object.assign([], thenMethod)],
+    ])('returns true for %s', (_label, value) => {
+      expect(isPromise(value)).toBe(true);
+    });
+
+    it.each<[string, unknown]>([
+      ['null', null],
+      ['undefined', undefined],
+      ['number', 42],
+      ['string', 'promise'],
+      ['boolean', false],
+      ['symbol', Symbol('test')],
+      ['bigint', 10n],
+      ['plain object without then', { a: 1 }],
+      ['object with non-function then', { then: 42 }],
+      ['array without then', [1, 2, 3]],
+      ['plain function', () => {}],
+      ['function with non-function then', Object.assign(() => {}, { then: 42 })],
+      ['built-in object (Date)', new Date()],
+    ])('returns false for %s', (_label, value) => {
+      expect(isPromise(value)).toBe(false);
+    });
+  });
+});
 
 describe('shallowEqual', () => {
   describe('primitive comparisons', () => {
-    it('should return true for identical values', () => {
-      expect(shallowEqual(1, 1)).toBe(true);
-      expect(shallowEqual(undefined, undefined)).toBe(true);
-      expect(shallowEqual(null, null)).toBe(true);
-    });
-
-    it('should return false for different primitives', () => {
-      expect(shallowEqual(1, 2)).toBe(false);
-      expect(shallowEqual('a', 'b')).toBe(false);
-      expect(shallowEqual(true, false)).toBe(false);
-      expect(shallowEqual(null, undefined)).toBe(false);
-    });
-
-    it('should handle primitive NaN correctly using Object.is', () => {
-      expect(shallowEqual(NaN, NaN)).toBe(true);
-    });
-
-    it('should handle primitive signed zeros correctly using Object.is', () => {
-      expect(shallowEqual(0, -0)).toBe(false);
-      expect(shallowEqual(-0, 0)).toBe(false);
+    it.each<[string, unknown, unknown, boolean]>([
+      ['identical number', 1, 1, true],
+      ['identical undefined', undefined, undefined, true],
+      ['identical null', null, null, true],
+      ['different numbers', 1, 2, false],
+      ['different strings', 'a', 'b', false],
+      ['different booleans', true, false, false],
+      ['null vs undefined', null, undefined, false],
+      ['NaN vs NaN (Object.is)', Number.NaN, Number.NaN, true],
+      ['+0 vs -0 (Object.is)', 0, -0, false],
+      ['-0 vs +0 (Object.is)', -0, 0, false],
+    ])('should handle %s', (_label, a, b, expected) => {
+      expect(shallowEqual(a, b)).toBe(expected);
     });
   });
 
@@ -43,12 +82,11 @@ describe('shallowEqual', () => {
       expect(shallowEqual({ a: 1 }, { a: 2 })).toBe(false);
     });
 
-    it('should handle NaN values in objects correctly using Object.is', () => {
-      expect(shallowEqual({ a: NaN }, { a: NaN })).toBe(true);
-    });
-
-    it('should handle signed zeros in objects correctly using Object.is', () => {
-      expect(shallowEqual({ a: 0 }, { a: -0 })).toBe(false);
+    it.each<[string, Record<string, unknown>, Record<string, unknown>, boolean]>([
+      ['NaN values', { a: Number.NaN }, { a: Number.NaN }, true],
+      ['signed zeros', { a: 0 }, { a: -0 }, false],
+    ])('should handle %s in objects using Object.is', (_label, a, b, expected) => {
+      expect(shallowEqual(a, b)).toBe(expected);
     });
   });
 

@@ -6,16 +6,11 @@
 import $ from 'jquery';
 import type { BenchRunOptions as BenchOptions } from 'vitest';
 
-export const REPEATS = 100;
-
-const baseOptions: BenchOptions = {};
-
 /**
  * Standard benchmark options for micro-benchmarks
  * Reduced iterations vs core since DOM creation/teardown per iteration is expensive in jsdom
  */
 export const microBenchOptions: BenchOptions = {
-  ...baseOptions,
   time: 1000,
   iterations: 200,
   warmupIterations: 5,
@@ -25,7 +20,6 @@ export const microBenchOptions: BenchOptions = {
  * Standard benchmark options for macro-benchmarks
  */
 export const macroBenchOptions: BenchOptions = {
-  ...baseOptions,
   time: 1500,
   iterations: 50,
   warmupIterations: 3,
@@ -46,6 +40,29 @@ export const createContainer = (): JQuery => {
  */
 export const cleanupContainer = ($container: JQuery): void => {
   $container.atomUnbind().remove();
+};
+
+/**
+ * Builds a breadth-first DOM tree of `<div>` elements under `container`.
+ */
+export const buildDeepTree = (
+  container: HTMLElement,
+  depth: number,
+  breadth: number,
+  onNode?: (node: HTMLElement, depthIndex: number, breadthIndex: number) => void
+): void => {
+  let currentLevel: HTMLElement[] = [container];
+  for (let depthIndex = 0; depthIndex < depth; depthIndex++) {
+    const nextLevel: HTMLElement[] = [];
+    for (const parent of currentLevel) {
+      for (let breadthIndex = 0; breadthIndex < breadth; breadthIndex++) {
+        const child = parent.appendChild(document.createElement('div'));
+        nextLevel.push(child);
+        onNode?.(child, depthIndex, breadthIndex);
+      }
+    }
+    currentLevel = nextLevel;
+  }
 };
 
 /**
