@@ -5,7 +5,6 @@ import {
   atomLens,
   BRAND,
   BrandFlags,
-  composeLens,
   getPathValue,
   LENS_CLONE,
   lensFor,
@@ -223,18 +222,6 @@ describe('Lens System', () => {
         nameLens.value = 'Bob';
         expect(store.value.registry.get('user_1')?.name).toBe('Bob');
       });
-    });
-  });
-
-  describe('composeLens()', () => {
-    it('should support multi-tier composition', () => {
-      const store = atom({ a: { b: { c: 1 } } });
-      const ab = atomLens(store, 'a.b');
-      const abc = composeLens(ab, 'c');
-
-      expect(abc.value).toBe(1);
-      abc.value = 100;
-      expect(store.value.a.b.c).toBe(100);
     });
   });
 

@@ -17,10 +17,18 @@
 
 #### Changed
 
+- **BREAKING** **Scheduler**: `globalScheduler.schedule()` now returns `void` and throws `SchedulerError` directly on invalid jobs in `IS_DEV` instead of returning `Result<void, Error>`; aggregate execution limit overflow uses `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` instead of `AggregateExecutionLimitError`.
+- **BREAKING** **Constants**: `IS_DEV` is now evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV` (removed `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups).
 - **Tracker**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `ReactiveTracker` (`truncateDepsFrom`, `isDepsDirty`).
 - **Constants**: Collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`.
+- **Core**: Extracted `ReactiveNodeBase` and `SubscribableBase` in `base.ts`, replaced internal `ReactiveNode` with `SubscribableNode`, and removed redundant `SCHEDULER_STATE.BATCHING` flag in favor of `#batchDepth > 0`.
 - Removed obsolete tracking helpers in `base.ts` and redundant internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`).
-- Exported `Subscriber` and `SubscriberTarget` types from the public entry point.
+- Exported `Executable`, `Subscriber`, and `SubscriberTarget` types from the public entry point.
+
+#### Removed
+
+- **BREAKING** `composeLens` removed from public exports; use `atomLens(lens, path)` directly.
+- **BREAKING** Removed `_tag` property from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`.
 
 ### jQuery
 
@@ -56,7 +64,7 @@
 
 ### Documentation
 
-- Synced `context.md` and `docs/conventions/naming_conventions.md` with tracker consolidation and `.detach()` lifecycle behavior.
+- Synced `context.md` and `docs/conventions/naming_conventions.md` with tracker consolidation, `SubscribableNode`, `composeLens` removal, and `.detach()` lifecycle behavior.
 
 ## [0.35.0]
 

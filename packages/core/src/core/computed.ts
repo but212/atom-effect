@@ -20,7 +20,7 @@ import {
   EMPTY_ERROR_ARRAY,
   ERROR_MESSAGES,
   FLAGS,
-  STATE_MASKS,
+  IS_DEV,
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
@@ -37,7 +37,7 @@ import type {
   ComputedOptions,
   Dependency,
   MergedDependencyValue,
-  ReactiveNode,
+  SubscribableNode,
   Subscriber,
   SubscriberTarget,
 } from '@/types';
@@ -53,6 +53,11 @@ import {
 import { isPromise } from '@/utils/type-guards';
 import { ReactiveTracker } from './tracker';
 
+const STATE_MASKS = {
+  CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
+  LIFECYCLE_MASK: FLAGS.ASYNC_MASK | FLAGS.DIRTY,
+} as const;
+
 /**
  * Role: Implementation of a derived reactive value.
  *
@@ -65,10 +70,10 @@ import { ReactiveTracker } from './tracker';
  */
 class ComputedAtomImpl<T>
   extends ReactiveTracker
-  implements ComputedAtom<T>, Subscriber, ReactiveNode<T>
+  implements ComputedAtom<T>, Subscriber, SubscribableNode<T>
 {
   // Logic: Engine-exposed state (Public fields for monomorphic performance)
-  public flags: number = FLAGS.DIRTY | FLAGS.IDLE;
+  override flags: number = FLAGS.DIRTY | FLAGS.IDLE;
   public version: number = 0;
   public _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
   public readonly isComputed = true;
@@ -98,7 +103,7 @@ class ComputedAtomImpl<T>
     this.#defaultValue = 'defaultValue' in options ? (options.defaultValue as T) : UNSET;
     this.#onErrorCallback = options.onError ?? null;
 
-    debug.attachDebugInfo(this, 'computed', this.id, options.name);
+    if (IS_DEV) debug.attachDebugInfo(this, 'computed', this.id, options.name);
 
     if (options.lazy === false) {
       this.#recompute();
@@ -107,9 +112,6 @@ class ComputedAtomImpl<T>
 
   get isDirty(): boolean {
     return (this.flags & FLAGS.DIRTY) !== 0;
-  }
-  get isDisposed(): boolean {
-    return (this.flags & FLAGS.DISPOSED) !== 0;
   }
   get isRejected(): boolean {
     trackingContext.current?.addDependency(this);
@@ -432,7 +434,7 @@ class ComputedAtomImpl<T>
     }
 
     this.flags = flags | FLAGS.DIRTY;
-    debug.trackUpdate(this.id, debug.getDebugName(this));
+    if (IS_DEV) debug.trackUpdate(this.id, debug.getDebugName(this));
     nodeNotifySubscribers(this, undefined, undefined);
   }
 }

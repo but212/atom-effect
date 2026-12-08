@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AsyncState, IS_DEV } from '@/index';
 
-const DEV_INDICATORS = ['__ATOM_DEBUG__', '__DEV__', 'sessionStorage'] as const;
+const DEV_INDICATORS = ['__DEV__'] as const;
 
 type GlobalValues = Record<string, unknown>;
 
@@ -40,23 +40,12 @@ describe('Constants Integrity', () => {
       expect(typeof IS_DEV).toBe('boolean');
     });
 
-    const mockSessionStorage = {
-      getItem: (key: string) => (key === '__ATOM_DEBUG__' ? 'true' : null),
-      setItem: () => {},
-      removeItem: () => {},
-      clear: () => {},
-      length: 1,
-      key: () => null,
-    };
-
     it.each([
-      ['__ATOM_DEBUG__ is set on globalThis', '__ATOM_DEBUG__', true, true],
-      ['sessionStorage has __ATOM_DEBUG__', 'sessionStorage', mockSessionStorage, true],
       ['__DEV__ is defined', '__DEV__', true, true],
       ['all dev indicators are missing', null, undefined, false],
     ] as const)(
-      'should evaluate to %s when %s',
-      async (_desc, globalKey, globalValue, expected) => {
+      'should evaluate IS_DEV when %s',
+      async (_desc, globalKey, globalValue, expectedIsDev) => {
         const originalDevFlag = import.meta.env?.DEV;
         const restoreDevIndicators = isolateDevIndicators();
         try {
@@ -71,7 +60,7 @@ describe('Constants Integrity', () => {
             vi.stubGlobal(globalKey, globalValue);
           }
           const constantsModule = await import('../../src/constants');
-          expect(constantsModule.IS_DEV).toBe(expected);
+          expect(constantsModule.IS_DEV).toBe(expectedIsDev);
         } finally {
           vi.unstubAllEnvs();
           vi.unstubAllGlobals();

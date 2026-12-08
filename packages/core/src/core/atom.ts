@@ -11,7 +11,6 @@
  * as data sources for Computeds and Effects.
  */
 
-import { Result, type SlotBuffer } from '@but212/atom-effect-utils';
 import {
   BRAND,
   BrandFlags,
@@ -22,15 +21,9 @@ import {
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
-import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/base';
-import type {
-  AtomOptions,
-  DependencyId,
-  ReactiveNode,
-  SubscriberTarget,
-  WritableAtom,
-} from '@/types';
-import { AtomError, debug, generateId, nextSmi, SchedulerError } from '@/utils';
+import { nodeNotifySubscribers, SubscribableBase, trackingContext } from '@/core/base';
+import type { AtomOptions, SchedulerJobObject, WritableAtom } from '@/types';
+import { AtomError, debug, nextSmi, SchedulerError } from '@/utils';
 import { scheduler } from './scheduler';
 
 /**
@@ -42,14 +35,10 @@ import { scheduler } from './scheduler';
  *
  * @internal
  */
-class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
-  flags: number = 0;
+class AtomImpl<T> extends SubscribableBase<T> implements WritableAtom<T>, SchedulerJobObject {
   version: number = 0;
   _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
   _nextEpoch: number | undefined = undefined;
-  readonly id: DependencyId = generateId();
-
-  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
 
   #value: T;
   #pendingPreviousValue: T | typeof UNSET = UNSET;
@@ -59,6 +48,7 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
   readonly [BRAND] = BrandFlags.Atom | BrandFlags.Writable;
 
   constructor(initialValue: T, options?: AtomOptions<T>) {
+    super();
     this.#value = initialValue;
     this.#isEqual = options?.equal ?? Object.is;
 
@@ -73,10 +63,6 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
   readonly isComputed = false;
   readonly isRejected = false;
   readonly hasError = false;
-
-  get isDisposed(): boolean {
-    return (this.flags & FLAGS.DISPOSED) !== 0;
-  }
 
   /**
    * Logic: Reactive Tracking
@@ -112,23 +98,6 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
   }
 
   /**
-   * Attaches a listener that executes when the atom value changes.
-   *
-   * @param listener Callback receiving the new and previous values.
-   * @returns A disposal function to unsubscribe the listener.
-   */
-  subscribe(listener: SubscriberTarget<T>): () => void {
-    return nodeSubscribe(this, listener);
-  }
-
-  /**
-   * @returns The number of active subscribers currently tracking this atom.
-   */
-  subscriberCount(): number {
-    return this._subscriberSlots?.size ?? 0;
-  }
-
-  /**
    * Logic: Notification Scheduling
    * Determines whether to flush notifications immediately (synchronous mode)
    * or defer to the global scheduler (batched mode).
@@ -153,7 +122,7 @@ class AtomImpl<T> implements WritableAtom<T>, ReactiveNode<T> {
     if ((this.flags & FLAGS.ATOM_SYNC) !== 0 && !scheduler.isBatching) {
       if (!slots.isLocked) this.#flushNotifications();
     } else {
-      Result.unwrap(scheduler.schedule(this));
+      scheduler.schedule(this);
     }
   }
 

@@ -36,12 +36,6 @@ import { isError } from './type-guards';
  * ```
  */
 export class AtomError extends Error {
-  /**
-   * Logic: Brand-Based Identification
-   * Enables plain-object identity checks without relying on `instanceof`,
-   * which often fails across context boundaries (e.g., Worker threads).
-   */
-  readonly _tag: string = 'AtomError';
   override readonly name: string = 'AtomError';
 
   public readonly cause: unknown;
@@ -76,7 +70,6 @@ export class AtomError extends Error {
  * Specific error thrown during the evaluation phase of a computed atom.
  */
 export class ComputedError extends AtomError {
-  override readonly _tag = 'ComputedError';
   override readonly name = 'ComputedError';
 }
 
@@ -86,7 +79,6 @@ export class ComputedError extends AtomError {
  * Defaults to non-recoverable status to prevent infinite retry loops.
  */
 export class EffectError extends AtomError {
-  override readonly _tag = 'EffectError';
   override readonly name = 'EffectError';
 
   constructor(message: string, options: AtomErrorOptions = {}) {
@@ -99,7 +91,6 @@ export class EffectError extends AtomError {
  * Engine error thrown when scheduling constraints or flush limits are violated.
  */
 export class SchedulerError extends AtomError {
-  override readonly _tag = 'SchedulerError';
   override readonly name = 'SchedulerError';
 
   constructor(message: string, options: AtomErrorOptions = {}) {

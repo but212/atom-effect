@@ -148,7 +148,6 @@ Options: `name`, `sync`, `onError`, `maxExecutionsPerFlush` (default 100), `maxE
 - **Paths**: Dot-notation, array indices (`users.0.name`), and `Map` keys. `Set` is terminal (no nested traversal).
 - **Prototype preservation**: Class instance updates preserve prototype and methods (`instanceof` intact). The `LENS_CLONE` symbol protocol lets classes with private fields/internal slots provide a fresh clone; returning a non-fresh object or mismatched prototype throws `TypeError`. Without `LENS_CLONE`, fallback uses `Object.create`/`Object.assign` (cannot preserve private state/internal slots).
 - `lensFor(atom)` — factory for multiple lenses bound to one source.
-- `composeLens(lens, path)` — sub-lens from an existing lens.
 - **Notification granularity**: `.subscribe()` notifies only when the sub-path value changes. Reading `lens.value` in a tracked scope registers the **root atom**, so any root write re-runs the scope even if this path is unchanged.
 - **Lens disposal**: Post-`dispose()`, lens and merged-lens writes are no-ops; reads retain existing behavior. One shared upstream subscription serves all distinct downstream listeners; duplicate listeners do not allocate extra upstream links.
 

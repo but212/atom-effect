@@ -6,7 +6,7 @@ import {
   untracked,
 } from '@/core/base';
 import { aeNextTick, atom, computed, effect } from '@/index';
-import type { DependencySubscriber, ReactiveNode } from '@/types';
+import type { DependencySubscriber, SubscribableNode } from '@/types';
 
 describe('BaseEngine (base.ts)', () => {
   describe('Tracking Context Primitives', () => {
@@ -153,7 +153,7 @@ describe('BaseEngine (base.ts)', () => {
   describe('Internal Engine API Functions', () => {
     describe('nodeNotifySubscribers()', () => {
       it('handles undefined slots gracefully without throwing TypeError', () => {
-        const mockNode = {} as ReactiveNode<void>;
+        const mockNode = {} as SubscribableNode<void>;
         expect(() => {
           nodeNotifySubscribers(mockNode, undefined, undefined);
         }).not.toThrow();

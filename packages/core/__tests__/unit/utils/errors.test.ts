@@ -17,21 +17,20 @@ import { getErrorMetadata } from '@/utils';
 describe('Error Handling System', () => {
   describe('Error classes (AtomError, ComputedError, etc.)', () => {
     const errorTypes = [
-      { Class: AtomError, name: 'AtomError', recoverable: true, tag: 'AtomError' },
-      { Class: ComputedError, name: 'ComputedError', recoverable: true, tag: 'ComputedError' },
-      { Class: EffectError, name: 'EffectError', recoverable: false, tag: 'EffectError' },
-      { Class: SchedulerError, name: 'SchedulerError', recoverable: false, tag: 'SchedulerError' },
+      { Class: AtomError, name: 'AtomError', recoverable: true },
+      { Class: ComputedError, name: 'ComputedError', recoverable: true },
+      { Class: EffectError, name: 'EffectError', recoverable: false },
+      { Class: SchedulerError, name: 'SchedulerError', recoverable: false },
     ] as const;
 
     it.each(errorTypes)(
       '$name confirms inheritance, default state, and optional parameters',
-      ({ Class, name, recoverable: defaultRecoverable, tag }) => {
+      ({ Class, name, recoverable: defaultRecoverable }) => {
         const cause = new Error('root');
 
         const error = new Class('msg', { cause });
         expect(error).toBeInstanceOf(AtomError);
         expect(error.name).toBe(name);
-        expect(error._tag).toBe(tag);
         expect(error.recoverable).toBe(defaultRecoverable);
         expect(error.cause).toBe(cause);
 

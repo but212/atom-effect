@@ -13,7 +13,6 @@
 
 declare global {
   var __DEV__: boolean | undefined;
-  var __ATOM_DEBUG__: boolean | undefined;
 
   interface ImportMeta {
     readonly env?: {
@@ -61,22 +60,6 @@ export const BrandFlags = {
   Lens: 1 << 4,
   /** Set on nodes that aggregate several writable sources into one (see `mergeLenses`). */
   Merged: 1 << 5,
-} as const;
-
-/**
- * @internal
- * Constraint: Mask for isolating core type bits (Atom, Computed, Effect).
- */
-export const BRAND_MASK = BrandFlags.Atom | BrandFlags.Computed | BrandFlags.Effect;
-
-/**
- * @internal
- * Role: Map for resolving human-readable type identities from brand bitmasks.
- */
-export const BRAND_IDENTITY_MAP = {
-  [BrandFlags.Atom]: { type: 'atom', prefix: 'atom_' },
-  [BrandFlags.Atom | BrandFlags.Computed]: { type: 'computed', prefix: 'calc_' },
-  [BrandFlags.Effect]: { type: 'effect', prefix: 'fx_' },
 } as const;
 
 /**
@@ -147,8 +130,8 @@ export const UNINITIALIZED_EPOCH = -1;
  * - When configuring custom logger thresholds.
  *
  * @remarks
- * Resolved dynamically using a self-evaluating IIFE. Inspects bundler environment flags,
- * Node process variables, and global window properties (`__ATOM_DEBUG__` / `sessionStorage`).
+ * Resolved from static bundler/environment flags (`NODE_ENV`, `__DEV__`, `import.meta.env.DEV`)
+ * so bundlers can statically dead-code-eliminate `IS_DEV` branches.
  *
  * @example
  * ```typescript
@@ -159,20 +142,10 @@ export const UNINITIALIZED_EPOCH = -1;
  * }
  * ```
  */
-export const IS_DEV = (() => {
-  try {
-    if (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') return true;
-    if (typeof __DEV__ !== 'undefined' && __DEV__) return true;
-    if (typeof import.meta !== 'undefined' && import.meta.env?.DEV) return true;
-    if (typeof globalThis !== 'undefined' && globalThis.__ATOM_DEBUG__) return true;
-    if (
-      typeof sessionStorage !== 'undefined' &&
-      sessionStorage.getItem('__ATOM_DEBUG__') === 'true'
-    )
-      return true;
-  } catch {}
-  return false;
-})();
+export const IS_DEV: boolean =
+  (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') ||
+  (typeof __DEV__ !== 'undefined' && Boolean(__DEV__)) ||
+  (typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV));
 
 /**
  * @internal
@@ -201,25 +174,13 @@ export const FLAGS = {
 
 /**
  * @internal
- * Optimization: Compound masks for batched bitwise node validations.
- * Allows validating complex condition combinations (e.g., recomputing or cyclic)
- * using a single bitwise comparison instead of branching multiple checks.
- */
-export const STATE_MASKS = {
-  CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
-  LIFECYCLE_MASK: FLAGS.ASYNC_MASK | FLAGS.DIRTY,
-} as const;
-
-/**
- * @internal
  * Logic: Internal state machine flags for scheduler updates.
- * Manages overlapping states (batching, flushing) in a single bitfield.
+ * Manages overlapping states (flushing) in a single bitfield.
  */
 export const SCHEDULER_STATE = Object.freeze({
   IDLE: 0,
   PROCESSING: 1 << 0,
   FLUSHING_SYNC: 1 << 1,
-  BATCHING: 1 << 2,
 } as const);
 
 /**
@@ -246,6 +207,11 @@ export const SCHEDULER_CONFIG = Object.freeze({
   MAX_FLUSH_ITERATIONS: 1000,
   MIN_FLUSH_ITERATIONS: 10,
 } as const);
+
+/** @internal */
+export const ERROR_CODES = {
+  AGGREGATE_EXECUTION_LIMIT: 'ERR_AGGREGATE_EXECUTION_LIMIT',
+} as const;
 
 /**
  * @internal

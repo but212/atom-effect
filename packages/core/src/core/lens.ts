@@ -11,17 +11,16 @@
  * root atom, so it re-runs when any part of the root changes.
  */
 
-import { type SlotBuffer, shallowEqual } from '@but212/atom-effect-utils';
-import { BRAND, BrandFlags, ERROR_MESSAGES, FLAGS, UNINITIALIZED_EPOCH } from '@/constants';
-import { nodeNotifySubscribers, nodeSubscribe } from '@/core/base';
+import { shallowEqual } from '@but212/atom-effect-utils';
+import { BRAND, BrandFlags, ERROR_MESSAGES, FLAGS, IS_DEV, UNINITIALIZED_EPOCH } from '@/constants';
+import { nodeNotifySubscribers, SubscribableBase } from '@/core/base';
 import type {
-  DependencyId,
   MergedDependencyValue,
-  ReactiveNode,
+  SubscribableNode,
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
-import { debug, generateId, mergeAtomValues } from '@/utils';
+import { debug, mergeAtomValues } from '@/utils';
 import { getPathValue, type Paths, type PathValue, setDeepValue } from './lens-path';
 import { batch } from './scheduler';
 
@@ -36,25 +35,14 @@ import { batch } from './scheduler';
  *
  * @internal
  */
-abstract class BaseLens<T = unknown> implements ReactiveNode<T> {
-  flags = 0;
+abstract class BaseLens<T = unknown> extends SubscribableBase<T> {
   version = 0;
   _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
-  readonly id: DependencyId = generateId();
-  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
   #previousValue: T | undefined;
 
   readonly isComputed = false;
   readonly isRejected = false;
   readonly hasError = false;
-
-  get isDisposed(): boolean {
-    return (this.flags & FLAGS.DISPOSED) !== 0;
-  }
-
-  subscriberCount(): number {
-    return this._subscriberSlots?.size ?? 0;
-  }
 
   abstract get value(): T;
   abstract peek(): T;
@@ -64,9 +52,9 @@ abstract class BaseLens<T = unknown> implements ReactiveNode<T> {
   /** Releases every upstream subscription; must be safe to call repeatedly. */
   protected abstract _detach(): void;
 
-  subscribe(listener: SubscriberTarget<T>): () => void {
+  override subscribe(listener: SubscriberTarget<T>): () => void {
     const wasEmpty = (this._subscriberSlots?.size ?? 0) === 0;
-    const innerUnsubscribe = nodeSubscribe(this, listener);
+    const innerUnsubscribe = super.subscribe(listener);
     if (this.isDisposed) {
       return innerUnsubscribe;
     }
@@ -106,7 +94,7 @@ abstract class BaseLens<T = unknown> implements ReactiveNode<T> {
  */
 class LensImpl<T extends object, P extends string>
   extends BaseLens<PathValue<T, P>>
-  implements WritableAtom<PathValue<T, P>>, ReactiveNode<PathValue<T, P>>
+  implements WritableAtom<PathValue<T, P>>, SubscribableNode<PathValue<T, P>>
 {
   #root: WritableAtom<T>;
   #path: P;
@@ -118,7 +106,7 @@ class LensImpl<T extends object, P extends string>
     this.#root = root;
     this.#path = path;
     this.#parts = path.split('.');
-    debug.attachDebugInfo(this, 'lens', this.id, path);
+    if (IS_DEV) debug.attachDebugInfo(this, 'lens', this.id, path);
   }
 
   get value(): PathValue<T, P> {
@@ -219,7 +207,7 @@ export function atomLens<T extends object, P extends Paths<T>>(
  */
 class MergedLensImpl<L extends WritableAtom<unknown>[]>
   extends BaseLens<MergedDependencyValue<L>>
-  implements WritableAtom<MergedDependencyValue<L>>, ReactiveNode<MergedDependencyValue<L>>
+  implements WritableAtom<MergedDependencyValue<L>>, SubscribableNode<MergedDependencyValue<L>>
 {
   #lenses: L;
   #unsubscribeCallbacks: (() => void)[] = [];
@@ -227,7 +215,7 @@ class MergedLensImpl<L extends WritableAtom<unknown>[]>
   constructor(lenses: L) {
     super();
     this.#lenses = lenses;
-    debug.attachDebugInfo(this, 'merged-lens', this.id);
+    if (IS_DEV) debug.attachDebugInfo(this, 'merged-lens', this.id);
   }
 
   get value(): MergedDependencyValue<L> {
@@ -295,10 +283,6 @@ export function mergeLenses<L extends WritableAtom<unknown>[]>(
 ): WritableAtom<MergedDependencyValue<L>> {
   return new MergedLensImpl(lenses);
 }
-
-/** Creates a sub-lens at a path relative to an existing lens. */
-export const composeLens = <T extends object, P extends Paths<T>>(lens: WritableAtom<T>, path: P) =>
-  atomLens(lens, path);
 
 /**
  * Creates a lens factory for a specific atom.

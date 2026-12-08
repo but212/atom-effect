@@ -12,22 +12,13 @@
 
 import { SlotBuffer } from '@but212/atom-effect-utils';
 import { FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type {
-  Dependency,
-  DependencyId,
-  DependencyLink,
-  DependencySubscriber,
-  SubscriberTarget,
-} from '@/types';
-import { debug, generateId, isSystemError, nextSmi } from '@/utils';
-import { trackingContext, untracked } from './base';
+import type { Dependency, DependencyLink, DependencySubscriber, SubscriberTarget } from '@/types';
+import { debug, isSystemError, nextSmi } from '@/utils';
+import { ReactiveNodeBase, trackingContext, untracked } from './base';
 
 let trackingSessionEpoch = 0;
 
-export abstract class ReactiveTracker implements DependencySubscriber {
-  flags: number = 0;
-  readonly id: DependencyId = generateId();
-
+export abstract class ReactiveTracker extends ReactiveNodeBase implements DependencySubscriber {
   _depSlots: SlotBuffer<DependencyLink> = new SlotBuffer<DependencyLink>();
   _hasComputedDeps = false;
   _trackEpoch: number = 0;
@@ -160,7 +151,7 @@ export abstract class ReactiveTracker implements DependencySubscriber {
             dependency.value;
           }
         } catch (error) {
-          debug.trackEvaluationFailure(dependency.id);
+          if (IS_DEV) debug.trackEvaluationFailure(dependency.id);
           if (isSystemError(error)) {
             throw error;
           }

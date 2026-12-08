@@ -13,8 +13,45 @@
 
 import { SlotBuffer } from '@but212/atom-effect-utils';
 import { ERROR_MESSAGES, FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type { DependencySubscriber, ReactiveNode, SubscriberTarget } from '@/types';
-import { AtomError, wrapError } from '@/utils';
+import type {
+  DependencyId,
+  DependencySubscriber,
+  SubscribableNode,
+  SubscriberTarget,
+} from '@/types';
+import { AtomError, generateId, wrapError } from '@/utils';
+
+/**
+ * Minimal shared base for reactive nodes (`flags`, `id`, `isDisposed`).
+ * @internal
+ */
+export abstract class ReactiveNodeBase {
+  flags: number = 0;
+  readonly id: DependencyId = generateId();
+
+  get isDisposed(): boolean {
+    return (this.flags & FLAGS.DISPOSED) !== 0;
+  }
+}
+
+/**
+ * Shared base for subscribable reactive nodes (`AtomImpl`, `BaseLens`).
+ * @internal
+ */
+export abstract class SubscribableBase<T = unknown>
+  extends ReactiveNodeBase
+  implements SubscribableNode<T>
+{
+  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
+
+  subscriberCount(): number {
+    return this._subscriberSlots?.size ?? 0;
+  }
+
+  subscribe(listener: SubscriberTarget<T>): () => void {
+    return nodeSubscribe(this, listener);
+  }
+}
 
 /**
  * Role: Global singleton orchestrating the current reactive tracking state.
@@ -22,7 +59,15 @@ import { AtomError, wrapError } from '@/utils';
  */
 export const trackingContext: { current: DependencySubscriber | null } = { current: null };
 
-function runWithSubscriber<T>(subscriber: DependencySubscriber | null, callback: () => T): T {
+/**
+ * Logic: Scoped Execution
+ * Executes a function within the scope of a specific subscriber (or `null` for untracked).
+ * @internal
+ */
+export function runInTrackingContext<T>(
+  subscriber: DependencySubscriber | null,
+  callback: () => T
+): T {
   // Optimization: Skip save/restore if already in the target context.
   if (trackingContext.current === subscriber) return callback();
   const previous = trackingContext.current;
@@ -32,15 +77,6 @@ function runWithSubscriber<T>(subscriber: DependencySubscriber | null, callback:
   } finally {
     trackingContext.current = previous;
   }
-}
-
-/**
- * Logic: Scoped Execution
- * Executes a function within the scope of a specific subscriber.
- * @internal
- */
-export function runInTrackingContext<T>(subscriber: DependencySubscriber, callback: () => T): T {
-  return runWithSubscriber(subscriber, callback);
 }
 
 /**
@@ -67,7 +103,7 @@ export function runInTrackingContext<T>(subscriber: DependencySubscriber, callba
  * ```
  */
 export function untracked<T>(callback: () => T): T {
-  return runWithSubscriber(null, callback);
+  return runInTrackingContext(null, callback);
 }
 
 /**
@@ -81,7 +117,10 @@ export function untracked<T>(callback: () => T): T {
  *
  * @internal
  */
-export function nodeSubscribe<T>(node: ReactiveNode<T>, listener: SubscriberTarget<T>): () => void {
+export function nodeSubscribe<T>(
+  node: SubscribableNode<T>,
+  listener: SubscriberTarget<T>
+): () => void {
   const isFunctionListener = typeof listener === 'function';
   const isObjectListener =
     !isFunctionListener && listener != null && typeof listener.execute === 'function';
@@ -127,7 +166,7 @@ export function nodeSubscribe<T>(node: ReactiveNode<T>, listener: SubscriberTarg
  * @internal
  */
 export function nodeNotifySubscribers<T>(
-  node: ReactiveNode<T>,
+  node: SubscribableNode<T>,
   newValue: T | undefined,
   oldValue: T | undefined,
   computedOnly = false

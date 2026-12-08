@@ -44,8 +44,7 @@ describe('Scheduler Engine', () => {
 
     it('rejects invalid scheduler callback types', () => {
       // @ts-expect-error Testing invalid callback type
-      const result = scheduler.schedule(null);
-      expect(Result.isErr(result) && result.error).toBeInstanceOf(SchedulerError);
+      expect(() => scheduler.schedule(null)).toThrow(SchedulerError);
     });
 
     it('preserves job deduplication when computed evaluations or tracking sessions intervene', async () => {
@@ -493,7 +492,7 @@ describe('Scheduler Engine', () => {
           expect(onOverflow).toHaveBeenCalledWith(1, [failingJob]);
           const reported = consoleError.mock.calls[0]?.[0] as SchedulerError;
           expect(reported).toBeInstanceOf(SchedulerError);
-          expect((reported.cause as Error).name).toBe('AggregateExecutionLimitError');
+          expect(reported.code).toBe('ERR_AGGREGATE_EXECUTION_LIMIT');
           expect(scheduler.queueSize).toBe(1);
 
           // Same session, recovery already spent: a later job is dropped, not retried.

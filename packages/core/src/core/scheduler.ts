@@ -13,19 +13,18 @@
  */
 
 import { Result } from '@but212/atom-effect-utils';
-import { ERROR_MESSAGES, IS_DEV, LOG_PREFIX, SCHEDULER_CONFIG, SCHEDULER_STATE } from '@/constants';
+import {
+  ERROR_CODES,
+  ERROR_MESSAGES,
+  IS_DEV,
+  LOG_PREFIX,
+  SCHEDULER_CONFIG,
+  SCHEDULER_STATE,
+} from '@/constants';
 import type { JobBuffer, SchedulerJob } from '@/types';
 import { nextSmi, SchedulerError } from '@/utils';
 
 import { trackingContext } from './base';
-
-/** @internal */
-export class AggregateExecutionLimitError extends Error {
-  constructor() {
-    super(`${LOG_PREFIX} Infinite loop detected: limit exceeded.`);
-    this.name = 'AggregateExecutionLimitError';
-  }
-}
 
 /**
  * Role: Central orchestrator for the reactive task lifecycle.
@@ -65,7 +64,7 @@ class ReactiveScheduler {
     return this.#maxFlushIterations;
   }
   get isBatching() {
-    return (this.#state & SCHEDULER_STATE.BATCHING) !== 0;
+    return this.#batchDepth > 0;
   }
   get isSessionActive() {
     return this.#isSessionActive;
@@ -150,7 +149,12 @@ class ReactiveScheduler {
           const executionResult = job.execute() as Result<void, Error> | void;
           if (executionResult !== undefined && Result.isErr(executionResult)) {
             const executionError = executionResult.error;
-            if (!(executionError instanceof AggregateExecutionLimitError)) {
+            if (
+              !(
+                executionError instanceof SchedulerError &&
+                executionError.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT
+              )
+            ) {
               console.error(
                 new SchedulerError(
                   `Error occurred during scheduler execution: ${executionError?.message || String(executionError)}`,
@@ -311,7 +315,7 @@ class ReactiveScheduler {
       [...droppedJobs],
       new SchedulerError(
         `Aggregate scheduler execution exceeded ${SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH} effects.`,
-        { cause: new AggregateExecutionLimitError() }
+        { code: ERROR_CODES.AGGREGATE_EXECUTION_LIMIT }
       )
     );
   }
@@ -341,7 +345,9 @@ class ReactiveScheduler {
     const count = ++this.#sessionExecutionCount;
     if (count <= SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH) return Result.ok(undefined);
 
-    const error = new AggregateExecutionLimitError();
+    const error = new SchedulerError(`${LOG_PREFIX} Infinite loop detected: limit exceeded.`, {
+      code: ERROR_CODES.AGGREGATE_EXECUTION_LIMIT,
+    });
     if (job) this.#handleAggregateExecutionOverflow(job);
     return Result.err(error);
   }
@@ -360,24 +366,23 @@ class ReactiveScheduler {
    * Adds a job to the active buffer and triggers an asynchronous
    * microtask flush if the system is currently idle.
    */
-  schedule(schedulerJob: SchedulerJob): Result<void, Error> {
+  schedule(schedulerJob: SchedulerJob): void {
     if (IS_DEV) {
       if (
         typeof schedulerJob !== 'function' &&
         (!schedulerJob || typeof schedulerJob.execute !== 'function')
       ) {
-        return Result.err(new SchedulerError(ERROR_MESSAGES.SCHEDULER_CALLBACK_MUST_BE_FUNCTION));
+        throw new SchedulerError(ERROR_MESSAGES.SCHEDULER_CALLBACK_MUST_BE_FUNCTION);
       }
     }
 
-    if (schedulerJob._nextEpoch === this.#epoch) return Result.ok(undefined);
+    if (schedulerJob._nextEpoch === this.#epoch) return;
     schedulerJob._nextEpoch = this.#epoch;
 
     const target = this.#activeJobBuffer;
     target.items[target.size++] = schedulerJob;
 
     this.#armFlush();
-    return Result.ok(undefined);
   }
 
   flushSync(): void {
@@ -393,7 +398,6 @@ class ReactiveScheduler {
 
   startBatch(): void {
     this.#batchDepth++;
-    this.#state |= SCHEDULER_STATE.BATCHING;
   }
 
   endBatch(): void {
@@ -402,11 +406,8 @@ class ReactiveScheduler {
       return;
     }
 
-    if (--this.#batchDepth === 0) {
-      this.#state &= ~SCHEDULER_STATE.BATCHING;
-      if ((this.#state & SCHEDULER_STATE.FLUSHING_SYNC) === 0) {
-        this.flushSync();
-      }
+    if (--this.#batchDepth === 0 && (this.#state & SCHEDULER_STATE.FLUSHING_SYNC) === 0) {
+      this.flushSync();
     }
   }
 }

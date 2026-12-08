@@ -11,7 +11,6 @@ describe('jQuery namespace surface', () => {
 
   it.each([
     'atomLens',
-    'composeLens',
     'lensFor',
     'mergeLenses',
     'mergeAtoms',

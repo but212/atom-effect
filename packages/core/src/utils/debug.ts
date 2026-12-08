@@ -14,15 +14,16 @@
  * not prevent the garbage collection of reactive nodes.
  */
 
-import {
-  BRAND,
-  BRAND_IDENTITY_MAP,
-  BRAND_MASK,
-  DEBUG_CONFIG,
-  IS_DEV,
-  LOG_PREFIX,
-} from '@/constants';
+import { BRAND, BrandFlags, DEBUG_CONFIG, IS_DEV, LOG_PREFIX } from '@/constants';
 import type { DebugConfig, DependencyId, IdentifiableNode, NodeMetadata } from '@/types';
+
+const BRAND_MASK = BrandFlags.Atom | BrandFlags.Computed | BrandFlags.Effect;
+
+const BRAND_IDENTITY_MAP = {
+  [BrandFlags.Atom]: { type: 'atom', prefix: 'atom_' },
+  [BrandFlags.Atom | BrandFlags.Computed]: { type: 'computed', prefix: 'calc_' },
+  [BrandFlags.Effect]: { type: 'effect', prefix: 'fx_' },
+} as const;
 
 /** Shared no-op function to reduce memory pressure in production. @internal */
 const noopCallback = () => {};

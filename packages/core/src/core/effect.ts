@@ -17,6 +17,7 @@ import {
   BRAND,
   BrandFlags,
   DEBUG_CONFIG,
+  ERROR_CODES,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
@@ -25,9 +26,9 @@ import {
 } from '@/constants';
 import { runInTrackingContext } from '@/core/base';
 import type { Dependency, EffectFunction, EffectObject, EffectOptions, Subscriber } from '@/types';
-import { debug, EffectError, invokeErrorHandler, wrapError } from '@/utils';
+import { debug, EffectError, invokeErrorHandler, SchedulerError, wrapError } from '@/utils';
 import { isPromise } from '@/utils/type-guards';
-import { AggregateExecutionLimitError, runInFlushScope, scheduler } from './scheduler';
+import { runInFlushScope, scheduler } from './scheduler';
 import { ReactiveTracker } from './tracker';
 
 class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
@@ -68,12 +69,15 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
             const executionResult = runInFlushScope(() => this.execute());
             if (
               Result.isErr(executionResult) &&
-              !(executionResult.error instanceof AggregateExecutionLimitError)
+              !(
+                executionResult.error instanceof SchedulerError &&
+                executionResult.error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT
+              )
             ) {
               console.error(executionResult.error);
             }
           }
-        : () => Result.unwrap(scheduler.schedule(this));
+        : () => scheduler.schedule(this);
 
     if (IS_DEV) debug.attachDebugInfo(this, 'effect', this.id, options.name);
   }
@@ -107,11 +111,6 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   /** Returns true if the effect is currently executing its function. */
   get isExecuting(): boolean {
     return (this.flags & FLAGS.EFFECT_EXECUTING) !== 0;
-  }
-
-  /** Returns true if the effect has been permanently stopped. */
-  get isDisposed(): boolean {
-    return (this.flags & FLAGS.DISPOSED) !== 0;
   }
 
   /**
