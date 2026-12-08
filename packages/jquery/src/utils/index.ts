@@ -48,56 +48,69 @@ export function getSelector(element: Element): string {
   return selectorResult;
 }
 
-const getPrototypeGetter = <T extends object, R>(proto: T | undefined, prop: string) =>
-  proto
-    ? (Object.getOwnPropertyDescriptor(proto, prop)?.get as ((this: T) => R) | undefined)
-    : undefined;
+function createSafeGetter<T extends Node, R>(
+  proto: T | undefined,
+  prop: keyof T,
+  fallback: R
+): (node: T) => R {
+  const getter = (proto ? Object.getOwnPropertyDescriptor(proto, prop) : undefined)?.get as
+    | ((this: T) => R)
+    | undefined;
+  return (node: T): R => {
+    try {
+      return getter ? getter.call(node) : (node[prop] as R);
+    } catch {
+      return fallback;
+    }
+  };
+}
 
-const nodeProto = typeof Node === 'undefined' ? undefined : Node.prototype;
-const elementProto = typeof Element === 'undefined' ? undefined : Element.prototype;
+function createSafeMethod<
+  T extends Node,
+  K extends { [P in keyof T]: T[P] extends (...args: never[]) => unknown ? P : never }[keyof T],
+>(
+  proto: T | undefined,
+  method: K
+): T[K] extends (...args: infer A) => infer R ? (target: T, ...args: A) => R : never {
+  const fn = proto?.[method] as ((this: T, ...args: unknown[]) => unknown) | undefined;
+  return ((target: T, ...args: unknown[]) =>
+    fn
+      ? fn.apply(target, args)
+      : (target[method] as (...a: unknown[]) => unknown)(...args)) as T[K] extends (
+    ...args: infer A
+  ) => infer R
+    ? (target: T, ...args: A) => R
+    : never;
+}
 
-const nodeTypeGetter = getPrototypeGetter<Node, number>(nodeProto, 'nodeType');
-const parentNodeGetter = getPrototypeGetter<Node, Node | null>(nodeProto, 'parentNode');
-const isConnectedGetter = getPrototypeGetter<Node, boolean>(nodeProto, 'isConnected');
-const localNameGetter = getPrototypeGetter<Element, string>(elementProto, 'localName');
+/** @internal */
+export const nodeProto = typeof Node === 'undefined' ? undefined : Node.prototype;
+/** @internal */
+export const elementProto = typeof Element === 'undefined' ? undefined : Element.prototype;
 
 /** Reads the native node type even when an element shadows the instance property. @internal */
-export function getNodeType(node: Node): number {
-  try {
-    return nodeTypeGetter ? nodeTypeGetter.call(node) : node.nodeType;
-  } catch {
-    return -1;
-  }
-}
+export const getNodeType = createSafeGetter(nodeProto, 'nodeType', -1);
 
 /** Reads the native parentNode even when an element shadows the instance property. @internal */
-export function getParentNode(node: Node): Node | null {
-  try {
-    return parentNodeGetter ? parentNodeGetter.call(node) : node.parentNode;
-  } catch {
-    return null;
-  }
-}
+export const getParentNode = createSafeGetter(nodeProto, 'parentNode', null);
 
 /** Reads the native isConnected even when an element shadows the instance property. @internal */
-export function isNodeConnected(node: Node): boolean {
-  try {
-    return isConnectedGetter ? isConnectedGetter.call(node) : node.isConnected;
-  } catch {
-    return false;
-  }
-}
+export const isNodeConnected = createSafeGetter(nodeProto, 'isConnected', false);
 
 /** Reads the lowercase native localName even when an element shadows the instance property. @internal */
-export function getLocalName(element: Element): string {
-  try {
-    return (
-      (localNameGetter ? localNameGetter.call(element) : element.localName) ?? ''
-    ).toLowerCase();
-  } catch {
-    return '';
-  }
-}
+export const getLocalName: (element: Element) => string = (() => {
+  const getRaw = createSafeGetter(elementProto, 'localName', '');
+  return (element: Element): string => (getRaw(element) ?? '').toLowerCase();
+})();
+
+/** Invokes native `Node.prototype.contains` to bypass DOM Clobbering. @internal */
+export const nodeContains = createSafeMethod(nodeProto, 'contains');
+
+/** Invokes native `Node.prototype.getRootNode` to bypass DOM Clobbering. @internal */
+export const getRootNode = createSafeMethod(nodeProto, 'getRootNode');
+
+/** Invokes native `Element.prototype.querySelector` to bypass DOM Clobbering. @internal */
+export const queryElement = createSafeMethod(elementProto, 'querySelector');
 
 /**
  * Element-only iteration for jQuery collections.

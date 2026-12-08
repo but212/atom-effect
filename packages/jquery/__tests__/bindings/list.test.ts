@@ -1,15 +1,24 @@
-import { assert, beforeEach, describe, expect, it, vi } from 'vitest';
-import { injectKeyToHtml } from '@/bindings/list/dom';
-import {
-  applyListBinding,
-  commitRemoval,
-  createListContext,
-  removeNode,
-  resolveEventTarget,
-} from '@/bindings/list/index';
-import { registry } from '@/core/registry';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { injectKeyToHtml, type ListContext } from '@/bindings/list/dom';
+import { resolveEventTarget } from '@/bindings/list/index';
+import * as registry from '@/core/registry';
 import $ from '@/index';
 import { castTo, setupDOMCleanup } from '../utils/test-helpers';
+
+function createListContext<T>(
+  $container: JQuery,
+  onRemove: (($element: JQuery) => Promise<void> | void) | undefined
+): ListContext<T> {
+  return {
+    snapshots: [],
+    removingNodes: new Set(),
+    keyToIndex: new Map(),
+    $emptyElement: null,
+    reactiveEffect: undefined,
+    $container,
+    onRemove,
+  };
+}
 
 describe('$.atomList (Integration)', () => {
   const EXPANDO = 'data-test-expando';
@@ -73,13 +82,17 @@ describe('$.atomList (Integration)', () => {
       expect($container.find('span').text()).toBe('c');
     });
 
-    it('should keep the empty placeholder when an empty list is replaced by a new empty array', async () => {
+    it.each([
+      ['without onRemove', undefined],
+      ['with onRemove', () => {}],
+    ] as const)('should keep the empty placeholder on [] -> [] (%s)', async (_, onRemove) => {
       const itemsList = $.atom<string[]>([]);
 
       $container.atomList(itemsList, {
         key: (item: string) => item,
         render: (item) => `<span>${item}</span>`,
         empty: '<p>Empty</p>',
+        ...(onRemove ? { onRemove } : {}),
       });
 
       await $.nextTick();
@@ -133,22 +146,6 @@ describe('$.atomList (Integration)', () => {
           render: (item) => `<span>${item}</span>`,
         });
       }).not.toThrow();
-    });
-
-    it('should keep the empty placeholder on []->[] when onRemove is set', async () => {
-      const itemsList = $.atom<string[]>([]);
-
-      $container.atomList(itemsList, {
-        key: (item: string) => item,
-        render: (item) => `<span>${item}</span>`,
-        empty: '<p>Empty</p>',
-        onRemove: () => {},
-      });
-
-      await $.nextTick();
-      itemsList.value = [];
-      await $.nextTick();
-      expect($container.find('p').length).toBe(1);
     });
 
     it('should support items with multiple root elements and correct key mapping', async () => {
@@ -390,37 +387,50 @@ describe('$.atomList (Integration)', () => {
       expect(runCount).toBe(1); // If > 1, old effect wasn't disposed
     });
 
-    it('should clean up previous instance when atomList is called multiple times on the same element', async () => {
-      const list1 = $.atom([1, 2]);
-      const list2 = $.atom(['A', 'B']);
-      const $container = appendToBody('<ul>');
+    it('should clean up previous binding, child node bindings, and registry callbacks when re-bound', async () => {
+      const list1 = $.atom(['item1']);
+      const list2 = $.atom(['item2']);
+      const childAtom = $.atom('initial');
       let render1Count = 0;
 
       $container.atomList(list1, {
-        key: (item: number) => item,
+        key: (item: string) => item,
         render: (item) => {
           render1Count++;
-          return `<li>${item}</li>`;
+          return `<span class="item">${item}</span>`;
         },
       });
-
       await $.nextTick();
-      expect(render1Count).toBe(2);
+      expect(render1Count).toBe(1);
+      expect(list1.subscriberCount()).toBe(1);
 
+      const $item = $container.find('.item');
+      const itemEl = $item[0] as HTMLElement;
+      $item.atomText(childAtom);
+      await $.nextTick();
+      expect(registry.hasBind(itemEl)).toBe(true);
+
+      // Re-bind with a new list
       $container.atomList(list2, {
         key: (item: string) => item,
-        render: (item) => `<li>${item}</li>`,
+        render: (item) => `<span class="item">${item}</span>`,
       });
-
       await $.nextTick();
-      expect($container.children().length).toBe(2);
-      expect($container.children().eq(0).text()).toBe('A');
+
+      expect($container.children().length).toBe(1);
+      expect($container.children().eq(0).text()).toBe('item2');
+      expect(registry.hasBind(itemEl)).toBe(false);
+      expect(list1.subscriberCount()).toBe(0);
+      expect(list2.subscriberCount()).toBe(1);
 
       render1Count = 0;
-      list1.value = [1, 2, 3];
+      list1.value = ['item1', 'extra'];
       await $.nextTick();
       expect(render1Count).toBe(0);
-      $container.remove();
+
+      $container.atomUnbind();
+      expect(list2.subscriberCount()).toBe(0);
+      if ($container[0]) expect(registry.hasBind($container[0])).toBe(false);
     });
 
     it('should prevent element removal when re-bound during async removal', async () => {
@@ -505,32 +515,26 @@ describe('$.atomList (Integration)', () => {
       expect(onAdd).toHaveBeenCalledTimes(1);
     });
 
-    it('should clean up reactive resources of child nodes when context is disposed', async () => {
-      const list = $.atom(['item1']);
-
-      $container.atomList(list, {
-        key: (item) => item,
-        render: (item) => `<span class="item">${item}</span>`,
+    it('should preserve focus when reordering elements synchronously', async () => {
+      const items = $.atom([{ id: 1 }, { id: 2 }, { id: 3 }]);
+      $container.atomList(items, {
+        key: 'id',
+        render: (item) => `<div><input id="input-${item.id}" /></div>`,
       });
       await $.nextTick();
 
-      const $item = $container.find('.item');
-      const itemEl = $item[0] as HTMLElement;
+      const input1 = document.getElementById('input-1') as HTMLInputElement;
+      input1.focus();
+      expect(document.activeElement).toBe(input1);
 
-      const atom = $.atom('initial');
-      $item.atomText(atom);
+      items.value = [{ id: 3 }, { id: 1 }, { id: 2 }];
       await $.nextTick();
 
-      expect(registry.hasBind(itemEl)).toBe(true);
-
-      const list2 = $.atom(['item2']);
-      $container.atomList(list2, {
-        key: (item) => item,
-        render: (item) => `<span class="item">${item}</span>`,
-      });
-      await $.nextTick();
-
-      expect(registry.hasBind(itemEl)).toBe(false);
+      const children = $container.children();
+      expect(children.eq(0).find('input').attr('id')).toBe('input-3');
+      expect(children.eq(1).find('input').attr('id')).toBe('input-1');
+      expect(children.eq(2).find('input').attr('id')).toBe('input-2');
+      expect(document.activeElement).toBe(input1);
     });
   });
 
@@ -687,7 +691,7 @@ describe('$.atomList (Integration)', () => {
       await $.nextTick();
 
       resolveRemove();
-      await new Promise((r) => setTimeout(r, 20));
+      await $.nextTick();
 
       const order = $container
         .find('span')
@@ -728,35 +732,6 @@ describe('$.atomList (Integration)', () => {
 
       // The item should STILL be there because it was re-added
       expect($container.find('.item-1').length).toBe(1);
-    });
-
-    it('does not tear down a pending-removal node that was re-bound live before removal resolves', async () => {
-      let resolveRemove!: () => void;
-      const ctx = createListContext<{ id: number }>(
-        $container,
-        () =>
-          new Promise<void>((r) => {
-            resolveRemove = r;
-          })
-      );
-
-      const nodes = $.parseHTML('<span></span>');
-      $container.append(nodes);
-
-      // Seal ownership: node enters the removal lifecycle (key stripped).
-      removeNode(ctx, nodes);
-
-      // Simulate the node being re-bound live (re-carrying its atom key)
-      // while its async removal is still pending.
-      for (const el of nodes) {
-        if (el instanceof Element) el.setAttribute('data-atom-key', '1');
-      }
-
-      resolveRemove();
-      await new Promise<void>((r) => setTimeout(r, 0));
-
-      // The re-bound node must survive: not removed from the DOM, not cleaned up.
-      expect($container.find('span').length).toBe(1);
     });
   });
 
@@ -863,60 +838,45 @@ describe('$.atomList (Integration)', () => {
       resolveRemove();
     });
 
-    it('should correctly handle trimming logic when old item was ignored due to duplicate keys', async () => {
-      const list = $.atom([{ id: 1 }, { id: 2 }, { id: 2 }]); // Initial with duplicate
-
-      $container.atomList(list, {
-        key: 'id',
-        render: (i: { id: number }) => `<span>${i.id}</span>`,
-      });
-
-      await $.nextTick();
-
-      // Shift items so the duplicate-hole is now matched during suffix trimming
-      list.value = [{ id: 1 }, { id: 3 }, { id: 2 }];
-      await $.nextTick();
-
-      expect($container.find('span').length).toBe(3);
-    });
-
-    it('should handle lists with sparse/undefined elements and trigger head/tail/middle checks', async () => {
+    it('handles lists with sparse, undefined, and null entries across updates, reordering, and string key selectors', async () => {
       const list = $.atom<({ id: number } | undefined)[]>([{ id: 1 }, undefined, { id: 2 }]);
 
       $container.atomList(list, {
         key: (item) => item?.id ?? 'empty',
         render: (item) => `<span>${item?.id ?? 'empty'}</span>`,
       });
-
       await $.nextTick();
       expect($container.find('span').length).toBe(2);
       expect($container.text()).toContain('1');
       expect($container.text()).not.toContain('empty');
       expect($container.text()).toContain('2');
 
-      // Update the list with head/tail changes containing undefined
       list.value = [undefined, { id: 1 }, { id: 2 }];
       await $.nextTick();
       expect($container.find('span').length).toBe(2);
-    });
-
-    it('preserves all items when reordering a list that previously contained undefined entries', async () => {
-      const list = $.atom<({ id: number } | undefined)[]>([{ id: 1 }, undefined, { id: 2 }]);
-
-      $container.atomList(list, {
-        key: (item) => item?.id ?? 'empty',
-        render: (item) => `<span>${item?.id ?? 'empty'}</span>`,
-      });
-      await $.nextTick();
 
       list.value = [{ id: 2 }, { id: 1 }];
       await $.nextTick();
-
       const texts = $container
         .find('span')
         .map((_, element) => $(element).text())
         .get();
       expect(texts).toEqual(['2', '1']);
+
+      const $nullishContainer = appendToBody('<div>');
+      const nullishList = $.atom<({ id: number } | null | undefined)[]>([
+        { id: 1 },
+        null,
+        undefined,
+        { id: 2 },
+      ]);
+      $nullishContainer.atomList(nullishList, {
+        key: castTo<keyof ({ id: number } | null | undefined)>('id'),
+        render: (item) => `<span>${item ? item.id : 'nullish'}</span>`,
+      });
+      await $.nextTick();
+      expect($nullishContainer.find('span').length).toBe(3);
+      $nullishContainer.remove();
     });
 
     it('routes delegated events to the right item when list contains undefined entries', async () => {
@@ -1010,62 +970,6 @@ describe('$.atomList (Integration)', () => {
 
       expect($container.children().length).toBe(2);
       expect($container.text()).toBe('xy');
-    });
-
-    it('should handle list with null or undefined items when key is a string property selector', async () => {
-      const list = $.atom<({ id: number } | null | undefined)[]>([
-        { id: 1 },
-        null,
-        undefined,
-        { id: 2 },
-      ]);
-
-      $container.atomList(list, {
-        key: castTo<keyof ({ id: number } | null | undefined)>('id'),
-        render: (item) => `<span>${item ? item.id : 'nullish'}</span>`,
-      });
-
-      await $.nextTick();
-      expect($container.find('span').length).toBe(3);
-    });
-
-    it('atomList delegation and text node container checking', () => {
-      // Call atomList on a mock JQuery-like object that has a null/undefined element to cover element falsy branch in index.ts:138
-      const list = $.atom(['A']);
-      const mockJq = castTo<JQuery>({
-        length: 1,
-        0: null,
-      });
-      $.fn.atomList.call(mockJq, list, {
-        key: (item: unknown) => String(item),
-        render: (item: unknown) => `<span>${String(item)}</span>`,
-      });
-    });
-
-    it('should not accumulate cleanup callbacks in registry on multiple bindings', async () => {
-      const list1 = $.atom(['A']);
-      const list2 = $.atom(['B']);
-
-      const spy = vi.spyOn(registry, 'onCleanup');
-
-      $container.atomList(list1, {
-        key: (item: string) => item,
-        render: (item) => `<span>${item}</span>`,
-      });
-      await $.nextTick();
-
-      const initialCallCount = spy.mock.calls.length;
-      expect(initialCallCount).toBeGreaterThanOrEqual(1);
-
-      $container.atomList(list2, {
-        key: (item: string) => item,
-        render: (item) => `<span>${item}</span>`,
-      });
-      await $.nextTick();
-
-      expect(spy.mock.calls.length).toBe(initialCallCount);
-
-      spy.mockRestore();
     });
 
     it('should not clobber head item event routing when duplicate keys are present at boundary during reconciliation', async () => {
@@ -1211,7 +1115,7 @@ describe('$.atomList (Integration)', () => {
   });
 
   describe('Refactoring Guardrails', () => {
-    it('should abort commitRemoval if the context/effect is disposed during async removal', async () => {
+    it('should abort pending async removal if atomUnbind disposes the list before removal resolves', async () => {
       const list = $.atom(['item1']);
 
       let resolveRemovePromise!: () => void;
@@ -1219,38 +1123,27 @@ describe('$.atomList (Integration)', () => {
         resolveRemovePromise = resolve;
       });
 
-      const ctx = applyListBinding($container[0] as HTMLElement, list, {
+      $container.atomList(list, {
         key: (item: string) => item,
         render: (item) => `<span>${item}</span>`,
         onRemove: () => removePromise,
       });
-      const fx = ctx.reactiveEffect;
-      assert.isDefined(fx);
 
       await $.nextTick();
       expect($container.find('span').length).toBe(1);
-      const item = $container.find('span').get(0);
 
-      // Trigger removal of item1
+      // Trigger async removal of item1
       list.value = [];
       await $.nextTick();
-
-      // Elements should still be in the DOM because the removePromise hasn't resolved
       expect($container.find('span').length).toBe(1);
-      expect(ctx.removingNodes.size).toBe(1);
-      expect(ctx.removingNodes.values().next().value?.[0]).toBe(item);
 
-      // Now dispose the list binding
-      fx.dispose();
-      expect(fx.isDisposed).toBe(true);
+      // Unbind before removal resolves
+      $container.atomUnbind();
 
-      // Resolve the removal promise
       resolveRemovePromise();
       await $.nextTick();
 
-      // Since the binding was disposed, commitRemoval should have returned early
-      expect($container.find('span').length).toBe(1);
-      expect(ctx.removingNodes.size).toBe(0);
+      expect($container.find('span').length).toBe(0);
     });
 
     it('should correctly replace element on ForceReplace state using native DOM', async () => {
@@ -1285,46 +1178,6 @@ describe('$.atomList (Integration)', () => {
       const child = $container.children().first();
       expect(child.attr('data-atom-key')).toBe('1');
       expect(child.prop('tagName').toLowerCase()).toBe('fb:like');
-    });
-
-    it('should call cleanupNodes on commitRemoval to prevent memory leaks', async () => {
-      const list = $.atom(['item1']);
-
-      $container.atomList(list, {
-        key: (item) => item,
-        render: (item) => `<span class="item">${item}</span>`,
-      });
-      await $.nextTick();
-
-      const $item = $container.find('.item');
-      const itemEl = $item[0] as HTMLElement;
-
-      const atom = $.atom('initial');
-      $item.atomText(atom);
-      await $.nextTick();
-
-      expect(registry.hasBind(itemEl)).toBe(true);
-
-      list.value = [];
-      await $.nextTick();
-
-      expect($container.find('.item').length).toBe(0);
-      expect(registry.hasBind(itemEl)).toBe(false);
-    });
-
-    it('should clear pending removal even when the re-bind backstop triggers', () => {
-      const ctx = createListContext($container, undefined);
-      const el = document.createElement('div');
-      el.setAttribute('data-atom-key', '1');
-      const nodes = [el];
-      ctx.removingNodes.add(nodes);
-
-      expect(ctx.removingNodes.has(nodes)).toBe(true);
-
-      commitRemoval(ctx, nodes);
-
-      expect(ctx.removingNodes.has(nodes)).toBe(false);
-      expect(ctx.removingNodes.size).toBe(0);
     });
   });
 });

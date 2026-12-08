@@ -30,33 +30,13 @@ import { debug } from '@/utils/debug';
 // Ships the `JQuery`/`JQueryStatic` augmentations in the emitted declarations.
 export type {} from './global';
 
-import { registry } from './core/registry';
+import {
+  cleanupTree,
+  configureAutoCleanup,
+  disableAutoCleanup,
+  enableAutoCleanup,
+} from './core/registry';
 
-/**
- * Role: Library Orchestrator
- * Initializes Atom-Effect jQuery with the specified configuration.
- *
- * When to use:
- * - At the application entry point to configure global reactive behavior.
- * - During runtime to toggle debugging or change auto-cleanup roots.
- *
- * Caution: Memory Leaks
- * If both `patch` and `autoCleanup` are disabled, the engine cannot track
- * DOM removal. You MUST call `cleanup(element)` manually to prevent
- * memory leaks.
- *
- * @param config Configuration options for patches and cleanup safety nets.
- *
- * @example
- * ```typescript
- * import { initAEJ } from '@but212/atom-effect-jquery';
- *
- * initAEJ({
- *   patch: true,
- *   autoCleanup: { root: document.getElementById('app') }
- * });
- * ```
- */
 export function initAEJ(config: AEJConfig = {}): void {
   const { patch = true, autoCleanup = true } = config;
 
@@ -70,12 +50,7 @@ export function initAEJ(config: AEJConfig = {}): void {
 
   // Security: The MutationObserver safety net is the primary defense against memory
   // leaks in long-running Single Page Applications (SPAs).
-  registry.disableAutoCleanup();
-  registry.allowAutoCleanup(autoCleanup !== false);
-  if (autoCleanup !== false) {
-    const root = typeof autoCleanup === 'object' ? autoCleanup.root : document.body;
-    if (root) registry.startAutoCleanup(root);
-  }
+  configureAutoCleanup(autoCleanup);
 }
 
 // Logic: Legacy Auto-Initialization
@@ -87,7 +62,7 @@ $(() => {
 });
 
 export { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
-export { disableAutoCleanup, enableAutoCleanup } from '@/core/registry';
+export { disableAutoCleanup, enableAutoCleanup };
 
 /**
  * Role: Manual Memory Management
@@ -110,9 +85,9 @@ export { disableAutoCleanup, enableAutoCleanup } from '@/core/registry';
  */
 export function cleanup(element: Element | JQuery): void {
   if (element instanceof Element) {
-    registry.cleanupTree(element);
+    cleanupTree(element);
   } else {
-    element.each((_, currentElement) => registry.cleanupTree(currentElement));
+    element.each((_, currentElement) => cleanupTree(currentElement));
   }
 }
 

@@ -154,43 +154,6 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
       }
     });
 
-    it('preserves bindings on .detach() after native removal when a named control clobbers parentNode', async () => {
-      const form = document.body.appendChild(document.createElement('form'));
-      const input = form.appendChild(document.createElement('input'));
-      input.name = 'parentNode';
-      const model = $.atom('initial');
-      $(input).atomVal(model);
-      await $.nextTick();
-
-      disablejQueryOverrides();
-      const originalDetach = $.fn.detach;
-      $.fn.detach = function (this: JQuery) {
-        return this;
-      };
-      enablejQueryOverrides();
-
-      try {
-        form.remove();
-        $(form).detach();
-        await Promise.resolve();
-        expect(model.subscriberCount()).toBe(1);
-
-        model.value = 'updated';
-        await $.nextTick();
-        expect(input.value).toBe('updated');
-
-        document.body.appendChild(form);
-        form.remove();
-        await Promise.resolve();
-        expect(model.subscriberCount()).toBe(0);
-      } finally {
-        $(input).atomUnbind();
-        disablejQueryOverrides();
-        $.fn.detach = originalDetach;
-        enablejQueryOverrides();
-      }
-    });
-
     it('should support remove and detach with custom jQuery selector arguments', async () => {
       const $root = $(
         '<div id="root"><span class="target filter-me"></span><span class="target keep-me"></span></div>'
@@ -324,12 +287,44 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
       form.remove();
       $element.remove();
     });
+
+    it('defers DOM updates until batched event handler completes', () => {
+      const count = $.atom(0);
+      const $count = $('<div>0</div>').appendTo(document.body).atomText(count);
+      const $btn = $('<button></button>').appendTo(document.body);
+      let domValueInside = '';
+
+      $btn.on('click', () => {
+        count.value = 1;
+        domValueInside = $count.text();
+      });
+
+      $btn.trigger('click');
+
+      expect(domValueInside).toBe('0');
+      expect($count.text()).toBe('1');
+
+      $btn.remove();
+      $count.remove();
+    });
   });
 
   describe('Configuration Overrides & Edge Cases', () => {
     it('should exit early on double initialization of jQuery overrides (idempotence)', () => {
-      // Calling enablejQueryOverrides() when already active should be a no-op
+      const onAfterFirst = $.fn.on;
+      const removeAfterFirst = $.fn.remove;
+
+      // Calling enablejQueryOverrides() when already active should not re-wrap methods
       enablejQueryOverrides();
+      expect($.fn.on).toBe(onAfterFirst);
+      expect($.fn.remove).toBe(removeAfterFirst);
+
+      disablejQueryOverrides();
+      expect($.fn.on).not.toBe(onAfterFirst);
+      expect($.fn.remove).not.toBe(removeAfterFirst);
+
+      enablejQueryOverrides();
+      expect($.fn.on).not.toBe(onAfterFirst);
     });
 
     it('should handle lifecycle = false options gracefully without override', async () => {

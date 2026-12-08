@@ -1,10 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import {
-  registerMapEffect,
-  registerReactiveEffect,
-  withBatchCollection,
-} from '@/core/effect-factory';
-import { registry } from '@/core/registry';
+import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
+import * as registry from '@/core/registry';
 import $, { cleanup, disableAutoCleanup, enableAutoCleanup } from '@/index';
 import { castTo, setupDOMCleanup } from '../utils/test-helpers';
 
@@ -37,22 +33,76 @@ describe('Binding Registry', () => {
       expect($element.text()).not.toBe('updated');
     });
 
-    it('should continue cleaning up even if individual disposals fail', () => {
-      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const $element = $('<div>').appendTo(document.body);
-
-      // Register multiple features, one of which throws during cleanup
-      $element.atomText($.atom('test'));
-      $element.atomMount(() => () => {
-        throw new Error('cleanup error');
-      });
-
-      cleanup($element);
-
-      expect(errorSpy).toHaveBeenCalled();
-      expect($element.hasClass('_aes-bound')).toBe(false);
-      errorSpy.mockRestore();
-    });
+    it.each([
+      {
+        label: 'atomMount teardown',
+        setup: ($el: JQuery) => {
+          const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+          $el.atomText($.atom('test'));
+          $el.atomMount(() => () => {
+            throw new Error('cleanup error');
+          });
+          return consoleSpy;
+        },
+        cleanupFn: ($el: JQuery) => cleanup($el),
+        verify: ($el: JQuery, spy: ReturnType<typeof vi.spyOn>) => {
+          expect(spy).toHaveBeenCalled();
+          expect($el.hasClass('_aes-bound')).toBe(false);
+        },
+      },
+      {
+        label: 'registry.onCleanup',
+        setup: ($el: JQuery) => {
+          const debugSpy = vi.spyOn($.debug, 'error').mockImplementation(() => {});
+          $.debug.enabled = true;
+          registry.onCleanup($el[0] as HTMLElement, () => {
+            throw new Error('cleanup failed');
+          });
+          return debugSpy;
+        },
+        cleanupFn: ($el: JQuery) => registry.cleanup($el[0] as HTMLElement),
+        verify: (_$el: JQuery, spy: ReturnType<typeof vi.spyOn>) => {
+          expect(spy).toHaveBeenCalled();
+        },
+      },
+      {
+        label: 'registry.setTeardown',
+        setup: ($el: JQuery) => {
+          const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+          const task = vi.fn();
+          const el = $el[0] as HTMLElement;
+          registry.onCleanup(el, task);
+          registry.setTeardown(el, () => {
+            throw new Error('teardown failed');
+          });
+          return Object.assign(consoleSpy, { task });
+        },
+        cleanupFn: ($el: JQuery) => registry.cleanup($el[0] as HTMLElement),
+        verify: (
+          _$el: JQuery,
+          spy: ReturnType<typeof vi.spyOn> & { task?: ReturnType<typeof vi.fn> }
+        ) => {
+          expect(spy.task).toHaveBeenCalledTimes(1);
+          expect(spy).toHaveBeenCalledWith(
+            expect.stringContaining('[atom-mount] Cleanup error'),
+            expect.any(Error)
+          );
+        },
+      },
+    ])(
+      'isolates and logs errors when $label throws during cleanup',
+      ({ setup, cleanupFn, verify }) => {
+        const $element = $('<div>').appendTo(document.body);
+        const spy = setup($element);
+        try {
+          cleanupFn($element);
+          verify($element, spy);
+        } finally {
+          spy.mockRestore();
+          $element.remove();
+        }
+      }
+    );
 
     it('should support manual cleanup with raw HTMLElement', async () => {
       const element = document.createElement('div');
@@ -66,33 +116,6 @@ describe('Binding Registry', () => {
       stateAtom.value = 'updated';
       await $.nextTick();
       expect(element.textContent).not.toBe('updated');
-    });
-
-    it('should log registry.trackEffect throws', () => {
-      const errorSpy = vi.spyOn($.debug, 'error').mockImplementation(() => {});
-      $.debug.enabled = true;
-      const element = document.createElement('div');
-      const mockEffect = castTo<Parameters<typeof registry.trackEffect>[1]>({
-        dispose: () => {
-          throw new Error('dispose failed');
-        },
-      });
-      registry.trackEffect(element, mockEffect);
-      registry.cleanup(element);
-      expect(errorSpy).toHaveBeenCalled();
-      errorSpy.mockRestore();
-    });
-
-    it('should log registry.onCleanup throws', () => {
-      const errorSpy = vi.spyOn($.debug, 'error').mockImplementation(() => {});
-      $.debug.enabled = true;
-      const element = document.createElement('div');
-      registry.onCleanup(element, () => {
-        throw new Error('cleanup failed');
-      });
-      registry.cleanup(element);
-      expect(errorSpy).toHaveBeenCalled();
-      errorSpy.mockRestore();
     });
 
     it('should correctly support registry.hasBind check', () => {
@@ -189,31 +212,59 @@ describe('Binding Registry', () => {
   });
 
   describe('Auto-Cleanup System (MutationObserver)', () => {
-    it('supports bulk detach and native removal in a form with a field named contains', async () => {
-      const form = document.body.appendChild(document.createElement('form'));
-      form.appendChild(document.createElement('input')).name = 'contains';
-      enableAutoCleanup(form);
+    it('registers a single observer per root idempotently', async () => {
+      $.initAEJ({ autoCleanup: false });
+      const root = appendToBody('<div>')[0] as HTMLElement;
+      enableAutoCleanup(root);
+      enableAutoCleanup(root);
+
+      const source = $.atom('initial');
+      const child = root.appendChild(document.createElement('div'));
+      $(child).atomText(source);
+      expect(source.subscriberCount()).toBe(1);
+
+      child.remove();
+      await vi.waitFor(() => {
+        expect(source.subscriberCount()).toBe(0);
+      });
+    });
+
+    it('releases an observed root when cleaned up manually', async () => {
+      $.initAEJ({ autoCleanup: false });
+      const root = appendToBody('<div>')[0] as HTMLElement;
+      enableAutoCleanup(root);
+      cleanup(root);
+
       const source = $.atom('active');
-      const children = [
-        form.appendChild(document.createElement('span')),
-        form.appendChild(document.createElement('span')),
-      ];
-      const $children = $(children).atomText(source);
+      const child = root.appendChild(document.createElement('span'));
+      $(child).atomText(source);
+      child.remove();
       await Promise.resolve();
 
-      try {
-        $children.detach();
-        await Promise.resolve();
-        expect(children.every((child) => !child.parentNode)).toBe(true);
-        expect(source.subscriberCount()).toBe(2);
+      expect(source.subscriberCount()).toBe(1);
+      $(child).atomUnbind();
+    });
 
-        form.append(...children);
-        for (const child of children) child.remove();
-        await Promise.resolve();
-        expect(source.subscriberCount()).toBe(0);
-      } finally {
-        $children.atomUnbind();
-      }
+    it('should maintain reactivity after DOM reparenting', async () => {
+      const count = $.atom(0);
+      const $parent1 = appendToBody('<div id="parent1">');
+      const $parent2 = appendToBody('<div id="parent2">');
+      const $element = $('<div id="reactive-element">').appendTo($parent1);
+
+      $element.atomText(count);
+
+      await $.nextTick();
+      expect($element.text()).toBe('0');
+      expect($parent1.find('#reactive-element').length).toBe(1);
+
+      $element.appendTo($parent2);
+      await $.nextTick();
+      expect($parent1.find('#reactive-element').length).toBe(0);
+      expect($parent2.find('#reactive-element').length).toBe(1);
+
+      count.value = 1;
+      await $.nextTick();
+      expect($element.text()).toBe('1');
     });
 
     it('observes multiple explicitly enabled roots until disabled', async () => {
@@ -238,7 +289,13 @@ describe('Binding Registry', () => {
       await vi.waitFor(() => expect(source.subscriberCount()).toBe(0));
 
       disableAutoCleanup();
-      for (const root of roots) expect(registry.hasAutoCleanupRoot(root)).toBe(false);
+      const postDisableChild = document.createElement('span');
+      roots[0]?.appendChild(postDisableChild);
+      $(postDisableChild).atomText(source);
+      postDisableChild.remove();
+      await Promise.resolve();
+      expect(source.subscriberCount()).toBe(1);
+      $(postDisableChild).atomUnbind();
     });
 
     it.each(['outside', 'separate root', 'same root', 'a disconnected tree'])(
@@ -537,7 +594,13 @@ describe('Binding Registry', () => {
         ancestor.remove();
         await Promise.resolve();
         expect(source.subscriberCount()).toBe(0);
-        expect(registry.hasAutoCleanupRoot(shadow)).toBe(false);
+
+        const postChild = shadow.appendChild(document.createElement('span'));
+        $(postChild).atomText(source);
+        postChild.remove();
+        await Promise.resolve();
+        expect(source.subscriberCount()).toBe(1);
+        $(postChild).atomUnbind();
       }
     );
 
@@ -921,75 +984,45 @@ describe('Binding Registry', () => {
       }
     });
 
-    it('should track and clean up elements added before body is ready', async () => {
-      $.initAEJ({ autoCleanup: false }); // Reset
-
-      const originalBody = document.body;
-      const bodySpy = vi.spyOn(document, 'body', 'get').mockReturnValue(castTo<HTMLElement>(null));
-
-      // Simulate early binding (e.g. in <head>)
-      const stateAtom = $.atom('v1');
-      const earlyEl = document.createElement('div');
-      $(earlyEl).atomText(stateAtom);
-
-      // Restore body and re-init
-      bodySpy.mockReturnValue(originalBody);
-      $.initAEJ({ autoCleanup: true });
-
-      const $element = $('<span>').appendTo(document.body);
-      await $.nextTick();
-      $element.atomText(stateAtom);
-
-      // Remove and verify cleanup
-      $element[0]?.remove();
-      await vi.waitFor(() => {
-        stateAtom.value = 'v2';
-        return $element.text() !== 'v2';
-      });
-    });
-
-    it('should remove DOMContentLoaded listener after body is ready', async () => {
-      // 1. Reset registry scheduled state
+    it('defers auto-cleanup until body is ready, removes DOMContentLoaded listener, and cleans up removed elements', async () => {
       registry.disableAutoCleanup();
 
       const originalBody = document.body;
       const bodySpy = vi.spyOn(document, 'body', 'get').mockReturnValue(castTo<HTMLElement>(null));
-
-      // 2. Initialize with autoCleanup allowed, but body is null so it won't schedule immediately.
-      $.initAEJ({ autoCleanup: true });
-
       const removeListenerSpy = vi.spyOn(document, 'removeEventListener');
       const addListenerSpy = vi.spyOn(document, 'addEventListener');
 
       try {
-        // Trigger binding before body is ready -> registers DOMContentLoaded listener
-        const atom = $.atom('v1');
+        $.initAEJ({ autoCleanup: true });
+
+        const stateAtom = $.atom('v1');
         const earlyEl = document.createElement('div');
-        $(earlyEl).atomText(atom);
+        $(earlyEl).atomText(stateAtom);
 
         expect(addListenerSpy).toHaveBeenCalledWith('DOMContentLoaded', expect.any(Function));
-
-        // Capture the callback registered to DOMContentLoaded
         const domContentLoadedCallback = addListenerSpy.mock.calls.find(
           (call) => call[0] === 'DOMContentLoaded'
         )?.[1] as (() => void) | undefined;
-
         expect(domContentLoadedCallback).toBeDefined();
 
-        // Now restore body and trigger the callback
         bodySpy.mockReturnValue(originalBody);
+        domContentLoadedCallback?.();
 
-        if (domContentLoadedCallback) {
-          domContentLoadedCallback();
-        }
-
-        // Verify removeEventListener was called to clean it up
         expect(removeListenerSpy).toHaveBeenCalledWith(
           'DOMContentLoaded',
           domContentLoadedCallback
         );
+
+        const $element = $('<span>').appendTo(document.body);
+        $element.atomText(stateAtom);
+        await $.nextTick();
+
+        $element[0]?.remove();
+        await vi.waitFor(() => {
+          stateAtom.value = 'v2';
+          return $element.text() !== 'v2';
+        });
       } finally {
-        // Clean up spies
         bodySpy.mockRestore();
         removeListenerSpy.mockRestore();
         addListenerSpy.mockRestore();
@@ -1044,15 +1077,18 @@ describe('Binding Registry', () => {
       expect($element.text()).toBe('leaked');
     });
 
-    it('should schedule auto-cleanup when binding triggers and document.body is present', () => {
+    it('should schedule auto-cleanup when binding triggers and document.body is present', async () => {
       registry.disableAutoCleanup();
-      expect(registry.isAutoCleanupScheduled()).toBe(false);
 
-      const $element = $('<div>');
+      const $element = $('<div>').appendTo(document.body);
       const atom = $.atom('test');
       $element.atomText(atom);
+      expect(atom.subscriberCount()).toBe(1);
 
-      expect(registry.isAutoCleanupScheduled()).toBe(true);
+      $element[0]?.remove();
+      await vi.waitFor(() => {
+        expect(atom.subscriberCount()).toBe(0);
+      });
     });
 
     it('should clean up shadow DOM hosts that are descendants of the cleaned element', async () => {
@@ -1062,10 +1098,6 @@ describe('Binding Registry', () => {
       if (!hostEl) throw new Error('Host element not found');
       const shadow = hostEl.attachShadow({ mode: 'open' });
       if (!shadow) throw new Error('Shadow root not available');
-
-      // Register shadow DOM host
-      registry.registerShadow(hostEl, shadow);
-      registry.markHost(hostEl);
 
       const $child = $('<span>').appendTo(shadow);
       const atom = $.atom('v1');
@@ -1088,11 +1120,14 @@ describe('Binding Registry', () => {
       if (!shadow) throw new Error('Shadow root not available');
       $.initAEJ({ autoCleanup: { root: shadow } });
 
-      expect(registry.hasAutoCleanupRoot(shadow)).toBe(true);
-
       cleanup($host);
 
-      expect(registry.hasAutoCleanupRoot(shadow)).toBe(false);
+      const source = $.atom('active');
+      const $child = $('<span>').appendTo(shadow).atomText(source);
+      $child[0]?.remove();
+      await Promise.resolve();
+      expect(source.subscriberCount()).toBe(1);
+      $child.atomUnbind();
       $host.remove();
     });
 
@@ -1111,70 +1146,6 @@ describe('Binding Registry', () => {
       registry.cleanup(el);
       expect(order).toEqual(['teardown', 'task-2']);
       expect(registry.hasBind(el)).toBe(false);
-    });
-
-    it('runs cleanup tasks even if setTeardown throws', () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const el = document.body.appendChild(document.createElement('div'));
-      const task = vi.fn();
-
-      registry.onCleanup(el, task);
-      registry.setTeardown(el, () => {
-        throw new Error('teardown failed');
-      });
-
-      try {
-        registry.cleanup(el);
-        expect(task).toHaveBeenCalledTimes(1);
-        expect(consoleSpy).toHaveBeenCalledWith(
-          expect.stringContaining('[atom-mount] Cleanup error'),
-          expect.any(Error)
-        );
-      } finally {
-        consoleSpy.mockRestore();
-      }
-    });
-
-    it('scopes withBatchCollection to the target element so other elements are not hijacked', () => {
-      const target = document.body.appendChild(document.createElement('div'));
-      const other = document.body.appendChild(document.createElement('div'));
-      const source = $.atom('v1');
-      const targetUpdates: string[] = [];
-      const otherUpdates: string[] = [];
-
-      const tasks = withBatchCollection(target, () => {
-        registerReactiveEffect(target, source, (v) => targetUpdates.push(v), 'text');
-        registerReactiveEffect(other, source, (v) => otherUpdates.push(v), 'text');
-      });
-
-      expect(tasks).toHaveLength(1);
-      expect(registry.hasBind(other)).toBe(true);
-      expect(otherUpdates).toEqual(['v1']);
-      expect(targetUpdates).toEqual([]);
-
-      registry.cleanup(other);
-      expect(source.subscriberCount()).toBe(0);
-    });
-
-    it('preserves own __proto__ keys in registerMapEffect resolvedMap', () => {
-      const el = document.body.appendChild(document.createElement('div'));
-      const source = $.atom('safe-val');
-      const protoKey = '__proto__';
-      const map: Record<string, typeof source> = Object.create(null);
-      map[protoKey] = source;
-      let captured: string | undefined;
-
-      registerMapEffect(
-        el,
-        map,
-        (resolved) => {
-          captured = resolved[protoKey];
-        },
-        'attr'
-      );
-
-      expect(captured).toBe('safe-val');
-      registry.cleanup(el);
     });
 
     it.each(['connected', 'already removed natively'])(
@@ -1208,10 +1179,13 @@ describe('Binding Registry', () => {
       svg.appendChild(rect);
       document.body.appendChild(svg);
 
-      const cleanupSpy = vi.spyOn(registry, 'cleanupTree');
+      const source = $.atom('rect');
+      $(rect).atomAttr('data-label', source);
+      expect(source.subscriberCount()).toBe(1);
+
       cleanup(svg as unknown as HTMLElement);
-      expect(cleanupSpy).toHaveBeenCalledWith(svg);
-      cleanupSpy.mockRestore();
+      expect(source.subscriberCount()).toBe(0);
+      expect(registry.hasBind(rect)).toBe(false);
       svg.remove();
     });
 
@@ -1263,16 +1237,73 @@ describe('Binding Registry', () => {
       }
     });
 
+    it.each(['open', 'closed'] as const)(
+      'preserves bindings on native move into a %s shadow root inside a detached observed root until host removal',
+      async (mode) => {
+        $.initAEJ({ autoCleanup: false });
+        const root = document.createElement('section');
+        enableAutoCleanup(root);
+        const host = root.appendChild(document.createElement('div'));
+        const shadow = host.attachShadow({ mode });
+        const child = root.appendChild(document.createElement('span'));
+        const source = $.atom('bound');
+        $(child).atomText(source);
+
+        try {
+          shadow.appendChild(child);
+          await Promise.resolve();
+          expect(source.subscriberCount()).toBe(1);
+
+          source.value = 'updated';
+          await $.nextTick();
+          expect(child.textContent).toBe('updated');
+
+          host.remove();
+          await Promise.resolve();
+          expect(source.subscriberCount()).toBe(0);
+        } finally {
+          $(child).atomUnbind();
+        }
+      }
+    );
+  });
+
+  describe('Form DOM Clobbering', () => {
+    it('supports bulk detach and native removal in a form with a field named contains', async () => {
+      const form = document.body.appendChild(document.createElement('form'));
+      form.appendChild(document.createElement('input')).name = 'contains';
+      enableAutoCleanup(form);
+      const source = $.atom('active');
+      const children = [
+        form.appendChild(document.createElement('span')),
+        form.appendChild(document.createElement('span')),
+      ];
+      const $children = $(children).atomText(source);
+      await Promise.resolve();
+
+      try {
+        $children.detach();
+        await Promise.resolve();
+        expect(children.every((child) => !child.parentNode)).toBe(true);
+        expect(source.subscriberCount()).toBe(2);
+
+        form.append(...children);
+        for (const child of children) child.remove();
+        await Promise.resolve();
+        expect(source.subscriberCount()).toBe(0);
+      } finally {
+        $children.atomUnbind();
+      }
+    });
+
     it('handles forms whose named controls clobber localName, isConnected, and nodeType', async () => {
       const localOnlyForm = document.body.appendChild(document.createElement('form'));
       localOnlyForm.appendChild(document.createElement('input')).name = 'localName';
       const localOnlySource = $.atom('local');
-      registry.trackEffect(
-        localOnlyForm,
-        $.effect(() => {
-          localOnlySource.value;
-        })
-      );
+      const localOnlyFx = $.effect(() => {
+        localOnlySource.value;
+      });
+      registry.onCleanup(localOnlyForm, () => localOnlyFx.dispose());
 
       const form = document.body.appendChild(document.createElement('form'));
       for (const name of ['localName', 'isConnected', 'nodeType']) {
@@ -1281,12 +1312,10 @@ describe('Binding Registry', () => {
       const child = form.appendChild(document.createElement('span'));
       const formSource = $.atom('form');
       const childSource = $.atom('child');
-      registry.trackEffect(
-        form,
-        $.effect(() => {
-          formSource.value;
-        })
-      );
+      const formFx = $.effect(() => {
+        formSource.value;
+      });
+      registry.onCleanup(form, () => formFx.dispose());
       $(child).atomText(childSource);
 
       const manualForm = document.body.appendChild(document.createElement('form'));
@@ -1296,12 +1325,10 @@ describe('Binding Registry', () => {
       const manualChild = manualForm.appendChild(document.createElement('span'));
       const manualFormSource = $.atom('manual-form');
       const manualChildSource = $.atom('manual-child');
-      registry.trackEffect(
-        manualForm,
-        $.effect(() => {
-          manualFormSource.value;
-        })
-      );
+      const manualFormFx = $.effect(() => {
+        manualFormSource.value;
+      });
+      registry.onCleanup(manualForm, () => manualFormFx.dispose());
       $(manualChild).atomText(manualChildSource);
       await $.nextTick();
 
@@ -1382,34 +1409,41 @@ describe('Binding Registry', () => {
       }
     });
 
-    it.each(['open', 'closed'] as const)(
-      'preserves bindings on native move into a %s shadow root inside a detached observed root until host removal',
-      async (mode) => {
-        $.initAEJ({ autoCleanup: false });
-        const root = document.createElement('section');
-        enableAutoCleanup(root);
-        const host = root.appendChild(document.createElement('div'));
-        const shadow = host.attachShadow({ mode });
-        const child = root.appendChild(document.createElement('span'));
-        const source = $.atom('bound');
-        $(child).atomText(source);
+    it('preserves bindings on .detach() after native removal when a named control clobbers parentNode', async () => {
+      const form = document.body.appendChild(document.createElement('form'));
+      const input = form.appendChild(document.createElement('input'));
+      input.name = 'parentNode';
+      const model = $.atom('initial');
+      $(input).atomVal(model);
+      await $.nextTick();
 
-        try {
-          shadow.appendChild(child);
-          await Promise.resolve();
-          expect(source.subscriberCount()).toBe(1);
+      disablejQueryOverrides();
+      const originalDetach = $.fn.detach;
+      $.fn.detach = function (this: JQuery) {
+        return this;
+      };
+      enablejQueryOverrides();
 
-          source.value = 'updated';
-          await $.nextTick();
-          expect(child.textContent).toBe('updated');
+      try {
+        form.remove();
+        $(form).detach();
+        await Promise.resolve();
+        expect(model.subscriberCount()).toBe(1);
 
-          host.remove();
-          await Promise.resolve();
-          expect(source.subscriberCount()).toBe(0);
-        } finally {
-          $(child).atomUnbind();
-        }
+        model.value = 'updated';
+        await $.nextTick();
+        expect(input.value).toBe('updated');
+
+        document.body.appendChild(form);
+        form.remove();
+        await Promise.resolve();
+        expect(model.subscriberCount()).toBe(0);
+      } finally {
+        $(input).atomUnbind();
+        disablejQueryOverrides();
+        $.fn.detach = originalDetach;
+        enablejQueryOverrides();
       }
-    );
+    });
   });
 });

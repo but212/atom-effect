@@ -32,12 +32,9 @@ export type EffectResult = undefined | EffectCleanup | ComponentLifecycle;
 export type EqualFn<T> = (first: T, second: T) => boolean;
 
 /**
- * Logic: Polymorphic Input
- * Supports raw values for static initialization, reactive atoms for state-driven
- * updates, or functional getters for deferred execution of complex logic.
+ * Supports raw values, reactive atoms, or functional getters.
  *
- * When to use:
- * - In component props or binding options where the input source is uncertain.
+ * @public
  */
 export type ReactiveValue<T> = T | ReadonlyAtom<T> | (() => T);
 
@@ -91,18 +88,9 @@ export type CssBindings = Record<string, CssValue>;
  * });
  */
 /** @internal */
-export type UnwrapAsyncReactiveValue<T> =
-  T extends ReadonlyAtom<infer U>
-    ? U extends Promise<infer P>
-      ? P
-      : U
-    : T extends Promise<infer U>
-      ? U
-      : T extends () => infer U
-        ? U extends Promise<infer P>
-          ? P
-          : U
-        : T;
+export type UnwrapAsyncReactiveValue<T> = Awaited<
+  T extends ReadonlyAtom<infer U> ? U : T extends () => infer U ? U : T
+>;
 
 export interface BindingOptions<T = unknown, TText = unknown> {
   /** Binds the element's text content. Can include an optional formatter. */
@@ -178,7 +166,7 @@ export interface ListOptions<T> {
   /** Event handlers bound to individual list items. */
   events?: Record<string, (item: T, index: number, e: JQuery.TriggeredEvent) => void>;
   /** Optional function for custom item equality checks. */
-  isEqual?: (first: T, second: T) => boolean;
+  isEqual?: EqualFn<T>;
 }
 
 /** Options for customizing two-way value bindings. */

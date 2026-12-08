@@ -163,7 +163,7 @@ describe('Macro: Dashboard & Reactive Topology', () => {
                   return () => {};
                 });
             }
-            $container.children().atomUnmount().remove();
+            $container.children().atomUnbind().remove();
           }
         })
       ),

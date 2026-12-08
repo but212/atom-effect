@@ -1,7 +1,7 @@
 import $ from 'jquery';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import '@/index';
-import { registry } from '@/core/registry';
+import * as registry from '@/core/registry';
 
 describe('Atom Mount (Component Lifecycle)', () => {
   beforeEach(() => {
@@ -35,7 +35,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
     expect($element.text()).toBe('v2');
 
     // 3. Unmount
-    $element.atomUnmount();
+    $element.atomUnbind();
     expect(cleanup2).toHaveBeenCalled();
   });
 
@@ -47,7 +47,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
       return { unmount: cleanup };
     });
 
-    $element.atomUnmount();
+    $element.atomUnbind();
     expect(cleanup).toHaveBeenCalledTimes(1);
     $element.remove();
   });
@@ -58,7 +58,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
     const cleanup = vi.fn();
 
     $child.atomMount(() => cleanup);
-    $parent.atomUnmount();
+    $parent.atomUnbind();
 
     expect(cleanup).toHaveBeenCalled();
   });
@@ -101,7 +101,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
     $element.atomMount(() => () => {
       throw new Error('cleanup fail');
     });
-    $element.atomUnmount();
+    $element.atomUnbind();
     expect(spy).toHaveBeenCalledWith(
       expect.stringContaining('[atom-mount] Cleanup error'),
       expect.any(Error)
@@ -132,8 +132,8 @@ describe('Atom Mount (Component Lifecycle)', () => {
     expect(effectCount).toBe(2);
 
     // Idempotency check: multiple unmounts should only run cleanup once
-    $element.atomUnmount();
-    $element.atomUnmount();
+    $element.atomUnbind();
+    $element.atomUnbind();
     expect(cleanup).toHaveBeenCalledTimes(1);
     batchingEffect.dispose();
   });
@@ -144,5 +144,40 @@ describe('Atom Mount (Component Lifecycle)', () => {
 
     $(textNode).atomMount(mountFn);
     expect(mountFn).not.toHaveBeenCalled();
+  });
+
+  it('isolates default props across collections and runs teardown before host bindings dispose', () => {
+    const $items = $('<div class="m"></div><div class="m"></div>').appendTo(document.body);
+    const receivedProps: unknown[] = [];
+    $items.atomMount((_$el, props: Record<string, unknown>) => {
+      receivedProps.push(props);
+      expect(Object.isFrozen(props)).toBe(true);
+    });
+    expect(receivedProps).toHaveLength(2);
+    $items.remove();
+
+    const $host = $('<div>').appendTo(document.body);
+    const order: string[] = [];
+    $host.atomMount(($el) => {
+      $el.atomOn('custom:unmount', () => {
+        order.push('handler');
+      });
+      return () => {
+        order.push('teardown');
+        $el.trigger('custom:unmount');
+      };
+    });
+    $host.atomUnbind();
+    expect(order).toEqual(['teardown', 'handler']);
+    $host.remove();
+  });
+
+  it('supports atomUnmount as an alias for atomUnbind', () => {
+    const $host = $('<div>').appendTo(document.body);
+    const cleanup = vi.fn();
+    $host.atomMount(() => cleanup);
+    $host.atomUnmount();
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    $host.remove();
   });
 });

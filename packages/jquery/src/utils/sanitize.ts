@@ -14,8 +14,8 @@
  * each cycle to prevent state corruption during recursive sanitization (e.g., srcdoc).
  */
 
-import { SYSTEM_SECURITY } from '@/constants';
-import { getLocalName, getNodeType, getParentNode } from '@/utils';
+import { elementProto, getLocalName, getNodeType, getParentNode, nodeProto } from '@/utils';
+import { debug } from '@/utils/debug';
 
 const URL_ATTRIBUTES = new Set([
   'href',
@@ -41,7 +41,7 @@ const URL_ATTRIBUTES = new Set([
   'clip-path',
 ]);
 
-const BLACKLISTED_TAGS = new Set([
+const BLACKLISTED_TAG_LIST = [
   'script',
   'iframe',
   'object',
@@ -56,10 +56,19 @@ const BLACKLISTED_TAGS = new Set([
   'title',
   'isindex',
   'body',
-]);
+] as const;
 
-const BLACKLISTED_TEXT_TAG_REGEX =
-  /<(?:script|iframe|object|embed|base|meta|applet|noscript|form|style|link|title|isindex|body)/i;
+const BLACKLISTED_TAGS: ReadonlySet<string> = new Set(BLACKLISTED_TAG_LIST);
+const BLACKLISTED_TEXT_TAG_REGEX = new RegExp(`<(?:${BLACKLISTED_TAG_LIST.join('|')})`, 'i');
+
+const DANGEROUS_PROPS: ReadonlySet<string> = new Set([
+  'innerHTML',
+  'outerHTML',
+  'srcdoc',
+  '__proto__',
+  'constructor',
+  'prototype',
+]);
 
 /**
  * Map of safe replacements for common HTML entities.
@@ -94,8 +103,6 @@ const CLOBBER_VALUES = new Set([
 /** SVG/SMIL attributes that can be used for XSS via animation. @internal */
 const SENSITIVE_ATTRS = new Set(['attributename', 'from', 'to', 'values']);
 
-const CONTROL_CHARS_PATTERN = '[\\x00-\\x1f\\x7f\\ufffd\\u0000]';
-
 /**
  * Logic: Security Pattern Library
  * Consolidated regex patterns for neutralizing common XSS vectors,
@@ -117,133 +124,151 @@ const REGEX = {
    * Security: Filter Evasion
    * Captures control characters often used to break regex-based filters.
    */
-  CONTROL_CHARS: new RegExp(CONTROL_CHARS_PATTERN, 'g'),
+  CONTROL_CHARS: new RegExp('[\\x00-\\x1f\\x7f\\ufffd\\u0000]', 'g'),
   /** Detects malicious data-URIs with active content types. */
   DATA_URI:
     /data\s*:\s*(?:text\/(?:html|javascript|vbscript|xml)|application\/(?:javascript|xhtml\+xml|xml|x-shockwave-flash)|image\/svg\+xml)/i,
   /** Detects dangerous protocols including obfuscated variations. */
-  PROTOCOL: new RegExp(
-    `(?:^|url\\s*\\(\\s*["']?)\\s*${SYSTEM_SECURITY.DANGEROUS_PROTOCOL_PATTERN}\\s*:`,
-    'i'
-  ),
+  PROTOCOL: /(?:^|url\s*\(\s*["']?)\s*(?:javascript|vbscript)\s*:/i,
   /** Strips CSS comments to prevent bypasses hidden within them. */
   CSS_CLEAN: /\/\*[\s\S]*?\*\//g,
 } as const;
 
-/**
- * @internal
- * Low-level DOM bridge using proto-bound methods to bypass potential DOM Clobbering.
- *
- * Security: Prototype Hardening
- * Uses Function.prototype.call to invoke methods directly from the prototype,
- * preventing attackers from shadowing these methods on the instance.
- */
-const getAccessor = <T extends object>(proto: T | undefined, prop: string) =>
-  proto ? Object.getOwnPropertyDescriptor(proto, prop) : undefined;
+interface NativeDom {
+  docCreateElement: (this: Document, tagName: string) => HTMLElement;
+  docCreateTreeWalker: (this: Document, root: Node, whatToShow: number) => TreeWalker;
+  elAttributesGet: (this: Element) => NamedNodeMap;
+  elInnerHtmlGet: (this: Element) => string;
+  elInnerHtmlSet: (this: Element, html: string) => void;
+  elSetAttribute: (this: Element, name: string, value: string) => void;
+  elRemoveAttribute: (this: Element, name: string) => void;
+  nodeAppendChild: <T extends Node>(this: Node, node: T) => T;
+  nodeFirstChildGet: (this: Node) => Node | null;
+  nodeReplaceChild: <T extends Node>(this: Node, node: Node, child: T) => T;
+  nodeTextContentGet: (this: Node) => string | null;
+  nodeTextContentSet: (this: Node, value: string | null) => void;
+  templateContentGet: (this: HTMLTemplateElement) => DocumentFragment;
+  walkerNextNode: (this: TreeWalker) => Node | null;
+}
 
-const docProto = typeof Document === 'undefined' ? undefined : Document.prototype;
-const elProto = typeof Element === 'undefined' ? undefined : Element.prototype;
-const nodeProto = typeof Node === 'undefined' ? undefined : Node.prototype;
-const templateProto =
-  typeof HTMLTemplateElement === 'undefined' ? undefined : HTMLTemplateElement.prototype;
-const walkerProto = typeof TreeWalker === 'undefined' ? undefined : TreeWalker.prototype;
+const validatedNativeDom: NativeDom | null = (() => {
+  const docProto = typeof Document === 'undefined' ? undefined : Document.prototype;
+  const templateProto =
+    typeof HTMLTemplateElement === 'undefined' ? undefined : HTMLTemplateElement.prototype;
+  const walkerProto = typeof TreeWalker === 'undefined' ? undefined : TreeWalker.prototype;
 
-const docCreateElement = docProto?.createElement;
-const docCreateTreeWalker = docProto?.createTreeWalker;
-const elAttributesGet = getAccessor(elProto, 'attributes')?.get;
-const elInnerHtml = getAccessor(elProto, 'innerHTML');
-const elSetAttribute = elProto?.setAttribute;
-const elRemoveAttribute = elProto?.removeAttribute;
-const nodeAppendChild = nodeProto?.appendChild;
-const nodeFirstChildGet = getAccessor(nodeProto, 'firstChild')?.get;
-const nodeReplaceChild = nodeProto?.replaceChild;
-const nodeTextContent = getAccessor(nodeProto, 'textContent');
-const templateContentGet = getAccessor(templateProto, 'content')?.get;
-const walkerNextNode = walkerProto?.nextNode;
-const hasNativeDom = Boolean(
-  docCreateElement &&
-    docCreateTreeWalker &&
+  const elInnerHtml = elementProto
+    ? Object.getOwnPropertyDescriptor(elementProto, 'innerHTML')
+    : undefined;
+  const nodeTextContent = nodeProto
+    ? Object.getOwnPropertyDescriptor(nodeProto, 'textContent')
+    : undefined;
+  const elAttributesGet = elementProto
+    ? Object.getOwnPropertyDescriptor(elementProto, 'attributes')?.get
+    : undefined;
+  const nodeFirstChildGet = nodeProto
+    ? Object.getOwnPropertyDescriptor(nodeProto, 'firstChild')?.get
+    : undefined;
+  const templateContentGet = templateProto
+    ? Object.getOwnPropertyDescriptor(templateProto, 'content')?.get
+    : undefined;
+
+  if (
+    docProto?.createElement &&
+    docProto.createTreeWalker &&
     elAttributesGet &&
     elInnerHtml?.get &&
-    elInnerHtml?.set &&
-    elSetAttribute &&
-    elRemoveAttribute &&
-    nodeAppendChild &&
+    elInnerHtml.set &&
+    elementProto?.setAttribute &&
+    elementProto.removeAttribute &&
+    nodeProto?.appendChild &&
     nodeFirstChildGet &&
-    nodeReplaceChild &&
+    nodeProto.replaceChild &&
     nodeTextContent?.get &&
-    nodeTextContent?.set &&
+    nodeTextContent.set &&
     templateContentGet &&
-    walkerNextNode
-);
+    walkerProto?.nextNode
+  ) {
+    return {
+      docCreateElement: docProto.createElement,
+      docCreateTreeWalker: docProto.createTreeWalker,
+      elAttributesGet,
+      elInnerHtmlGet: elInnerHtml.get,
+      elInnerHtmlSet: elInnerHtml.set,
+      elSetAttribute: elementProto.setAttribute,
+      elRemoveAttribute: elementProto.removeAttribute,
+      nodeAppendChild: nodeProto.appendChild,
+      nodeFirstChildGet,
+      nodeReplaceChild: nodeProto.replaceChild,
+      nodeTextContentGet: nodeTextContent.get,
+      nodeTextContentSet: nodeTextContent.set,
+      templateContentGet,
+      walkerNextNode: walkerProto.nextNode,
+    };
+  }
+  return null;
+})();
 
-const getAttributes = (element: Element): { name: string; value: string }[] => {
-  const attrs = elAttributesGet?.call(element) as NamedNodeMap | undefined;
-  return attrs ? Array.from(attrs, ({ name, value }) => ({ name, value })) : [];
-};
+function requireNativeDom(): NativeDom {
+  if (!validatedNativeDom) {
+    throw new TypeError('Native DOM operations unavailable for sanitization.');
+  }
+  return validatedNativeDom;
+}
 
-const replaceNode = (oldNode: Node, newNode: Node): boolean => {
-  const parent = getParentNode(oldNode);
-  if (!parent || !nodeReplaceChild) return false;
-  nodeReplaceChild.call(parent, newNode, oldNode);
-  return true;
-};
+const getAttributes = (dom: NativeDom, element: Element): { name: string; value: string }[] =>
+  Array.from(dom.elAttributesGet.call(element), ({ name, value }) => ({ name, value }));
+
+/** Resolves HTML entities to their literal characters. */
+function decodeEntities(textToDecode: string): string {
+  if (!textToDecode.includes('&')) return textToDecode;
+  return textToDecode
+    .replace(REGEX.NUMERIC_ENTITY, (_, hex, decimal) => {
+      const codePoint = hex ? parseInt(hex, 16) : parseInt(decimal, 10);
+      return codePoint >= 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
+    })
+    .replace(REGEX.NAMED_ENTITY, (_, name) => ENTITIES[name.toLowerCase()] ?? '');
+}
 
 /**
- * @internal
- * Logic: Multi-pass Normalization
- * Performs recursive decoding and filtering to expose hidden payloads.
+ * Normalizes a string by decoding entities twice (to catch double-encoding)
+ * and stripping non-printable/control characters.
  */
-const Guard = {
-  /** Resolves HTML entities to their literal characters. */
-  decodeEntities(textToDecode: string): string {
-    if (!textToDecode.includes('&')) return textToDecode;
-    return textToDecode
-      .replace(REGEX.NUMERIC_ENTITY, (_, hex, decimal) => {
-        const codePoint = hex ? parseInt(hex, 16) : parseInt(decimal, 10);
-        return codePoint >= 0 && codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : '';
-      })
-      .replace(REGEX.NAMED_ENTITY, (_, name) => ENTITIES[name.toLowerCase()] ?? '');
-  },
+function normalize(value: string): string {
+  if (typeof value !== 'string') return '';
+  if (!value.includes('&') && !REGEX.CONTROL_CHARS.test(value)) return value;
+  return decodeEntities(decodeEntities(value)).replace(REGEX.CONTROL_CHARS, '');
+}
 
-  /**
-   * Security: Normalization
-   * Normalizes a string by decoding entities twice (to catch double-encoding)
-   * and stripping non-printable/control characters.
-   */
-  normalize(value: string): string {
-    if (typeof value !== 'string') return '';
-    if (!value.includes('&') && !REGEX.CONTROL_CHARS.test(value)) return value;
-    return this.decodeEntities(this.decodeEntities(value)).replace(REGEX.CONTROL_CHARS, '');
-  },
+/** Validates if a URI contains dangerous protocols or data types. */
+function isDangerousUri(value: string): boolean {
+  if (!value.includes(':') && !value.includes('&')) return false;
+  const normalizedUri = normalize(value).replace(/\s+/g, '');
+  return REGEX.PROTOCOL.test(normalizedUri) || REGEX.DATA_URI.test(normalizedUri);
+}
 
-  /** Validates if a URI contains dangerous protocols or data types. */
-  isDangerousUri(value: string): boolean {
-    if (!value.includes(':') && !value.includes('&')) return false;
-    const normalizedUri = this.normalize(value).replace(/\s+/g, '');
-    return REGEX.PROTOCOL.test(normalizedUri) || REGEX.DATA_URI.test(normalizedUri);
-  },
-
-  /**
-   * Security: CSS Filtering
-   * Detects script injection patterns in CSS declarations (e.g., expression, url(javascript)).
-   */
-  isDangerousCss(value: string): boolean {
-    const clean = this.normalize(value).replace(REGEX.CSS_CLEAN, '').toLowerCase();
-    if (
-      clean.includes('javascript:') ||
-      clean.includes('-moz-binding') ||
-      /expression\s*\(/i.test(clean)
-    ) {
-      return true;
-    }
-    const urlMatches = clean.matchAll(/url\s*\(\s*["']?([^"')]*)["']?\s*\)/gi);
-    for (const match of urlMatches) {
-      const url = match[1];
-      if (url && this.isDangerousUri(url)) return true;
-    }
-    return false;
-  },
+/**
+ * Validates if a CSS value contains dangerous patterns (e.g., expression, url(javascript)).
+ *
+ * @param cssValue The CSS property value to check.
+ * @returns True if dangerous patterns are detected.
+ */
+export const isDangerousCssValue = (cssValue: unknown): boolean => {
+  if (typeof cssValue !== 'string') return false;
+  const clean = normalize(cssValue).replace(REGEX.CSS_CLEAN, '').toLowerCase();
+  if (
+    clean.includes('javascript:') ||
+    clean.includes('-moz-binding') ||
+    /expression\s*\(/i.test(clean)
+  ) {
+    return true;
+  }
+  const urlMatches = clean.matchAll(/url\s*\(\s*["']?([^"')]*)["']?\s*\)/gi);
+  for (const match of urlMatches) {
+    const url = match[1];
+    if (url && isDangerousUri(url)) return true;
+  }
+  return false;
 };
 
 /**
@@ -257,19 +282,17 @@ const Guard = {
  * outer sanitization cycles.
  */
 function _sanitize(html: string): string {
-  if (!hasNativeDom) {
-    throw new TypeError('Native DOM operations unavailable for sanitization.');
-  }
-  const parser = docCreateElement?.call(document, 'template') as HTMLTemplateElement;
-  const serializer = docCreateElement?.call(document, 'div') as HTMLDivElement;
-  const content = templateContentGet?.call(parser) as DocumentFragment;
+  const dom = requireNativeDom();
+  const parser = dom.docCreateElement.call(document, 'template') as HTMLTemplateElement;
+  const serializer = dom.docCreateElement.call(document, 'div');
+  const content = dom.templateContentGet.call(parser);
 
-  elInnerHtml?.set?.call(parser, html);
-  walkTree(content);
+  dom.elInnerHtmlSet.call(parser, html);
+  walkTree(dom, content);
 
-  elInnerHtml?.set?.call(serializer, '');
-  nodeAppendChild?.call(serializer, content);
-  return (elInnerHtml?.get?.call(serializer) as string) ?? '';
+  dom.elInnerHtmlSet.call(serializer, '');
+  dom.nodeAppendChild.call(serializer, content);
+  return dom.elInnerHtmlGet.call(serializer) ?? '';
 }
 
 const parseSrcsetPart = (part: string): [url: string, ...metadata: string[]] | null => {
@@ -285,62 +308,42 @@ const parseSrcsetPart = (part: string): [url: string, ...metadata: string[]] | n
  */
 const SPECIAL_ATTRIBUTES: Record<
   string,
-  (element: HTMLElement, name: string, value: string) => void
+  (dom: NativeDom, element: HTMLElement, name: string, value: string) => void
 > = Object.assign(Object.create(null), {
-  style(element: HTMLElement, name: string, value: string) {
+  style(dom: NativeDom, element: HTMLElement, name: string, value: string) {
     const safeStyles = value
       .split(';')
       .map((declaration) => declaration.trim())
-      .filter((declaration) => declaration && !Guard.isDangerousCss(declaration));
-    elSetAttribute?.call(
+      .filter((declaration) => declaration && !isDangerousCssValue(declaration));
+    dom.elSetAttribute.call(
       element,
       name,
       safeStyles.length ? `${safeStyles.join('; ')};` : 'data-unsafe-css:'
     );
   },
-  srcdoc(element: HTMLElement, name: string, value: string) {
-    elSetAttribute?.call(element, name, _sanitize(value));
+  srcdoc(dom: NativeDom, element: HTMLElement, name: string, value: string) {
+    dom.elSetAttribute.call(element, name, _sanitize(value));
   },
-  srcset(element: HTMLElement, name: string, value: string) {
+  srcset(dom: NativeDom, element: HTMLElement, name: string, value: string) {
     const parts = value.split(',').map((part) => {
       const parsed = parseSrcsetPart(part);
       if (!parsed) return part;
       const [url, ...metadata] = parsed;
-      return Guard.isDangerousUri(url)
+      return isDangerousUri(url)
         ? ['data-unsafe-protocol:', ...metadata].join(' ')
-        : [Guard.normalize(url), ...metadata].join(' ');
+        : [normalize(url), ...metadata].join(' ');
     });
-    elSetAttribute?.call(element, name, parts.join(', '));
+    dom.elSetAttribute.call(element, name, parts.join(', '));
   },
 });
-
-/**
- * @internal
- * Predicates to identify dangerous attributes and values.
- */
-const isClobbered = (key: string, lowerCaseValue: string) =>
-  CLOBBER_ATTRS.has(key) && CLOBBER_VALUES.has(lowerCaseValue);
-
-const isSensitiveSvg = (key: string, attributeValue: string) => {
-  if (!SENSITIVE_ATTRS.has(key)) return false;
-  const normalizedVal = attributeValue.trim().toLowerCase();
-  return normalizedVal.startsWith('on') || Guard.isDangerousUri(normalizedVal);
-};
-
-const isDangerousContent = (key: string, value: string, lowerCaseValue: string) =>
-  key.includes('javascript') ||
-  key.includes('expression') ||
-  lowerCaseValue.includes('javascript') ||
-  lowerCaseValue.includes('expression') ||
-  Guard.isDangerousUri(value);
 
 /**
  * @internal
  * Logic: Attribute Scrubbing
  * Iterates through all attributes of an element and applies defense rules.
  */
-function scrubElement(elementToScrub: HTMLElement): void {
-  const attrs = getAttributes(elementToScrub);
+function scrubElement(dom: NativeDom, elementToScrub: HTMLElement): void {
+  const attrs = getAttributes(dom, elementToScrub);
   let detectedEvents: string[] | null = null;
 
   for (const { name, value } of attrs) {
@@ -351,37 +354,44 @@ function scrubElement(elementToScrub: HTMLElement): void {
     if (key.startsWith('on')) {
       if (!detectedEvents) detectedEvents = [];
       detectedEvents.push(name);
-      elRemoveAttribute?.call(elementToScrub, name);
+      dom.elRemoveAttribute.call(elementToScrub, name);
       continue;
     }
 
     // 2. Special attributes (style, srcdoc, srcset)
     const specialHandler = SPECIAL_ATTRIBUTES[key];
     if (specialHandler) {
-      specialHandler(elementToScrub, name, value);
+      specialHandler(dom, elementToScrub, name, value);
       continue;
     }
 
     // 3. Registered URL attributes
     if (URL_ATTRIBUTES.has(key)) {
-      if (Guard.isDangerousUri(value)) {
-        elSetAttribute?.call(elementToScrub, name, 'data-unsafe-protocol:');
+      if (isDangerousUri(value)) {
+        dom.elSetAttribute.call(elementToScrub, name, 'data-unsafe-protocol:');
       }
       continue;
     }
 
     // 4. Security Blocks (DOM Clobbering, SVG Injection, & general dangerous patterns)
-    if (
-      isClobbered(key, lowerCaseValue) ||
-      isSensitiveSvg(key, value) ||
-      isDangerousContent(key, value, lowerCaseValue)
-    ) {
-      elRemoveAttribute?.call(elementToScrub, name);
+    const isClobbered = CLOBBER_ATTRS.has(key) && CLOBBER_VALUES.has(lowerCaseValue);
+    const isSensitiveSvg =
+      SENSITIVE_ATTRS.has(key) &&
+      (lowerCaseValue.trim().startsWith('on') || isDangerousUri(lowerCaseValue.trim()));
+    const isDangerousContent =
+      key.includes('javascript') ||
+      key.includes('expression') ||
+      lowerCaseValue.includes('javascript') ||
+      lowerCaseValue.includes('expression') ||
+      isDangerousUri(value);
+
+    if (isClobbered || isSensitiveSvg || isDangerousContent) {
+      dom.elRemoveAttribute.call(elementToScrub, name);
     }
   }
 
   if (detectedEvents?.length) {
-    elSetAttribute?.call(elementToScrub, 'data-unsafe-attr', detectedEvents.join(','));
+    dom.elSetAttribute.call(elementToScrub, 'data-unsafe-attr', detectedEvents.join(','));
   }
 }
 
@@ -390,13 +400,13 @@ function scrubElement(elementToScrub: HTMLElement): void {
  * Logic: Node Processing
  * Analyzes and transforms a node into its safe representation.
  */
-function processNode(node: Node): Node {
+function processNode(dom: NativeDom, node: Node): Node {
   // 1. Logic: Text Node Sanitization
   // Detects and neutralizes encoded tags hidden within text content to prevent bypasses.
   if (getNodeType(node) === Node.TEXT_NODE) {
-    const content = (nodeTextContent?.get?.call(node) as string | null) ?? '';
-    if (BLACKLISTED_TEXT_TAG_REGEX.test(Guard.normalize(content))) {
-      const span = docCreateElement?.call(document, 'span') as HTMLSpanElement;
+    const content = dom.nodeTextContentGet.call(node) ?? '';
+    if (BLACKLISTED_TEXT_TAG_REGEX.test(normalize(content))) {
+      const span = dom.docCreateElement.call(document, 'span');
       /**
        * Logic: Structural Neutralization
        * Replaces tag delimiters (<, >) with safe brackets ([, ]).
@@ -404,8 +414,11 @@ function processNode(node: Node): Node {
        * without relying on complex HTML entity encoding/decoding cycles,
        * which are subject to browser-specific interpretation quirks.
        */
-      nodeTextContent?.set?.call(span, content.replace(/</g, '[').replace(/>/g, ']'));
-      return replaceNode(node, span) ? span : node;
+      dom.nodeTextContentSet.call(span, content.replace(/</g, '[').replace(/>/g, ']'));
+      const parent = getParentNode(node);
+      if (!parent) return node;
+      dom.nodeReplaceChild.call(parent, span, node);
+      return span;
     }
     return node;
   }
@@ -415,33 +428,33 @@ function processNode(node: Node): Node {
   const element = node as HTMLElement;
   const tag = getLocalName(element);
 
-  scrubElement(element);
+  scrubElement(dom, element);
 
   // 3. Logic: Blacklist Neutralization
   // Replaces forbidden elements with <span> while preserving attributes and children.
   if (BLACKLISTED_TAGS.has(tag)) {
-    const span = docCreateElement?.call(document, 'span') as HTMLSpanElement;
+    const span = dom.docCreateElement.call(document, 'span');
     // Simplified attribute mirroring.
-    for (const attribute of getAttributes(element)) {
-      elSetAttribute?.call(span, attribute.name, attribute.value);
+    for (const attribute of getAttributes(dom, element)) {
+      dom.elSetAttribute.call(span, attribute.name, attribute.value);
     }
-    scrubElement(span);
+    scrubElement(dom, span);
 
     // Security: Recursive Style Protection
-    if (
-      tag === 'style' &&
-      Guard.isDangerousCss((nodeTextContent?.get?.call(element) as string | null) ?? '')
-    ) {
-      nodeTextContent?.set?.call(span, '/* blocked */');
+    if (tag === 'style' && isDangerousCssValue(dom.nodeTextContentGet.call(element) ?? '')) {
+      dom.nodeTextContentSet.call(span, '/* blocked */');
     } else {
-      let child = nodeFirstChildGet?.call(element) as Node | null;
+      let child = dom.nodeFirstChildGet.call(element);
       while (child) {
-        nodeAppendChild?.call(span, child);
-        child = nodeFirstChildGet?.call(element) as Node | null;
+        dom.nodeAppendChild.call(span, child);
+        child = dom.nodeFirstChildGet.call(element);
       }
     }
 
-    return replaceNode(element, span) ? span : element;
+    const parent = getParentNode(element);
+    if (!parent) return element;
+    dom.nodeReplaceChild.call(parent, span, element);
+    return span;
   }
 
   return element;
@@ -451,22 +464,22 @@ function processNode(node: Node): Node {
  * @internal
  * Logic: DOM Tree Traversal using native TreeWalker.
  */
-function walkTree(root: Node): void {
+function walkTree(dom: NativeDom, root: Node): void {
   // Use native TreeWalker for efficient, non-recursive traversal.
-  const walker = docCreateTreeWalker?.call(
+  const walker = dom.docCreateTreeWalker.call(
     document,
     root,
     NodeFilter.SHOW_ELEMENT | NodeFilter.SHOW_TEXT
-  ) as TreeWalker;
+  );
 
   let node: Node | null = root;
   while (node) {
-    const nextNode = (walkerNextNode?.call(walker) as Node | null) ?? null;
-    processNode(node);
+    const nextNode = dom.walkerNextNode.call(walker);
+    processNode(dom, node);
 
     // Template content must be handled separately as they are inert fragments.
     if (getNodeType(node) === Node.ELEMENT_NODE && getLocalName(node as Element) === 'template') {
-      walkTree(templateContentGet?.call(node) as DocumentFragment);
+      walkTree(dom, dom.templateContentGet.call(node as HTMLTemplateElement));
     }
     node = nextNode;
   }
@@ -526,17 +539,76 @@ export const isDangerousUrl = (attr: string, urlValue: string): boolean => {
   if (key === 'srcset') {
     return urlValue.split(',').some((part) => {
       const parsed = parseSrcsetPart(part);
-      return parsed !== null && Guard.isDangerousUri(parsed[0]);
+      return parsed !== null && isDangerousUri(parsed[0]);
     });
   }
-  return (key === 'srcdoc' || URL_ATTRIBUTES.has(key)) && Guard.isDangerousUri(urlValue);
+  return (key === 'srcdoc' || URL_ATTRIBUTES.has(key)) && isDangerousUri(urlValue);
 };
 
 /**
- * Validates if a CSS value contains dangerous patterns.
- *
- * @param cssValue The CSS property value to check.
- * @returns True if dangerous patterns (e.g., expression, javascript) are detected.
+ * Filters unsafe keys (`on*` handlers, `srcdoc`, and dangerous DOM properties)
+ * from a reactive binding map.
+ * @internal
  */
-export const isDangerousCssValue = (cssValue: unknown): boolean =>
-  typeof cssValue === 'string' ? Guard.isDangerousCss(cssValue) : false;
+export function filterSafeBindingMap<T>(
+  map: Record<string, T>,
+  isProperty: boolean
+): Map<string, T> {
+  const safeMap = new Map<string, T>();
+
+  for (const [name, value] of Object.entries(map)) {
+    const lowerCaseName = name.toLowerCase();
+
+    if (lowerCaseName.startsWith('on')) {
+      debug.warn('[atom-binding]', `Blocked handler: "${name}".`);
+      continue;
+    }
+    if (lowerCaseName === 'srcdoc' || (isProperty && DANGEROUS_PROPS.has(name))) {
+      debug.warn('[atom-binding]', `Blocked prop: "${name}".`);
+      continue;
+    }
+
+    safeMap.set(name, value);
+  }
+
+  return safeMap;
+}
+
+/**
+ * Checks whether a reactive attribute or property value violates URL or CSS policies.
+ * @internal
+ */
+export function isUnsafeBindingValue(
+  name: string,
+  value: unknown,
+  caseInsensitiveStyle: boolean
+): boolean {
+  let inspectable: string;
+  if (typeof value === 'string') {
+    inspectable = value;
+  } else if (
+    value === null ||
+    value === undefined ||
+    typeof value === 'boolean' ||
+    typeof value === 'number'
+  ) {
+    return false;
+  } else {
+    try {
+      inspectable = String(value);
+    } catch {
+      return false;
+    }
+  }
+
+  if (isDangerousUrl(name, inspectable)) {
+    debug.warn('[atom-binding]', `Blocked protocol: "${name}".`);
+    return true;
+  }
+  const isStyle = caseInsensitiveStyle ? name.toLowerCase() === 'style' : name === 'style';
+  if (isStyle && isDangerousCssValue(inspectable)) {
+    debug.warn('[atom-binding]', `Blocked prop: "${name}".`);
+    return true;
+  }
+  return false;
+}

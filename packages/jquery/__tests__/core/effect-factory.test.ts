@@ -1,5 +1,10 @@
 import { describe, expect, it, vi } from 'vitest';
-import { registerMapEffect, registerReactiveEffect } from '@/core/effect-factory';
+import {
+  registerMapEffect,
+  registerReactiveEffect,
+  withBatchedEffects,
+} from '@/core/effect-factory';
+import * as registry from '@/core/registry';
 import $ from '@/index';
 import { debug } from '@/utils/debug';
 
@@ -33,6 +38,20 @@ describe('Effect Factory', () => {
    * 2. Asynchronous Operations
    */
   describe('Asynchronous Operations', () => {
+    it('resolves a direct Promise passed to atomText', async () => {
+      const $element = $('<div>');
+      const promise = Promise.resolve('Hello Async');
+
+      $element.atomText(promise);
+
+      expect($element.text()).toBe('');
+
+      await promise;
+      await $.nextTick();
+
+      expect($element.text()).toBe('Hello Async');
+    });
+
     it('verifies Promise resolution and prevents stale instance updates', async () => {
       const element = document.createElement('div');
       const p1 = Promise.resolve('old');
@@ -58,7 +77,12 @@ describe('Effect Factory', () => {
       registerMapEffect(element, { p: p1, s: value }, updater, 'test');
 
       await vi.waitFor(() => {
-        expect(updater).toHaveBeenCalledWith({ p: 'async-value', s: 'sync-value' });
+        expect(updater).toHaveBeenCalledWith(
+          new Map([
+            ['s', 'sync-value'],
+            ['p', 'async-value'],
+          ])
+        );
       });
     });
 
@@ -178,8 +202,8 @@ describe('Effect Factory', () => {
         });
         expect($(el2).hasClass('active')).toBe(false);
       } finally {
-        registry.registry.cleanup(element);
-        registry.registry.cleanup(el2);
+        registry.cleanup(element);
+        registry.cleanup(el2);
       }
     });
 
@@ -210,6 +234,52 @@ describe('Effect Factory', () => {
         $(element).atomUnbind();
         errorSpy.mockRestore();
       }
+    });
+
+    it('collects tasks only inside withBatchedEffects scope', () => {
+      const target = document.body.appendChild(document.createElement('div'));
+      const other = document.body.appendChild(document.createElement('div'));
+      const source = $.atom('v1');
+      const targetUpdates: string[] = [];
+      const otherUpdates: string[] = [];
+
+      withBatchedEffects(target, () => {
+        registerReactiveEffect(target, source, (v) => targetUpdates.push(v), 'text');
+      });
+      registerReactiveEffect(other, source, (v) => otherUpdates.push(v), 'text');
+
+      expect(registry.hasBind(target)).toBe(true);
+      expect(registry.hasBind(other)).toBe(true);
+      expect(targetUpdates).toEqual(['v1']);
+      expect(otherUpdates).toEqual(['v1']);
+
+      registry.cleanup(target);
+      registry.cleanup(other);
+      target.remove();
+      other.remove();
+      expect(source.subscriberCount()).toBe(0);
+    });
+
+    it('preserves own __proto__ keys in registerMapEffect resolvedMap', () => {
+      const el = document.body.appendChild(document.createElement('div'));
+      const source = $.atom('safe-val');
+      const protoKey = '__proto__';
+      const map: Record<string, typeof source> = Object.create(null);
+      map[protoKey] = source;
+      let captured: string | undefined;
+
+      registerMapEffect(
+        el,
+        map,
+        (resolved) => {
+          captured = resolved.get(protoKey);
+        },
+        'attr'
+      );
+
+      expect(captured).toBe('safe-val');
+      registry.cleanup(el);
+      el.remove();
     });
   });
 });

@@ -51,29 +51,24 @@ describe('Chainable Methods', () => {
       expect($element.hasClass('bg-red-500')).toBe(true);
     });
 
-    it('atomCss: supports units and value updates', async () => {
+    it('atomCss: supports units, single-property form, and value updates', async () => {
       const opacity = $.atom(0.5);
       const width = $.atom(100);
+      const singleWidth = $.atom(120);
       const $element = appendToBody('<div>');
+      const $single = appendToBody('<div>');
 
       $element.atomCss({ opacity, width: [width, 'px'] });
+      $single.atomCss('width', singleWidth, 'px');
 
       await $.nextTick();
       expect($element.css('opacity')).toBe('0.5');
       expect($element.css('width')).toBe('100px');
+      expect($single.css('width')).toBe('120px');
 
       width.value = 200;
       await $.nextTick();
       expect($element.css('width')).toBe('200px');
-    });
-
-    it('atomCss: single property with unit option', async () => {
-      const width = $.atom(120);
-      const $element = appendToBody('<div>');
-
-      $element.atomCss('width', width, 'px');
-      await $.nextTick();
-      expect($element.css('width')).toBe('120px');
     });
 
     it('atomAttr: attribute lifecycle and ARIA boolean handling', async () => {
@@ -125,6 +120,27 @@ describe('Chainable Methods', () => {
       await $.nextTick();
       // Should revert to 'flex', not 'block'
       expect($element.css('display')).toBe('flex');
+    });
+
+    it('atomShow/Hide: reveals elements hidden via CSS stylesheet rules', async () => {
+      const style = document.createElement('style');
+      style.textContent = '.aej-test-hidden { display: none; }';
+      document.head.appendChild(style);
+
+      try {
+        const isVisible = $.atom(false);
+        const $element = appendToBody('<div class="aej-test-hidden">Hidden</div>');
+
+        $element.atomShow(isVisible);
+        await $.nextTick();
+        expect($element.css('display')).toBe('none');
+
+        isVisible.value = true;
+        await $.nextTick();
+        expect($element.css('display')).not.toBe('none');
+      } finally {
+        style.remove();
+      }
     });
   });
 
@@ -298,6 +314,11 @@ describe('Chainable Methods', () => {
       text.value = 2;
       await $.nextTick();
       expect($element.text()).toBe('V:2');
+
+      const $singleTuple = appendToBody('<span>');
+      $singleTuple.atomBind({ text: [text] });
+      await $.nextTick();
+      expect($singleTuple.text()).toBe('2');
     });
 
     it('should cover all option tasks in atomBind (html, show, hide, checked, val, on, class, css, prop)', async () => {
@@ -312,7 +333,7 @@ describe('Chainable Methods', () => {
       const id = $.atom('my-id');
 
       const $div = appendToBody('<div>');
-      $div.atomBind({ html });
+      $div.atomBind({ html, css: { color: 'red' } });
 
       const $form = appendToBody('<form><input name="name"><input type="checkbox" id="cb"></form>');
       const $cb = $form.find('#cb');
@@ -330,6 +351,7 @@ describe('Chainable Methods', () => {
 
       await $.nextTick();
       expect($div.html()).toContain('<b>html</b>');
+      expect($div.css('color')).toBe('rgb(255, 0, 0)');
       expect($form.css('display')).not.toBe('none');
       expect($cb.prop('checked')).toBe(true);
       expect($name.val()).toBe('test');
@@ -415,42 +437,28 @@ describe('Chainable Methods', () => {
       }).returns.toBeVoid();
     });
 
-    it('unpacking handles null or undefined as second argument without crashing', async () => {
-      const element = document.createElement('div');
-      const val = $.atom(10);
-      // Passing null to ensure the unpack logic respects the tuple shape.
-      expect(() => {
-        $(element).atomBind({
-          val: [val, null],
-        });
-      }).not.toThrow();
+    it.each([null, undefined] as const)(
+      'unpacking handles %s options on input val binding without crashing and syncs value',
+      async (option) => {
+        const val = $.atom('a');
+        const $input = $('<input>');
 
-      expect(() => {
-        $(element).atomBind({
-          val: [val, undefined],
-        });
-      }).not.toThrow();
-    });
+        expect(() => {
+          $input.atomBind({
+            val: [val, option],
+          });
+        }).not.toThrow();
 
-    it('unpacking handles null options on input val binding without crashing and syncs value', async () => {
-      const val = $.atom('a');
-      const $input = $('<input>');
+        await $.nextTick();
+        expect($input.val()).toBe('a');
 
-      expect(() => {
-        $input.atomBind({
-          val: [val, null],
-        });
-      }).not.toThrow();
+        val.value = 'b';
+        await $.nextTick();
+        expect($input.val()).toBe('b');
 
-      await $.nextTick();
-      expect($input.val()).toBe('a');
-
-      val.value = 'b';
-      await $.nextTick();
-      expect($input.val()).toBe('b');
-
-      $input.atomUnbind();
-    });
+        $input.atomUnbind();
+      }
+    );
 
     it('atomUnbind: recursively stops reactivity for root and descendants', async () => {
       const outer = $.atom('O');
@@ -474,44 +482,69 @@ describe('Chainable Methods', () => {
   });
 
   describe('Safety & Robustness', () => {
-    it('Security: blocks dangerous attributes and properties', async () => {
-      const warnSpy = vi.spyOn(console, 'warn');
-      const $element = $('<div>');
+    it('Security: atomAttr blocks dangerous attributes, srcdoc, style, and srcset', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const $div = appendToBody('<div>');
+      const $iframe = appendToBody('<iframe>');
+      const $img = appendToBody('<img>');
 
-      $element.atomAttr('onclick', $.atom('alert(1)'));
-      $element.atomProp('innerHTML', $.atom('<script>'));
-
-      await $.nextTick();
-      expect($element.attr('onclick')).toBeUndefined();
-      expect($element.html()).toBe('');
-      expect(warnSpy).toHaveBeenCalled();
-    });
-
-    it('Security: blocks srcdoc attribute regardless of case', async () => {
-      const warnSpy = vi.spyOn(console, 'warn');
-      const $iframe = $('<iframe>');
-
+      $div.atomAttr('onclick', $.atom('alert(1)'));
+      $div.atomAttr('style', $.atom('background: url(javascript:alert(1))'));
       $iframe.atomAttr('srcdoc', $.atom('<script>parent.x()</script>'));
       $iframe.atomAttr('SrcDoc', $.atom('<script>parent.x()</script>'));
       $iframe.atomAttr('title', $.atom('ok'));
+      $img.atomAttr('srcset', $.atom('javascript:alert(1) 1x'));
 
       await $.nextTick();
+      expect($div.attr('onclick')).toBeUndefined();
+      expect($div.attr('style')).toBeUndefined();
       expect($iframe.attr('srcdoc')).toBeUndefined();
       expect($iframe.attr('title')).toBe('ok');
-      expect(warnSpy).toHaveBeenCalled();
+      expect($img.attr('srcset')).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(5);
+      warnSpy.mockRestore();
     });
 
-    it('Guards: warns on invalid use cases', () => {
-      const warnSpy = vi.spyOn(console, 'warn');
+    it('Security: atomProp blocks dangerous properties, URLs, srcset, and style', async () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const $div = appendToBody('<div>');
+      const $img = appendToBody('<img>');
+      const $link1 = appendToBody('<a>');
+      const $link2 = appendToBody('<a>');
+
+      $div.atomProp('innerHTML', $.atom('<script>'));
+      $div.atomProp('style', $.atom('background: url(javascript:alert(1))'));
+      $img.atomProp('src', $.atom('javascript:alert(1)'));
+      $img.atomProp('srcset', $.atom('javascript:alert(1) 1x'));
+      $link1.atomProp('href', $.atom(new URL('javascript:alert(1)')));
+      $link2.atomProp('href', $.atom({ toString: () => 'javascript:alert(1)' }));
+
+      await $.nextTick();
+      expect($div.html()).toBe('');
+      expect($div.attr('style')).toBeUndefined();
+      expect(($img[0] as HTMLImageElement | undefined)?.src).toBe('');
+      expect($img.prop('srcset')).toBe('');
+      expect($link1.attr('href')).toBeUndefined();
+      expect($link2.attr('href')).toBeUndefined();
+      expect(warnSpy).toHaveBeenCalledTimes(6);
+      warnSpy.mockRestore();
+    });
+
+    it('Guards & invalid arguments: warns on invalid usage and ignores null maps', () => {
+      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
       const $div = $('<div>');
       const $input = $('<input>');
 
-      // Non-input atomVal
       $div.atomVal($.atom(''));
+      $div.atomChecked($.atom(true));
       // @ts-expect-error
       $input.atomClass('active');
+      // @ts-expect-error
+      $div.atomClass(null);
 
-      expect(warnSpy).toHaveBeenCalledTimes(2);
+      expect(warnSpy).toHaveBeenCalledTimes(4);
+      expect($div).toBeInstanceOf($);
+      warnSpy.mockRestore();
     });
 
     it('Robustness: multi-element sets and static arrays', async () => {
@@ -531,29 +564,6 @@ describe('Chainable Methods', () => {
       expect($els.eq(0).text()).toMatch(/a,?b/);
     });
 
-    it('atomChecked: warns on non-input element', () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const $div = $('<div>');
-      $div.atomChecked($.atom(true));
-      expect(warnSpy).toHaveBeenCalled();
-    });
-
-    it('atomProp: blocks dangerous URL properties', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const $element = $('<img>');
-      $element.atomProp('src', $.atom('javascript:alert(1)'));
-      await $.nextTick();
-      expect(($element[0] as HTMLImageElement | undefined)?.src).toBe('');
-      expect(warnSpy).toHaveBeenCalled();
-    });
-
-    it('resolveArgs: should handle null/falsy map gracefully', () => {
-      const $element = $('<div>');
-      // @ts-expect-error
-      $element.atomClass(null);
-      expect($element).toBeInstanceOf($);
-    });
-
     it('atomBind: flushes effect binders before imperative binders (select html + val, reentrant remove, no cross-element hijack)', async () => {
       // 1. Order: html populates <select> options before val sets selected value
       const selected = $.atom('b');
@@ -564,26 +574,22 @@ describe('Chainable Methods', () => {
       });
       expect($select.val()).toBe('b');
 
-      // 2. Reentrant remove inside val.setup leaves zero zombie effects
+      // 2. Reentrant remove inside val.format leaves zero zombie effects
       const active = $.atom(true);
       const valAtom = $.atom('x');
       const $input = appendToBody('<input>');
-      const previousChange = $.event.special.change;
-      $.event.special.change = {
-        setup() {
-          $input.remove();
-          return false;
-        },
-      };
-      try {
-        $input.atomBind({
-          class: { active },
-          val: [valAtom, { event: 'change' }],
-        });
-      } finally {
-        if (previousChange) $.event.special.change = previousChange;
-        else Reflect.deleteProperty($.event.special, 'change');
-      }
+      $input.atomBind({
+        class: { active },
+        val: [
+          valAtom,
+          {
+            format: (v) => {
+              $input.remove();
+              return String(v);
+            },
+          },
+        ],
+      });
       expect(active.subscriberCount()).toBe(0);
       expect(valAtom.subscriberCount()).toBe(0);
 
@@ -611,42 +617,6 @@ describe('Chainable Methods', () => {
       await $.nextTick();
       expect($other.text()).toBe('hello');
       expect($host.attr('data-x')).toBe('updated');
-    });
-
-    it('Security: atomAttr blocks dangerous style and srcset values', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const $div = appendToBody('<div>');
-      const $img = appendToBody('<img>');
-
-      $div.atomAttr('style', $.atom('background: url(javascript:alert(1))'));
-      $img.atomAttr('srcset', $.atom('javascript:alert(1) 1x'));
-      await $.nextTick();
-
-      expect($div.attr('style')).toBeUndefined();
-      expect($img.attr('srcset')).toBeUndefined();
-      expect(warnSpy).toHaveBeenCalledTimes(2);
-      warnSpy.mockRestore();
-    });
-
-    it('Security: atomProp blocks non-string URL payloads, srcset, and dangerous style', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
-      const $link1 = appendToBody('<a>');
-      const $link2 = appendToBody('<a>');
-      const $img = appendToBody('<img>');
-      const $div = appendToBody('<div>');
-
-      $link1.atomProp('href', $.atom(new URL('javascript:alert(1)')));
-      $link2.atomProp('href', $.atom({ toString: () => 'javascript:alert(1)' }));
-      $img.atomProp('srcset', $.atom('javascript:alert(1) 1x'));
-      $div.atomProp('style', $.atom('background: url(javascript:alert(1))'));
-      await $.nextTick();
-
-      expect($link1.attr('href')).toBeUndefined();
-      expect($link2.attr('href')).toBeUndefined();
-      expect($img.prop('srcset')).toBe('');
-      expect($div.attr('style')).toBeUndefined();
-      expect(warnSpy).toHaveBeenCalledTimes(4);
-      warnSpy.mockRestore();
     });
 
     it('atomProp: preserves sibling properties when a getter-only property is present', async () => {
@@ -684,32 +654,6 @@ describe('Chainable Methods', () => {
       expect($div2.attr('onclick')).toBeUndefined();
       expect($div2.attr('__proto__')).toBe('safe-val');
       warnSpy.mockRestore();
-    });
-
-    it('atomMount: isolates default props across collections and runs teardown before host bindings dispose', () => {
-      // 1. Default props are frozen and cannot leak across elements
-      const $items = appendToBody('<div class="m"></div><div class="m"></div>');
-      const receivedProps: unknown[] = [];
-      $items.atomMount((_$el, props: Record<string, unknown>) => {
-        receivedProps.push(props);
-        expect(Object.isFrozen(props)).toBe(true);
-      });
-      expect(receivedProps).toHaveLength(2);
-
-      // 2. Teardown runs before host bindings (atomOn) are disposed
-      const $host = appendToBody('<div>');
-      const order: string[] = [];
-      $host.atomMount(($el) => {
-        $el.atomOn('custom:unmount', () => {
-          order.push('handler');
-        });
-        return () => {
-          order.push('teardown');
-          $el.trigger('custom:unmount');
-        };
-      });
-      $host.atomUnmount();
-      expect(order).toEqual(['teardown', 'handler']);
     });
   });
 });

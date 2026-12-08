@@ -8,16 +8,25 @@
 
 import { batch } from '@but212/atom-effect';
 import $ from 'jquery';
-import { registry } from '@/core/registry';
+import {
+  cleanupDescendants,
+  cleanupTree,
+  preserveDetached,
+  preserveDuringRemoval,
+  withRemovalBatch,
+} from '@/core/registry';
 import type { PatchOptions } from '@/types';
 import { getParentNode } from '@/utils';
 
-const INTERNAL_HANDLER = Symbol.for('atom-effect-internal');
+/** Calls the original unpatched `$.fn.on`, bypassing event auto-batching. @internal */
+export function rawOn($element: JQuery, ...args: unknown[]): JQuery {
+  return (originals?.on ?? $.fn.on).apply($element, args as Parameters<typeof $.fn.on>);
+}
 
-/** Marks a function as an internal handler to bypass the `$.fn.on` batching wrapper. @internal */
-export const markInternal = (callback: (...args: never[]) => unknown): void => {
-  Object.assign(callback, { [INTERNAL_HANDLER]: true });
-};
+/** Calls the original unpatched `$.fn.off`. @internal */
+export function rawOff($element: JQuery, ...args: unknown[]): JQuery {
+  return (originals?.off ?? $.fn.off).apply($element, args as Parameters<typeof $.fn.off>);
+}
 
 /** Alias for common jQuery event handler types. @internal */
 type EventHandler = JQuery.EventHandlerBase<unknown, JQuery.TriggeredEvent>;
@@ -27,11 +36,6 @@ const handlerMap = new WeakMap<EventHandler, EventHandler>();
 
 /** Internal union type for various jQuery event map values. @internal */
 type JQueryEventHandler = EventHandler | boolean;
-
-/** Extended EventHandler interface to include internal marker. @internal */
-interface InternalHandler extends EventHandler {
-  [INTERNAL_HANDLER]?: boolean;
-}
 
 /** Metadata storing references to native jQuery methods before patching. */
 type OriginalMethods = {
@@ -55,61 +59,45 @@ let originals: OriginalMethods | null = null;
  * @internal
  */
 const wrapHandler = (eventHandler: EventHandler): EventHandler => {
-  if ((eventHandler as InternalHandler)[INTERNAL_HANDLER]) return eventHandler;
-
   const cached = handlerMap.get(eventHandler);
   if (cached) return cached;
 
-  const wrapped = function (this: unknown, ...args: unknown[]) {
+  const wrapped: EventHandler = function (this: unknown, ...args: unknown[]) {
     return batch(() => eventHandler.apply(this, args as Parameters<EventHandler>));
-  } as InternalHandler;
+  };
 
-  wrapped[INTERNAL_HANDLER] = true;
   handlerMap.set(eventHandler, wrapped);
   return wrapped;
 };
 
-/**
- * Normalizes all handlers within a jQuery event map using a processor function.
- * Uses a for-in loop to avoid intermediate entry arrays for speed.
- * @internal
- */
-function processEventMap(
-  map: Record<string, JQueryEventHandler | undefined>,
+function wrapEventMethod<TMethod extends (...args: never[]) => JQuery>(
+  original: TMethod,
   processor: (eventHandler: EventHandler) => EventHandler
-): Record<string, JQueryEventHandler | undefined> {
-  const resultMap: Record<string, JQueryEventHandler | undefined> = {};
-  for (const key in map) {
-    if (Object.hasOwn(map, key)) {
-      const eventHandler = map[key];
-      resultMap[key] = typeof eventHandler === 'function' ? processor(eventHandler) : eventHandler;
-    }
-  }
-  return resultMap;
-}
-
-/**
- * Logic: Argument Interception
- * Processes jQuery method arguments to conditionally wrap or unwrap event
- * handlers based on the provided strategy.
- * @internal
- */
-function patchArguments(args: unknown[], processor: (eventHandler: EventHandler) => EventHandler) {
-  const firstArgument = args[0];
-  if (firstArgument && typeof firstArgument === 'object') {
-    args[0] = processEventMap(
-      firstArgument as Record<string, JQueryEventHandler | undefined>,
-      processor
-    );
-  } else {
-    // Standard jQuery signature: .on( types [, selector ] [, data ], handler )
-    // We scan for function arguments to wrap/unwrap them.
-    for (let i = 1; i < args.length; i++) {
-      if (typeof args[i] === 'function') {
-        args[i] = processor(args[i] as EventHandler);
+): TMethod {
+  return function (this: JQuery, ...args: unknown[]) {
+    const firstArgument = args[0];
+    if (firstArgument && typeof firstArgument === 'object') {
+      const map = firstArgument as Record<string, JQueryEventHandler | undefined>;
+      const resultMap: Record<string, JQueryEventHandler | undefined> = {};
+      for (const key in map) {
+        if (Object.hasOwn(map, key)) {
+          const eventHandler = map[key];
+          resultMap[key] =
+            typeof eventHandler === 'function' ? processor(eventHandler) : eventHandler;
+        }
+      }
+      args[0] = resultMap;
+    } else {
+      // Standard jQuery signature: .on( types [, selector ] [, data ], handler )
+      // We scan for function arguments to wrap/unwrap them.
+      for (let i = 1; i < args.length; i++) {
+        if (typeof args[i] === 'function') {
+          args[i] = processor(args[i] as EventHandler);
+        }
       }
     }
-  }
+    return original.apply(this, args as Parameters<TMethod>);
+  } as unknown as TMethod;
 }
 
 function removeWithLifecycle(
@@ -123,14 +111,14 @@ function removeWithLifecycle(
   for (let i = 0; ; i++) {
     const target = targets[i];
     if (target == null) break;
-    if (!getParentNode(target)) registry.preserveDetached(target, !cleanup);
+    if (!getParentNode(target)) preserveDetached(target, !cleanup);
   }
   if (cleanup && targets[1] != null) {
     // Tear down every target before a disconnected callback can reach a later target.
     for (let i = 0; ; i++) {
       const target = targets[i];
       if (target == null) break;
-      registry.cleanupTree(target);
+      cleanupTree(target);
     }
   }
 
@@ -140,12 +128,12 @@ function removeWithLifecycle(
       const target = targets[i];
       if (target == null) break;
       // A callback may have installed new bindings since the initial pass.
-      if (cleanup) registry.cleanupTree(target);
+      if (cleanup) cleanupTree(target);
       // Keep the item as-is, including nested jQuery collections.
-      registry.preserveDuringRemoval(target, () => original.call($([target])), !cleanup);
+      preserveDuringRemoval(target, () => original.call($([target])), !cleanup);
     }
   };
-  if (targets.length > 1) registry.withRemovalBatch(remove);
+  if (targets.length > 1) withRemovalBatch(remove);
   else remove();
   return collection;
 }
@@ -188,7 +176,7 @@ export function enablejQueryOverrides(options: PatchOptions = {}): void {
     $.fn.empty = function (this: JQuery) {
       for (const element of this) {
         if (element?.hasChildNodes()) {
-          registry.cleanupDescendants(element);
+          cleanupDescendants(element);
         }
       }
       return originalMethods.empty.call(this);
@@ -205,20 +193,12 @@ export function enablejQueryOverrides(options: PatchOptions = {}): void {
   }
 
   if (events) {
-    $.fn.on = function (this: JQuery, ...args: unknown[]) {
-      patchArguments(args, wrapHandler);
-      return originalMethods.on.apply(this, args as Parameters<typeof $.fn.on>);
-    };
-
-    $.fn.one = function (this: JQuery, ...args: unknown[]) {
-      patchArguments(args, wrapHandler);
-      return originalMethods.one.apply(this, args as Parameters<typeof $.fn.one>);
-    };
-
-    $.fn.off = function (this: JQuery, ...args: unknown[]) {
-      patchArguments(args, (eventHandler) => handlerMap.get(eventHandler) ?? eventHandler);
-      return originalMethods.off.apply(this, args as Parameters<typeof $.fn.off>);
-    };
+    $.fn.on = wrapEventMethod(originalMethods.on, wrapHandler);
+    $.fn.one = wrapEventMethod(originalMethods.one, wrapHandler);
+    $.fn.off = wrapEventMethod(
+      originalMethods.off,
+      (eventHandler) => handlerMap.get(eventHandler) ?? eventHandler
+    );
   }
 }
 

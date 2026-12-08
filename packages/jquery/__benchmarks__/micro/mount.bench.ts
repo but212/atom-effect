@@ -51,7 +51,7 @@ describe('Mounting: Component Lifecycle', () => {
             return $element;
           });
           for (let i = 0; i < 100; i++) {
-            elements[i]?.atomUnmount();
+            elements[i]?.atomUnbind();
           }
         })
       ),
@@ -66,7 +66,7 @@ describe('Mounting: Component Lifecycle', () => {
             .find('div')
             .last()
             .atomMount(CounterComponent, { initialCount: 0, label: 'Deep' });
-          $container.atomUnmount();
+          $container.atomUnbind();
         })
       ),
       microBenchOptions

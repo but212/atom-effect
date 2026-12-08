@@ -191,7 +191,7 @@ Onboarding and usage patterns: `packages/jquery/docs/`.
 
 Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `show`, `hide`, `val`, `checked`, `on`:
 
-- **Task-based loop**: Pre-compiles bindings into a task array before iterating the collection, avoiding key enumeration inside the DOM loop.
+- **Batched effect collection**: Collects effect-based bindings (`text`, `html`, `class`, `css`, `attr`, `prop`, `show`, `hide`) into a shared effect per element before applying imperative bindings (`val`, `checked`, `on`).
 - **Monomorphic strategy**: Resolves read/write strategy (e.g. `multipleSelect`) at construction, avoiding feature-detection branches on the reactive path.
 - **Local caching**: Caches the last written DOM value to avoid layout thrashing.
 - **Scoped radio synchronization**: Finds radio peers via scoped `querySelectorAll` on the form or root container (no persistent O(1) `WeakMap` cache).
@@ -223,7 +223,7 @@ Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `sh
 
 #### Components & Lifecycle Hooks
 
-- `.atomMount(component, props?)` — runs in `batch()` + `untracked()`, may return cleanup; `.atomUnmount()` recursively disposes via `registry.cleanupTree()`.
+- `.atomMount(component, props?)` — runs in `batch()` + `untracked()`, may return cleanup; `.atomUnmount()` recursively disposes via `cleanupTree()`.
 - Call `.atomUnmount()` before programmatically removing or replacing a mounted container.
 
 ### 3.3 `atomList` Reconciliation
@@ -263,7 +263,7 @@ Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `sh
 | `.detach()` | `ATTACHED` → `DETACHED` | None | Lifecycle patch preserves bindings without suppressing subsequent native removals. |
 | Native removal | `ATTACHED` → `DESTROYED` | Deferred | Observer runs `cleanupTree()` in a microtask for nodes outside document and observed roots. |
 
-#### `BindingRegistry`
+#### Lifecycle Registry (`registry.ts`)
 
 - **WeakMap storage** (`nodeStates`): Maps DOM elements to active `EffectObject`s; GC reclaims externally removed elements.
 - **Static snapshotting & early exit**: Bound elements carry `_aes-bound` / `_aes-has-shadow`; teardown checks via `getElementsByClassName` (O(1) index) to skip `querySelectorAll` on clean trees.
@@ -323,7 +323,7 @@ Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `sh
 ### 3.6 Effect Orchestration
 
 - **Race protection**: Monotonic `latestId` applies only the most recent Promise resolution.
-- **Disposal tracking**: Pending async resolutions link to `BindingRegistry` and discard after disposal; patched `.detach()` preserves pending updates with the binding.
+- **Disposal tracking**: Pending async resolutions register cleanup hooks with the lifecycle registry and discard after disposal; patched `.detach()` preserves pending updates with the binding.
 - **Execution isolation**: Updaters run in `untracked` to avoid capturing secondary dependencies during DOM writes.
 - **Binding isolation**: Bindings in `atomBind` share one effect, but each source reads and applies independently; a throwing source logs via `debug.error` without blocking sibling bindings.
 

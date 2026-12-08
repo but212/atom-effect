@@ -11,7 +11,6 @@
  */
 
 import { shallowEqual } from '@but212/atom-effect-utils';
-import { SYSTEM_LIST } from '@/constants';
 import type { ListKey, ListKeyFn, ListOptions } from '@/types';
 import { debug } from '@/utils/debug';
 
@@ -84,55 +83,41 @@ export function buildIndices<T>(
   const slots: DiffSlot<T>[] = new Array(itemCount);
   const toRender: DiffSlot<T>[] = [];
 
-  // Logic: PASS 1 — Head Fast-Forward
-  while (startIndex <= oldEndIndex && startIndex <= newEndIndex) {
-    const item = items[startIndex];
-    if (item === undefined) break;
-    const itemKey = getKey(item, startIndex);
-    if (seenKeys.has(itemKey)) break;
-    const previousSnapshot = snapshots[startIndex];
+  const tryMatchUnchanged = (oldIndex: number, newIndex: number): boolean => {
+    const item = items[newIndex];
+    if (item === undefined) return false;
+    const itemKey = getKey(item, newIndex);
+    if (seenKeys.has(itemKey)) return false;
+    const previousSnapshot = snapshots[oldIndex];
     if (
       !previousSnapshot ||
       previousSnapshot.key !== itemKey ||
       !isEqualFunction(previousSnapshot.item, item)
-    )
-      break;
+    ) {
+      return false;
+    }
 
-    slots[startIndex] = {
+    slots[newIndex] = {
       key: itemKey,
       item,
       state: ItemState.Unchanged,
-      oldIndex: startIndex,
-      targetIndex: startIndex,
+      oldIndex,
+      targetIndex: newIndex,
       nodes: previousSnapshot.node,
     };
     seenKeys.add(itemKey);
+    return true;
+  };
+
+  // Logic: PASS 1 — Head Fast-Forward
+  while (startIndex <= oldEndIndex && startIndex <= newEndIndex) {
+    if (!tryMatchUnchanged(startIndex, startIndex)) break;
     startIndex++;
   }
 
   // Logic: PASS 2 — Tail Fast-Forward
   while (oldEndIndex >= startIndex && newEndIndex >= startIndex) {
-    const item = items[newEndIndex];
-    if (item === undefined) break;
-    const itemKey = getKey(item, newEndIndex);
-    if (seenKeys.has(itemKey)) break;
-    const previousSnapshot = snapshots[oldEndIndex];
-    if (
-      !previousSnapshot ||
-      previousSnapshot.key !== itemKey ||
-      !isEqualFunction(previousSnapshot.item, item)
-    )
-      break;
-
-    slots[newEndIndex] = {
-      key: itemKey,
-      item,
-      state: ItemState.Unchanged,
-      oldIndex: oldEndIndex,
-      targetIndex: newEndIndex,
-      nodes: previousSnapshot.node,
-    };
-    seenKeys.add(itemKey);
+    if (!tryMatchUnchanged(oldEndIndex, newEndIndex)) break;
     newEndIndex--;
     oldEndIndex--;
   }
@@ -147,7 +132,7 @@ export function buildIndices<T>(
     // A duplicate renders fresh without claiming the key or a previous snapshot.
     let previousIndex: number | undefined;
     if (seenKeys.has(itemKey)) {
-      debug.warn(SYSTEM_LIST.PREFIX, `Duplicate key "${itemKey}" at index ${i}.`);
+      debug.warn('[atom-list]', `Duplicate key "${itemKey}" at index ${i}.`);
     } else {
       seenKeys.add(itemKey);
       previousIndex = oldIndexMap.get(itemKey);

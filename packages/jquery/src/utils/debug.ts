@@ -13,29 +13,9 @@ import { getSelector } from '@/utils';
 const ATTR_MARKER = 'data-atom-debug';
 const animations = new WeakMap<Element, Animation>();
 
-function resolveInitialState(): boolean {
-  const globalScope = globalThis as typeof globalThis & {
-    __ATOM_DEBUG__?: boolean;
-    process?: { env?: { NODE_ENV?: string } };
-  };
-  if (globalScope.__ATOM_DEBUG__ !== undefined) return !!globalScope.__ATOM_DEBUG__;
-  const env = globalScope.process?.env?.NODE_ENV;
-  return env !== 'production' && env !== undefined;
-}
-
-function injectStyle(): void {
-  if (typeof document === 'undefined' || document.querySelector(`style[${ATTR_MARKER}]`)) return;
-
-  const style = document.createElement('style');
-  style.setAttribute(ATTR_MARKER, '');
-  style.textContent = `[${ATTR_MARKER}]{outline:0px solid transparent}`;
-  document.head.appendChild(style);
-}
-
 function triggerVisualHighlight(element: Element): void {
   if (typeof element.animate !== 'function') return;
 
-  injectStyle();
   animations.get(element)?.cancel();
 
   if (!element.hasAttribute(ATTR_MARKER)) {
@@ -57,7 +37,15 @@ function triggerVisualHighlight(element: Element): void {
   highlightAnimation.onfinish = () => animations.delete(element);
 }
 
-let isEnabled = resolveInitialState();
+let isEnabled = (() => {
+  const globalScope = globalThis as typeof globalThis & {
+    __ATOM_DEBUG__?: boolean;
+    process?: { env?: { NODE_ENV?: string } };
+  };
+  if (globalScope.__ATOM_DEBUG__ !== undefined) return !!globalScope.__ATOM_DEBUG__;
+  const env = globalScope.process?.env?.NODE_ENV;
+  return env !== 'production' && env !== undefined;
+})();
 
 /**
  * Global diagnostic system for inspecting reactive behavior.

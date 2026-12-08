@@ -9,6 +9,7 @@ describe('Input Bindings (Two-way)', () => {
 
   describe('Core Synchronization', () => {
     it('should sync values between Atom and DOM with parse/format/debounce', async () => {
+      vi.useFakeTimers();
       const val = $.atom(10);
       const $element = appendToBody('<input>');
 
@@ -18,14 +19,15 @@ describe('Input Bindings (Two-way)', () => {
         format: (value) => `V:${value}`,
       });
 
-      // Initial sync (awaiting initial effect + potential debounce tick)
-      await new Promise((resolve) => setTimeout(resolve, 40));
+      // Initial sync
+      await $.nextTick();
       expect($element.val()).toBe('V:10');
 
       // DOM -> Atom with debounce
       $element.val('25').trigger('input');
       expect(val.value).toBe(10); // Not yet
-      await new Promise((resolve) => setTimeout(resolve, 30));
+      vi.advanceTimersByTime(20);
+      await $.nextTick();
       expect(val.value).toBe(25);
 
       // Focus stability: don't overwrite user typing if functionally equivalent
@@ -84,25 +86,29 @@ describe('Input Bindings (Two-way)', () => {
       expect(val.value).toBe('typed');
     });
 
-    it('should preserve cursor position and handle selection-restricted types', async () => {
+    it('should preserve cursor position and safely handle selection-restricted input[type="number"]', async () => {
       const val = $.atom('hello');
+      const numVal = $.atom(10);
       const $text = appendToBody('<input type="text">');
       const $num = appendToBody('<input type="number">');
 
       $text.atomVal(val);
-      $num.atomVal($.atom(123));
+      $num.atomVal(numVal);
       await $.nextTick();
+      expect($num.val()).toBe('10');
 
-      // Cursor preservation
+      // Cursor preservation on text input
       $text.trigger('focus');
       ($text[0] as HTMLInputElement).setSelectionRange(2, 2);
-      val.value = 'world'; // Remote update
+      val.value = 'world';
       await $.nextTick();
       expect(($text[0] as HTMLInputElement).selectionStart).toBe(2);
 
-      // Should not throw when accessing selection properties on type="number"
+      // Should not throw or fail synchronization when focused on type="number"
       $num.trigger('focus');
-      await $.nextTick(); // Validation: accessing element.selectionStart on number should be safely handled
+      numVal.value = 20;
+      await $.nextTick();
+      expect($num.val()).toBe('20');
     });
 
     it('should handle boolean and collection bindings (checkbox, select-multiple)', async () => {
@@ -118,17 +124,22 @@ describe('Input Bindings (Two-way)', () => {
 
       // Simulate potential infinite loop via manual trigger in prop setter
       const originalProp = $.fn.prop;
-      $.fn.prop = function (this: HTMLElement, ...args: unknown[]) {
-        const result = (originalProp as (...argsList: unknown[]) => unknown).apply($(this), args);
-        const [name, val] = args;
-        if (name === 'checked' && val !== undefined) $(this).trigger('change');
+      const propSpy = vi.spyOn($.fn, 'prop').mockImplementation(function (
+        this: JQuery,
+        ...args: unknown[]
+      ) {
+        const result = (originalProp as (...argsList: unknown[]) => unknown).apply(this, args);
+        const [name, propVal] = args;
+        if (name === 'checked' && propVal !== undefined) {
+          this.trigger('change');
+        }
         return result;
-      } as typeof $.fn.prop;
+      } as typeof $.fn.prop);
 
       isChecked.value = false;
       await $.nextTick();
       expect($cb.prop('checked')).toBe(false);
-      $.fn.prop = originalProp;
+      propSpy.mockRestore();
 
       // Multiple Select
       const list = $.atom(['A', 'C']);
@@ -152,13 +163,20 @@ describe('Input Bindings (Two-way)', () => {
     it('should register exactly one change event handler for atomChecked', async () => {
       const isChecked = $.atom(false);
       const $cb = appendToBody('<input type="checkbox">');
+      const updates = vi.fn();
+      const effectHandle = $.effect(() => {
+        updates(isChecked.value);
+      });
       $cb.atomChecked(isChecked);
       await $.nextTick();
+      updates.mockClear();
 
-      const events = (
-        $ as unknown as { _data: (elem: unknown, key: string) => Record<string, unknown[]> }
-      )._data($cb[0], 'events');
-      expect(events?.change?.length).toBe(1);
+      $cb.prop('checked', true).trigger('change');
+      await $.nextTick();
+      expect(isChecked.value).toBe(true);
+      expect(updates).toHaveBeenCalledTimes(1);
+
+      effectHandle.dispose();
     });
 
     it('should dispose all effects and remove event listeners on unbind', async () => {
@@ -405,25 +423,6 @@ describe('Input Bindings (Two-way)', () => {
       expect($sel.val()).toEqual(['A']);
     });
 
-    it('should not throw or fail synchronization when focused on input[type="number"] which does not support selection API', async () => {
-      const val = $.atom(10);
-      const $element = appendToBody('<input type="number">');
-
-      $element.atomVal(val);
-      await $.nextTick();
-      expect($element.val()).toBe('10');
-
-      // Focus the element to enter the selection preservation code path
-      $element.trigger('focus');
-
-      // Update value which triggers syncToDom
-      val.value = 20;
-      await $.nextTick();
-
-      // Value should be successfully updated and no errors should be thrown
-      expect($element.val()).toBe('20');
-    });
-
     it('should respect custom options.equal comparator for array elements in select-multiple', async () => {
       interface ItemType {
         id: number;
@@ -476,12 +475,15 @@ describe('Input Bindings (Two-way)', () => {
 
       const originalFnVal = $.fn.val;
       let valCallCount = 0;
-      $.fn.val = function (this: JQuery, ...args: unknown[]) {
+      const valSpy = vi.spyOn($.fn, 'val').mockImplementation(function (
+        this: JQuery,
+        ...args: unknown[]
+      ) {
         if (args.length > 0 && this[0] === $sel[0]) {
           valCallCount++;
         }
         return (originalFnVal as (...args: unknown[]) => unknown).apply(this, args);
-      } as typeof $.fn.val;
+      } as typeof $.fn.val);
 
       // Case 1: Atom updates to a new value
       valCallCount = 0;
@@ -495,7 +497,7 @@ describe('Input Bindings (Two-way)', () => {
       await $.nextTick();
       expect(valCallCount).toBe(0);
 
-      $.fn.val = originalFnVal;
+      valSpy.mockRestore();
     });
   });
 });

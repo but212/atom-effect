@@ -165,14 +165,14 @@ describe('Atom-Effect: Security Specification', () => {
     });
 
     it('should prevent DOM Clobbering via sensitive attribute names', async () => {
-      const payloads = [
-        '<form><input id="attributes"></form>',
-        '<img id="tagName">',
-        '<iframe name="nodeName"></iframe>',
+      const cases: Array<[string, string]> = [
+        ['<form><input id="attributes"></form>', 'id="attributes"'],
+        ['<img id="tagName">', 'id="tagname"'],
+        ['<iframe name="nodeName"></iframe>', 'name="nodename"'],
       ];
-      for (const payload of payloads) {
+      for (const [payload, forbiddenAttr] of cases) {
         const result = (await TestKit.sanitize(payload)).toLowerCase();
-        expect(result).not.toContain('id="attributes"');
+        expect(result).not.toContain(forbiddenAttr);
       }
     });
 
@@ -292,23 +292,16 @@ describe('Atom-Effect: Security Specification', () => {
       expect(result).toContain('style="data-unsafe-css:"');
     });
 
-    it('should neutralize dangerous CSS inside style element', async () => {
-      const payload = '<style>body { background: url(javascript:alert(1)); }</style>';
-      const result = await TestKit.sanitize(payload);
-      expect(result).toContain('<span>/* blocked */</span>');
+    it('should neutralize dangerous CSS inside style element and handle empty style element', async () => {
+      const dangerous = '<style>body { background: url(javascript:alert(1)); }</style>';
+      expect(await TestKit.sanitize(dangerous)).toContain('<span>/* blocked */</span>');
+
+      const empty = '<style></style>';
+      expect(await TestKit.sanitize(empty)).toContain('<span></span>');
     });
 
-    it('should handle empty style element', async () => {
-      const payload = '<style></style>';
-      const result = await TestKit.sanitize(payload);
-      expect(result).toContain('<span></span>');
-    });
-
-    it('should return false for isDangerousCssValue with invalid input', () => {
+    it('should return false for isDangerousCssValue with invalid input or out of range numeric entities', () => {
       expect(isDangerousCssValue(null)).toBe(false);
-    });
-
-    it('should resolve out of range numeric entities to empty string in CSS validation', () => {
       expect(isDangerousCssValue('&#x120000;color:red')).toBe(false);
     });
   });
@@ -328,19 +321,32 @@ describe('Atom-Effect: Security Specification', () => {
       expect(result).toMatch(/\[script\]/);
     });
 
-    it('should maintain srcdoc integrity while neutralizing internal scripts', async () => {
-      const payload = '<iframe srcdoc="&lt;b&gt;test&lt;/b&gt; &quot;quote&quot;"></iframe>';
-      const result = await TestKit.sanitize(payload);
-      expect(result).toContain('srcdoc="');
-      expect(result).toContain('&lt;b&gt;test&lt;/b&gt;');
-      expect(result).toContain('&quot;quote&quot;');
+    it('should maintain srcdoc integrity while recursively sanitizing internal scripts', async () => {
+      const safePayload = '<iframe srcdoc="&lt;b&gt;test&lt;/b&gt; &quot;quote&quot;"></iframe>';
+      const safeResult = await TestKit.sanitize(safePayload);
+      expect(safeResult).toContain('srcdoc="');
+      expect(safeResult).toContain('&lt;b&gt;test&lt;/b&gt;');
+      expect(safeResult).toContain('&quot;quote&quot;');
+
+      const scriptPayload = '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>';
+      const scriptResult = (await TestKit.sanitize(scriptPayload)).toLowerCase();
+      expect(scriptResult).not.toContain('<script');
+      expect(scriptResult).toContain('&lt;span');
     });
 
-    it('should recursively sanitize srcdoc content', async () => {
-      const payload = '<iframe srcdoc="&lt;script&gt;alert(1)&lt;/script&gt;"></iframe>';
-      const result = (await TestKit.sanitize(payload)).toLowerCase();
-      expect(result).not.toContain('<script');
-      expect(result).toContain('&lt;span');
+    it('should preserve comment separators and filter dangerous tags', () => {
+      expect(sanitizeHtml('<div>A</div><!--sep--><span>B</span>')).toContain('<!--sep-->');
+
+      const combined = ['<p>1</p>', '<p>2</p>', '<p>3</p>'].join('<!--sep-->');
+      expect(sanitizeHtml(combined).split('<!--sep-->')).toHaveLength(3);
+
+      const xssPayload =
+        '<div>Safe</div><!--sep--><script>alert(1)</script><!--sep--><span>OK</span>';
+      const fragments = sanitizeHtml(xssPayload).split('<!--sep-->');
+
+      expect(fragments).toHaveLength(3);
+      expect(fragments[1]).not.toContain('script');
+      expect(fragments[2]).toContain('OK');
     });
 
     it('should sanitize dynamic updates via atoms (Reactive Integration)', async () => {
