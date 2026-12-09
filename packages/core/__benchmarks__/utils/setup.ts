@@ -25,15 +25,7 @@ export const REPEATS = 100;
  * - Warmup ensures JIT compilation optimizations
  * - Higher iterations for statistical significance
  */
-const baseOptions: BenchOptions = {};
-
-/**
- * Standard benchmark options for micro-benchmarks
- * - Warmup ensures JIT compilation optimizations
- * - Higher iterations for statistical significance
- */
 export const microBenchOptions: BenchOptions = {
-  ...baseOptions,
   time: 1500, // 1.5 seconds per benchmark
   iterations: 2000, // Minimum 2000 iterations
   warmupTime: 200, // 200ms warmup for JIT optimization
@@ -46,7 +38,6 @@ export const microBenchOptions: BenchOptions = {
  * - Fewer iterations due to higher operation cost
  */
 export const macroBenchOptions: BenchOptions = {
-  ...baseOptions,
   time: 500, // 0.5 seconds per benchmark
   iterations: 25, // Increased from 10 for better reliability
   warmupTime: 100, // 100ms warmup
@@ -59,7 +50,6 @@ export const macroBenchOptions: BenchOptions = {
  * - Fewer iterations to avoid system stress
  */
 export const memoryBenchOptions: BenchOptions = {
-  ...baseOptions,
   time: 1000, // 1 second per benchmark
   iterations: 20, // Minimum 20 iterations
   warmupTime: 200, // 200ms warmup
@@ -74,52 +64,23 @@ export const benchEffectOptions = {
   maxExecutionsPerFlush: Infinity,
 };
 
-// Warmup disabled so JIT hasn't seen the hot path yet
+// Warmup disabled and low iteration budget to limit JIT warming
 export const coldBenchOptions: BenchOptions = {
-  ...baseOptions,
-  time: 2000,
-  iterations: 500,
+  time: 50,
+  iterations: 10,
   warmupTime: 0,
   warmupIterations: 0,
-};
-
-/**
- * Options for single async microtask benchmarks
- */
-export const asyncSingleBenchOptions: BenchOptions = {
-  ...baseOptions,
-  time: 1000,
-  iterations: 500,
-  warmupTime: 100,
-  warmupIterations: 10,
 };
 
 /**
  * Options for parallel async microtask benchmarks
  */
 export const asyncParallelBenchOptions: BenchOptions = {
-  ...baseOptions,
   time: 1500,
   iterations: 100,
   warmupTime: 200,
   warmupIterations: 5,
 };
-
-/**
- * Get current memory usage
- */
-export function getMemoryUsage() {
-  const { heapUsed, heapTotal, external } = process.memoryUsage();
-  return { heapUsed, heapTotal, external };
-}
-
-/**
- * Force garbage collection if available
- * Run Node with --expose-gc flag to enable
- */
-export function forceGC(): void {
-  globalThis.gc?.();
-}
 
 export let sink: unknown;
 
@@ -146,16 +107,8 @@ export interface DataGridRow {
   department: string;
 }
 
-/**
- * Generate todo items for benchmarking
- */
-export function generateTodos(count: number): TodoItem[] {
-  return Array.from({ length: count }, (_, i) => ({
-    id: i + 1,
-    text: `Todo item ${i + 1}`,
-    completed: i % 3 === 0,
-  }));
-}
+export const SIZES = { small: 10, medium: 100, large: 1000 } as const;
+export type SizeKey = keyof typeof SIZES;
 
 /**
  * Generate data grid rows for benchmarking
@@ -171,11 +124,15 @@ export function generateGridData(rows: number): DataGridRow[] {
   }));
 }
 
-export const SIZES = { small: 10, medium: 100, large: 1000 } as const;
-export type SizeKey = keyof typeof SIZES;
-
+/**
+ * Generate todo items for benchmarking
+ */
 export function generateTodosBySizeKey(size: SizeKey): TodoItem[] {
-  return generateTodos(SIZES[size]);
+  return Array.from({ length: SIZES[size] }, (_, i) => ({
+    id: i + 1,
+    text: `Todo item ${i + 1}`,
+    completed: i % 3 === 0,
+  }));
 }
 
 /**

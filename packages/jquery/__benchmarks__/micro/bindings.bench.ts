@@ -138,20 +138,26 @@ describe('Bindings: One-way & Baselines', () => {
 
 describe('Bindings: Two-way & Unified', () => {
   const valueUpdates100 = Array.from({ length: 100 }, (_, i) => `value-${i}`);
+  const valCases = [
+    { name: 'atom → DOM: input value (100 inputs x 100 updates)', markup: '<input type="text">' },
+    { name: 'textarea value (100 textareas x 100 updates)', markup: '<textarea></textarea>' },
+  ];
 
   test('two-way and unified bindings comparison', async ({ bench }) => {
     await bench.compare(
-      bench(
-        'atom → DOM: input value (100 inputs x 100 updates)',
-        withContainer(($container) => {
-          const source = $.atom('initial');
-          for (let i = 0; i < 100; i++) {
-            $('<input type="text">').appendTo($container).atomVal(source);
-          }
-          for (const value of valueUpdates100) {
-            source.value = value;
-          }
-        })
+      ...valCases.map(({ name, markup }) =>
+        bench(
+          name,
+          withContainer(($container) => {
+            const source = $.atom('initial');
+            for (let i = 0; i < 100; i++) {
+              $(markup).appendTo($container).atomVal(source);
+            }
+            for (const value of valueUpdates100) {
+              source.value = value;
+            }
+          })
+        )
       ),
       bench(
         'checkbox toggle (100 elements x 100 toggles)',
@@ -162,18 +168,6 @@ describe('Bindings: Two-way & Unified', () => {
           }
           for (let i = 0; i < 100; i++) {
             checked.value = !checked.value;
-          }
-        })
-      ),
-      bench(
-        'textarea value (100 textareas x 100 updates)',
-        withContainer(($container) => {
-          const source = $.atom('initial');
-          for (let i = 0; i < 100; i++) {
-            $('<textarea></textarea>').appendTo($container).atomVal(source);
-          }
-          for (const value of valueUpdates100) {
-            source.value = value;
           }
         })
       ),
@@ -255,6 +249,21 @@ describe('Bindings: Two-way & Unified', () => {
           }
         })
       ),
+      bench(
+        'Map reactive binding setup (atomClass with 5 keys x 20 elements)',
+        withContainer(($container) => {
+          const classMap = {
+            'cls-a': $.atom(true),
+            'cls-b': $.atom(false),
+            'cls-c': $.atom(true),
+            'cls-d': $.atom(false),
+            'cls-e': $.atom(true),
+          };
+          for (let i = 0; i < 20; i++) {
+            $('<div></div>').appendTo($container).atomClass(classMap);
+          }
+        })
+      ),
       microBenchOptions
     );
   });
@@ -315,37 +324,19 @@ describe('Input Bindings: Event Propagation', () => {
   });
 });
 
-describe('Effect Factory: Binding Initialization', () => {
-  test('map reactive binding setup', async ({ bench }) => {
-    await bench(
-      'Map reactive binding setup (atomClass with 5 keys x 20 elements)',
-      withContainer(($container) => {
-        const classMap = {
-          'cls-a': $.atom(true),
-          'cls-b': $.atom(false),
-          'cls-c': $.atom(true),
-          'cls-d': $.atom(false),
-          'cls-e': $.atom(true),
-        };
-        for (let i = 0; i < 20; i++) {
-          $('<div></div>').appendTo($container).atomClass(classMap);
-        }
-      })
-    ).run(microBenchOptions);
-  });
-
+describe('Effect Factory: Asynchronous Updates', () => {
   test('asynchronous path updates', async ({ bench }) => {
     await bench(
-      'Asynchronous path updates (10 elements x 50 updates)',
+      'Asynchronous path updates (10 elements x 20 async flushes)',
       withContainer(async ($container) => {
         const value = $.atom<string | Promise<string>>('async-value');
         for (let i = 0; i < 10; i++) {
           $('<span></span>').appendTo($container).atomText(value);
         }
-        for (let i = 0; i < 50; i++) {
+        for (let i = 0; i < 20; i++) {
           value.value = Promise.resolve(`async-${i}`);
+          await $.nextTick();
         }
-        await $.nextTick();
       })
     ).run({ ...microBenchOptions, iterations: 50 });
   });

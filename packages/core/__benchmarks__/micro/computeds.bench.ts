@@ -67,12 +67,21 @@ describe('Computeds: Reactive Logic', () => {
     const rawComp9 = () => rawComp8() + 1;
     const chain10RawComp = () => rawComp9() + 1;
 
+    const singleComputed = _computed(() => source.value + 1);
+
     await bench.compare(
       bench(`baseline: raw chained function evaluation (x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
           rawSource.value++;
           _keep(chain10RawComp());
           _keep(chain10RawComp());
+        }
+      }),
+      bench(`recomputation & cache: single level (x${repeats})`, () => {
+        for (let i = 0; i < repeats; i++) {
+          source.value++;
+          _keep(singleComputed.value); // Recompute
+          _keep(singleComputed.value); // Cache hit
         }
       }),
       bench(`recomputation & cache (x${repeats})`, () => {
@@ -82,7 +91,7 @@ describe('Computeds: Reactive Logic', () => {
           _keep(chain10.value); // Cache hit
         }
       }),
-      bench(`lazy evaluation overhead (x${repeats})`, () => {
+      bench(`creation + first evaluation (lazy, x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
           const someAtom = _atom(i);
           const computedInstance = _computed(() => someAtom.value * 2);

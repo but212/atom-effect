@@ -663,21 +663,29 @@ export function cleanup(node: Node): void {
  * Efficiently cleans up reactive bindings within a DOM subtree.
  */
 export function cleanupDescendants(root: Element | DocumentFragment | ShadowRoot): void {
-  // Markers alone cannot rule out descendants while a host marker is pending.
-  if (pendingShadowMarkers.size === 0) {
-    if (getNodeType(root) === 1) {
-      const element = root as Element;
-      const hasBound = element.getElementsByClassName(MARK_BOUND).length > 0;
-      const hasShadow = element.getElementsByClassName(MARK_SHADOW).length > 0;
-      if (!hasBound && !hasShadow) return;
-    } else if (!root.querySelector(`.${MARK_BOUND}, .${MARK_SHADOW}`)) {
+  const isElementRoot = getNodeType(root) === 1;
+  let boundNodes: Element[];
+  let shadowNodes: Element[];
+
+  if (isElementRoot) {
+    const element = root as Element;
+    const boundCol = element.getElementsByClassName(MARK_BOUND);
+    const shadowCol = element.getElementsByClassName(MARK_SHADOW);
+    if (pendingShadowMarkers.size === 0 && boundCol.length === 0 && shadowCol.length === 0) {
       return;
     }
+    boundNodes = boundCol.length > 0 ? Array.from(boundCol) : [];
+    shadowNodes = shadowCol.length > 0 ? Array.from(shadowCol) : [];
+  } else {
+    if (pendingShadowMarkers.size === 0 && !root.querySelector(`.${MARK_BOUND}, .${MARK_SHADOW}`)) {
+      return;
+    }
+    boundNodes = Array.from(root.querySelectorAll(`.${MARK_BOUND}`));
+    shadowNodes = Array.from(root.querySelectorAll(`.${MARK_SHADOW}`));
   }
 
-  const nodes = root.querySelectorAll(`.${MARK_BOUND}`);
-
-  for (const hostElement of nodes) {
+  for (let i = 0; i < boundNodes.length; i++) {
+    const hostElement = boundNodes[i];
     if (hostElement) {
       cleanup(hostElement);
     }
@@ -685,9 +693,9 @@ export function cleanupDescendants(root: Element | DocumentFragment | ShadowRoot
 
   // Instead of a full-tree walk, we jump directly to hosts known to possess
   // managed ShadowRoots to perform recursive cleanup.
-  let shadowHosts: Iterable<Element> = root.querySelectorAll(`.${MARK_SHADOW}`);
+  let shadowHosts: Iterable<Element> = shadowNodes;
   if (pendingShadowMarkers.size > 0) {
-    const hosts = new Set(shadowHosts);
+    const hosts = new Set(shadowNodes);
     for (const host of pendingShadowMarkers) {
       if (host !== root && nodeContains(root, host)) hosts.add(host);
     }

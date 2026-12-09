@@ -8,11 +8,9 @@ import { atom, atomLens, batch, computed, effect } from '../../dist';
 import {
   benchEffectOptions,
   type DataGridRow,
-  forceGC,
   generateGridData,
   generateSearchCorpus,
   generateTodosBySizeKey,
-  getMemoryUsage,
   keep,
   macroBenchOptions,
   memoryBenchOptions,
@@ -26,6 +24,7 @@ const _atom = atom;
 const _computed = computed;
 const _effect = effect;
 const _atomLens = atomLens;
+const _batch = batch;
 const _benchEffectOptions = benchEffectOptions;
 
 // --- Domain Helpers ---
@@ -251,46 +250,9 @@ describe('Data Grid: Targeted Updates', () => {
       macroBenchOptions
     );
   });
-
-  test('select/deselect rows', async ({ bench }) => {
-    await bench('select/deselect rows (Set-based)', () => {
-      const selectedIds = _atom<Set<number>>(new Set());
-      const selectedCount = _computed(() => selectedIds.value.size);
-
-      for (let i = 1; i <= 100; i++) {
-        const newSet = new Set(selectedIds.value);
-        newSet.add(i);
-        selectedIds.value = newSet;
-      }
-      for (let i = 1; i <= 50; i++) {
-        const newSet = new Set(selectedIds.value);
-        newSet.delete(i);
-        selectedIds.value = newSet;
-      }
-      _keep(selectedCount.value);
-    }).run(macroBenchOptions);
-  });
 });
 
-describe('Dependency Graph Patterns', () => {
-  const chainSource = atom(0);
-  let chainSink = computed(() => chainSource.value);
-  for (let i = 1; i < 100; i++) {
-    const previousComputed = chainSink;
-    chainSink = computed(() => previousComputed.value + 1);
-  }
-
-  const diamondSource = atom(1);
-  const diamondLevel1 = Array.from({ length: 10 }, (_, index) =>
-    computed(() => diamondSource.value * (index + 1))
-  );
-  const diamondLevel2 = diamondLevel1.map((previousComputed) =>
-    computed(() => previousComputed.value * 2)
-  );
-  const diamondSink = computed(() =>
-    diamondLevel2.reduce((sum, computedNode) => sum + computedNode.value, 0)
-  );
-
+describe('Complex Graph Architecture', () => {
   const pyramidBase = Array.from({ length: 50 }, (_, index) => atom(index));
   let currentLevel = pyramidBase.map((someAtom) => computed(() => someAtom.value));
   while (currentLevel.length > 1) {
@@ -306,27 +268,6 @@ describe('Dependency Graph Patterns', () => {
   }
   const pyramidApex = currentLevel[0];
 
-  test('dependency graph patterns comparison', async ({ bench }) => {
-    await bench.compare(
-      bench('deep chain (100 levels)', () => {
-        chainSource.value += 1;
-        _keep(chainSink.value);
-      }),
-      bench('diamond pattern (1 → 10 → 10 → 1)', () => {
-        diamondSource.value += 1;
-        _keep(diamondSink.value);
-      }),
-      bench('pyramid pattern (50 levels)', () => {
-        const first = pyramidBase[0];
-        if (first) first.value += 1;
-        if (pyramidApex) _keep(pyramidApex.value);
-      }),
-      macroBenchOptions
-    );
-  });
-});
-
-describe('Complex Graph Architecture', () => {
   const mixedAtoms = Array.from({ length: 100 }, (_, i) => atom(i));
   const mixedComputeds = Array.from({ length: 200 }, (_, i) => {
     const left = mixedAtoms[i % mixedAtoms.length];
@@ -344,6 +285,11 @@ describe('Complex Graph Architecture', () => {
 
   test('complex graph patterns comparison', async ({ bench }) => {
     await bench.compare(
+      bench('pyramid pattern (50 levels)', () => {
+        const first = pyramidBase[0];
+        if (first) first.value += 1;
+        if (pyramidApex) _keep(pyramidApex.value);
+      }),
       bench('mixed dependencies (100 atoms → 200 computeds)', () => {
         const first = mixedAtoms[0];
         if (first) first.value += 1;
@@ -366,43 +312,6 @@ describe('Complex Graph Architecture', () => {
   });
 });
 
-describe('Dynamic Dependency Patterns', () => {
-  const condAtom = atom(true);
-  const condA = atom(1);
-  const condB = atom(2);
-  const condResult = computed(() => (condAtom.value ? condA.value : condB.value));
-
-  const idxAtom = atom(0);
-  const arrValues = Array.from({ length: 10 }, (_, i) => atom(i));
-  const arrSelected = computed(() => arrValues[idxAtom.value]?.value);
-
-  test('dynamic dependency comparison', async ({ bench }) => {
-    await bench.compare(
-      bench(`conditional dependencies (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          condAtom.value = !condAtom.value;
-          _keep(condResult.value);
-          if (condAtom.value) condA.value++;
-          else condB.value++;
-          _keep(condResult.value);
-        }
-      }),
-      bench(`array-based selection (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          idxAtom.value = (idxAtom.value + 1) % 10;
-          _keep(arrSelected.value);
-          const valAtom = arrValues[idxAtom.value];
-          if (valAtom) {
-            valAtom.value++;
-          }
-          _keep(arrSelected.value);
-        }
-      }),
-      macroBenchOptions
-    );
-  });
-});
-
 describe('Large Grid with Lenses (50x50)', () => {
   type Cell = { value: number; color: string };
   const ROWS = 50;
@@ -416,21 +325,23 @@ describe('Large Grid with Lenses (50x50)', () => {
     row.map((_, c) => atomLens(gridAtom, `${r}.${c}`))
   );
 
-  const randomUpdates = Array.from({ length: 10 }, () => ({
-    r: Math.floor(Math.random() * ROWS),
-    c: Math.floor(Math.random() * COLS),
-    value: Math.random(),
+  const randomUpdates = Array.from({ length: 10 }, (_, i) => ({
+    r: (i * 7) % ROWS,
+    c: (i * 13) % COLS,
+    value: i + 1,
   }));
 
   test('grid lens operations comparison', async ({ bench }) => {
     await bench.compare(
       bench('batch update: 10 random cells', () => {
-        for (const update of randomUpdates) {
-          const cell = cellLenses[update.r]?.[update.c];
-          if (cell) {
-            cell.value = { value: Math.random(), color: 'blue' };
+        _batch(() => {
+          for (const update of randomUpdates) {
+            const cell = cellLenses[update.r]?.[update.c];
+            if (cell) {
+              cell.value = { value: update.value, color: 'blue' };
+            }
           }
-        }
+        });
       }),
       bench('bulk update: replace full grid', () => {
         gridAtom.value = gridAtom
@@ -503,14 +414,6 @@ describe('Memory & GC pressure', () => {
         }
         someAtom.dispose();
       }),
-      bench('subscription churn (1K cycles)', () => {
-        const someAtom = _atom(0);
-        for (let i = 0; i < 1000; i++) {
-          const unsubscribeCallback = someAtom.subscribe(() => {});
-          unsubscribeCallback();
-        }
-        someAtom.dispose();
-      }),
       bench('circular reference cleanup (100 cycles)', () => {
         for (let i = 0; i < 100; i++) {
           const firstAtom = _atom<any>({ ref: null });
@@ -519,7 +422,6 @@ describe('Memory & GC pressure', () => {
           firstAtom.dispose();
           secondAtom.dispose();
         }
-        forceGC();
       }),
       memoryBenchOptions
     );
@@ -528,34 +430,20 @@ describe('Memory & GC pressure', () => {
 
 describe('Large State Analysis', () => {
   test('large state comparison', async ({ bench }) => {
-    await bench.compare(
-      bench('10K entity state tree management', () => {
-        const state = _atom(initialLargeState);
+    await bench('10K entity state tree management', () => {
+      const state = _atom(initialLargeState);
 
-        const counts = _computed(() => ({
-          usersCount: state.value.users.length,
-          postsCount: state.value.posts.length,
-          commentsCount: state.value.comments.length,
-        }));
+      const counts = _computed(() => ({
+        usersCount: state.value.users.length,
+        postsCount: state.value.posts.length,
+        commentsCount: state.value.comments.length,
+      }));
 
-        _keep(counts.value);
-        state.value = { ...state.value, users: [...state.value.users, { id: 1000, name: 'New' }] };
-        _keep(counts.value);
-        state.dispose();
-      }),
-      bench('heap monitoring (1000 large atoms)', () => {
-        const before = getMemoryUsage();
-        const atoms = Array.from({ length: 1000 }, (_, i) => _atom(new Array<number>(100).fill(i)));
-        const during = getMemoryUsage();
-        for (const someAtom of atoms) {
-          someAtom.dispose();
-        }
-        forceGC();
-        const after = getMemoryUsage();
-        _keep([before, during, after]);
-      }),
-      memoryBenchOptions
-    );
+      _keep(counts.value);
+      state.value = { ...state.value, users: [...state.value.users, { id: 1000, name: 'New' }] };
+      _keep(counts.value);
+      state.dispose();
+    }).run(memoryBenchOptions);
   });
 });
 
@@ -565,16 +453,19 @@ describe('Efficiency: Batching vs Manual Propagation', () => {
     const formFields = Array.from({ length: 20 }, () => atom('initial'));
     const isFormValid = computed(() => formFields.every((f) => f.value.length > 0));
     let formRuns = 0;
-    const effectInstance = effect(() => {
-      _keep(isFormValid.value);
-      formRuns++;
-    }, benchEffectOptions);
+    const effectInstance = effect(
+      () => {
+        _keep(isFormValid.value);
+        formRuns++;
+      },
+      { ...benchEffectOptions, sync: true }
+    );
 
     try {
       await bench.compare(
         bench('[Batch] form reset (20 fields)', () => {
           const nextVal = formFields[0]?.value === '' ? 'initial' : '';
-          batch(() => {
+          _batch(() => {
             for (const f of formFields) f.value = nextVal;
           });
           _keep(formRuns);
@@ -590,47 +481,19 @@ describe('Efficiency: Batching vs Manual Propagation', () => {
       effectInstance.dispose();
     }
   });
-
-  test('state sync comparison', async ({ bench }) => {
-    // Scenario 2: Large State Sync (100 atoms)
-    const syncAtoms = Array.from({ length: 100 }, () => atom(0));
-    const syncHeavy = computed(() =>
-      syncAtoms.reduce((sum, sourceAtom) => sum + sourceAtom.value, 0)
-    );
-    let syncSink = 0;
-    const effectInstance = effect(() => {
-      syncSink = syncHeavy.value;
-    }, benchEffectOptions);
-
-    try {
-      await bench.compare(
-        bench('[Batch] state sync (100 atoms)', () => {
-          batch(() => {
-            for (const a of syncAtoms) a.value++;
-          });
-          _keep(syncSink);
-        }),
-        bench('[Manual] state sync (100 atoms)', () => {
-          for (const a of syncAtoms) a.value++;
-          _keep(syncSink);
-        }),
-        macroBenchOptions
-      );
-    } finally {
-      effectInstance.dispose();
-    }
-  });
 });
 
 describe('Stability: Component Churn & Memory', () => {
   test('component lifecycle', async ({ bench }) => {
     await bench('heavy component lifecycle (mount → update → unmount)', () => {
       const createComponent = (id: number) => {
-        const state = atom({ id, data: 'initial' });
-        const derived = computed(() => `ID: ${state.value.id} - ${state.value.data.toUpperCase()}`);
-        const stop = effect(() => {
+        const state = _atom({ id, data: 'initial' });
+        const derived = _computed(
+          () => `ID: ${state.value.id} - ${state.value.data.toUpperCase()}`
+        );
+        const stop = _effect(() => {
           _keep(derived.value);
-        }, benchEffectOptions);
+        }, _benchEffectOptions);
         return { state, stop };
       };
 
@@ -668,7 +531,7 @@ describe('Search-as-you-type (1000 items)', () => {
         }),
         bench('[Atom] filter 1000 items (Fresh Computed each time)', () => {
           queryAtom.value = queryAtom.value === '' ? 'item 5' : '';
-          const searchResults = computed(() =>
+          const searchResults = _computed(() =>
             corpus.filter((item) => item.includes(queryAtom.value))
           );
           _keep(searchResults.value.length);

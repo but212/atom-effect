@@ -209,34 +209,50 @@ export function renderItems<T>(
   const renderCount = toRender.length;
   if (renderCount === 0) return;
 
-  const results = toRender.map((entry) => options.render(entry.item, entry.targetIndex));
+  const results: unknown[] = new Array(renderCount);
+  let hasStrings = false;
+  for (let i = 0; i < renderCount; i++) {
+    const entry = toRender[i];
+    if (!entry) continue;
+    const res = options.render(entry.item, entry.targetIndex);
+    results[i] = res;
+    if (!hasStrings && typeof res === 'string') hasStrings = true;
+  }
 
-  const hasStrings = results.some((result) => typeof result === 'string');
-  const sanitized = hasStrings
-    ? results.map((result, i) => {
+  let allStrings = true;
+  let allInjected = true;
+  const sanitized: unknown[] = hasStrings ? new Array(renderCount) : results;
+  if (hasStrings) {
+    for (let i = 0; i < renderCount; i++) {
+      const result = results[i];
+      if (typeof result === 'string') {
+        const sanitizedResult = sanitizeHtml(result);
         const slot = toRender[i];
-        const sanitizedResult = typeof result === 'string' ? sanitizeHtml(result) : result;
-        if (typeof sanitizedResult === 'string' && slot) {
-          return injectKeyToHtml(sanitizedResult, String(slot.key));
+        if (slot) {
+          const injected = injectKeyToHtml(sanitizedResult, String(slot.key));
+          if (injected === sanitizedResult) allInjected = false;
+          sanitized[i] = injected;
+        } else {
+          sanitized[i] = sanitizedResult;
+          allInjected = false;
         }
-        return sanitizedResult;
-      })
-    : results;
+      } else {
+        allStrings = false;
+        sanitized[i] = result;
+      }
+    }
+  } else {
+    allStrings = false;
+  }
 
-  if (isInitial && sanitized.every((element) => typeof element === 'string') && !options.events) {
-    const allNodes = $.parseHTML(sanitized.join(''));
-    if (
-      allNodes &&
-      allNodes.length === renderCount &&
-      allNodes.every(
-        (node, i) =>
-          node.nodeType === 1 &&
-          (node as Element).getAttribute('data-atom-key') === String(toRender[i]?.key)
-      )
-    ) {
+  if (isInitial && allStrings && allInjected && !options.events) {
+    const template = document.createElement('template');
+    template.innerHTML = (sanitized as string[]).join('');
+    const children = template.content.children;
+    if (children.length === renderCount && template.content.childNodes.length === renderCount) {
       for (let i = 0; i < renderCount; i++) {
         const slot = toRender[i];
-        const node = allNodes[i];
+        const node = children[i];
         if (slot && node) slot.nodes = [node];
       }
       return;

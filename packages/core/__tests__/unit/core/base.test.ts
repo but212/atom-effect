@@ -158,6 +158,29 @@ describe('BaseEngine (base.ts)', () => {
           nodeNotifySubscribers(mockNode, undefined, undefined);
         }).not.toThrow();
       });
+
+      it('does not invoke subscribers added during notification when >4 subscribers exist', () => {
+        const source = atom(0, { sync: true });
+        const lateSubscriber = vi.fn();
+        let added = false;
+
+        source.subscribe(() => {
+          if (!added) {
+            added = true;
+            source.subscribe(lateSubscriber);
+          }
+        });
+        for (let i = 0; i < 4; i++) {
+          source.subscribe(() => {});
+        }
+
+        source.value = 1;
+        expect(lateSubscriber).not.toHaveBeenCalled();
+
+        source.value = 2;
+        expect(lateSubscriber).toHaveBeenCalledTimes(1);
+        expect(lateSubscriber).toHaveBeenCalledWith(2, 1);
+      });
     });
 
     describe('Error Handling Timing', () => {

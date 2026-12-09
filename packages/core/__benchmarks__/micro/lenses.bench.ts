@@ -22,24 +22,26 @@ describe('Lenses: Structural Access', () => {
     let computedUnsubscribe: () => void;
 
     const readCases = [
-      { name: 'baseline: raw nested object read', read: () => plainSource.a.b.c },
-      { name: 'read: lens', read: () => lens.value },
-      { name: 'read: computed active', read: () => computedInstance.value },
-      { name: 'read: direct object access', read: () => source.value.a.b.c },
+      { name: 'baseline: raw nested object read', read: () => plainSource.a.b.c, active: false },
+      { name: 'read: lens', read: () => lens.value, active: false },
+      { name: 'read: computed active', read: () => computedInstance.value, active: true },
+      { name: 'read: direct object access', read: () => source.value.a.b.c, active: false },
     ];
 
     await bench.compare(
-      ...readCases.map(({ name, read }) =>
+      ...readCases.map(({ name, read, active }) =>
         bench(
           `${name} (x${repeats})`,
-          {
-            beforeAll: () => {
-              computedUnsubscribe = computedInstance.subscribe(() => {});
-            },
-            afterAll: () => {
-              computedUnsubscribe();
-            },
-          },
+          active
+            ? {
+                beforeAll: () => {
+                  computedUnsubscribe = computedInstance.subscribe(() => {});
+                },
+                afterAll: () => {
+                  computedUnsubscribe();
+                },
+              }
+            : {},
           () => {
             for (let i = 0; i < repeats; i++) _keep(read());
           }

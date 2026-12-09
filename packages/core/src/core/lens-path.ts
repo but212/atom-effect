@@ -115,6 +115,18 @@ export type PathValue<T, P extends string> =
             : never;
 
 /**
+ * Returns true if any segment in `parts` is a forbidden prototype-pollution key.
+ * @internal
+ */
+export function hasForbiddenPathKey(parts: readonly string[]): boolean {
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part !== undefined && FORBIDDEN_KEYS.has(part)) return true;
+  }
+  return false;
+}
+
+/**
  * Security: Prototype Pollution Guard
  * Blacklists keys that could be exploited to modify object prototypes.
  */
@@ -129,20 +141,24 @@ const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 type CloneContainer = Record<string, unknown> | unknown[] | Map<string, unknown>;
 
 function cloneAndSet(container: CloneContainer, key: string, value: unknown): object {
+  const objectPrototype = Object.getPrototypeOf(container);
+  if (objectPrototype === Object.prototype) {
+    const clone = { ...container } as Record<string, unknown>;
+    clone[key] = value;
+    return clone;
+  }
   if (Array.isArray(container)) {
-    const clonedArray = [...container];
-    Reflect.set(clonedArray, key, value);
+    const clonedArray = container.slice();
+    (clonedArray as unknown as Record<string, unknown>)[key] = value;
     return clonedArray;
   }
   if (container instanceof Map) {
     return new Map(container).set(key, value);
   }
-  const objectPrototype = Object.getPrototypeOf(container);
-  if (objectPrototype === Object.prototype) {
-    return { ...container, [key]: value };
-  }
   if (objectPrototype === null) {
-    return Object.assign(Object.create(null), container, { [key]: value });
+    const clone = Object.assign(Object.create(null), container) as Record<string, unknown>;
+    clone[key] = value;
+    return clone;
   }
   const cloneMethod = Reflect.get(container, LENS_CLONE);
   let clonedObject: Record<string, unknown>;
@@ -165,6 +181,41 @@ function cloneAndSet(container: CloneContainer, key: string, value: unknown): ob
 }
 
 /**
+ * Logic: Immutable Deep Update (fast iterative path for pre-validated keys)
+ * @internal
+ */
+export function setDeepValueTrusted(
+  targetObject: unknown,
+  keys: readonly string[],
+  value: unknown
+  // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic value
+): any {
+  const len = keys.length;
+  if (len === 0) return value;
+  if (targetObject == null || typeof targetObject !== 'object') return targetObject;
+
+  // Iterative descent to check equality before allocating any clones
+  const containers: unknown[] = new Array(len);
+  let curr: unknown = targetObject;
+  for (let i = 0; i < len; i++) {
+    if (curr == null || typeof curr !== 'object') return targetObject;
+    const k = keys[i];
+    if (k === undefined) return targetObject;
+    containers[i] = curr;
+    curr = curr instanceof Map ? curr.get(k) : (curr as Record<string, unknown>)[k];
+  }
+
+  if (Object.is(curr, value)) return targetObject;
+
+  let nextVal: unknown = value;
+  for (let i = len - 1; i >= 0; i--) {
+    const k = keys[i] as string;
+    nextVal = cloneAndSet(containers[i] as CloneContainer, k, nextVal);
+  }
+  return nextVal;
+}
+
+/**
  * Logic: Immutable Deep Update
  * @internal
  */
@@ -175,36 +226,21 @@ export function setDeepValue(
   value: unknown
   // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic value
 ): any {
-  if (index === keys.length) return value;
-  const key = keys[index];
-  if (
-    key === undefined ||
-    targetObject == null ||
-    typeof targetObject !== 'object' ||
-    FORBIDDEN_KEYS.has(key)
-  )
-    return targetObject;
-
-  const previousValue =
-    targetObject instanceof Map
-      ? targetObject.get(key)
-      : (targetObject as Record<string, unknown>)[key];
-  const newValue = setDeepValue(previousValue, keys, index + 1, value);
-
-  return Object.is(previousValue, newValue)
-    ? targetObject
-    : cloneAndSet(targetObject as CloneContainer, key, newValue);
+  const slice = index === 0 ? keys : keys.slice(index);
+  if (hasForbiddenPathKey(slice)) return targetObject;
+  return setDeepValueTrusted(targetObject, slice, value);
 }
 
 /**
- * Logic: Deep Read
+ * Logic: Deep Read (fast path for pre-validated keys)
  * @internal
  */
 // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic path value
-export function getPathValue(sourceObject: unknown, parts: string[]): any {
+export function getPathValueTrusted(sourceObject: unknown, parts: readonly string[]): any {
   let resolvedValue = sourceObject;
-  for (const part of parts) {
-    if (resolvedValue == null || FORBIDDEN_KEYS.has(part)) return undefined;
+  for (let i = 0; i < parts.length; i++) {
+    if (resolvedValue == null) return undefined;
+    const part = parts[i] as string;
     resolvedValue =
       resolvedValue instanceof Map
         ? resolvedValue.get(part)
@@ -213,4 +249,14 @@ export function getPathValue(sourceObject: unknown, parts: string[]): any {
           : Object(resolvedValue)[part as keyof object];
   }
   return resolvedValue;
+}
+
+/**
+ * Logic: Deep Read
+ * @internal
+ */
+// biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic path value
+export function getPathValue(sourceObject: unknown, parts: string[]): any {
+  if (hasForbiddenPathKey(parts)) return undefined;
+  return getPathValueTrusted(sourceObject, parts);
 }

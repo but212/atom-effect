@@ -27,38 +27,37 @@ describe('Cold Start: First Evaluation', () => {
     await bench.compare(
       bench(`[Vanilla] object allocation (baseline) (x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
-          _keep({ value: Math.random() });
+          _keep({ value: i });
         }
       }),
       bench(`[Atom] creation + first .value read (x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
-          const someAtom = _atom(Math.random());
+          const someAtom = _atom(i);
           _keep(someAtom.value);
         }
       }),
       bench(`[Vanilla] function call (computed baseline) (x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
-          const randomValue = Math.random();
-          _keep(((value: number) => value * 2)(randomValue));
+          _keep(((value: number) => value * 2)(i));
         }
       }),
       bench(`[Atom] lazy computed creation + first eval (x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
-          const someAtom = _atom(Math.random());
+          const someAtom = _atom(i);
           const computedInstance = _computed(() => someAtom.value * 2, { lazy: true });
           _keep(computedInstance.value);
         }
       }),
       bench(`[Atom] eager computed creation + first eval (x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
-          const someAtom = _atom(Math.random());
-          const computedInstance = _computed(() => someAtom.value * 2);
+          const someAtom = _atom(i);
+          const computedInstance = _computed(() => someAtom.value * 2, { lazy: false });
           _keep(computedInstance.value);
         }
       }),
       bench(`[Atom] effect creation + first run + dispose (x${repeats})`, () => {
         for (let i = 0; i < repeats; i++) {
-          const someAtom = _atom(Math.random());
+          const someAtom = _atom(i);
           const effectInstance = _effect(() => _keep(someAtom.value), _benchEffectOptions);
           effectInstance.dispose();
         }
@@ -82,13 +81,13 @@ describe('Steady State: Repeated Operations', () => {
         bench(`[Vanilla] variable write + read (x${repeats})`, () => {
           for (let i = 0; i < repeats; i++) {
             let x = 0;
-            x = Math.random() * 2;
+            x = i * 2;
             _keep(x);
           }
         }),
         bench(`[Atom] atom write + computed propagation (x${repeats})`, () => {
           for (let i = 0; i < repeats; i++) {
-            warmAtom.value = Math.random();
+            warmAtom.value = i;
             _keep(warmComputed.value);
             _keep(warmSink);
           }
@@ -111,17 +110,7 @@ describe('Steady State: Repeated Operations', () => {
   });
 });
 
-describe('Cold vs Warm: Computed Cache', () => {
-  test('cold computed cache', async ({ bench }) => {
-    await bench(`[Cold] new computed each iteration (x${repeats})`, () => {
-      for (let i = 0; i < repeats; i++) {
-        const source = _atom(0);
-        const computedInstance = _computed(() => source.value * 3);
-        _keep(computedInstance.value);
-      }
-    }).run(coldBenchOptions);
-  });
-
+describe('Warm Cache: Computed & Effect', () => {
   test('warm computed cache comparison', async ({ bench }) => {
     const sharedSource = _atom(0);
     const cachedComputed = _computed(() => sharedSource.value * 3);
@@ -149,18 +138,6 @@ describe('Cold vs Warm: Computed Cache', () => {
       unsubMiss();
     }
   });
-});
-
-describe('Cold vs Warm: Effect Subscription', () => {
-  test('cold effect subscription', async ({ bench }) => {
-    const source = _atom(0);
-    await bench(`[Cold] effect create + first run + dispose (x${repeats})`, () => {
-      for (let i = 0; i < repeats; i++) {
-        const effectInstance = _effect(() => _keep(source.value), _benchEffectOptions);
-        effectInstance.dispose();
-      }
-    }).run(coldBenchOptions);
-  });
 
   test('warm effect repeated trigger', async ({ bench }) => {
     const source = _atom(0);
@@ -168,8 +145,8 @@ describe('Cold vs Warm: Effect Subscription', () => {
     _keep(warmEffect); // prevent DCE
 
     try {
-      await bench('[Warm] effect repeated trigger (x100)', () => {
-        for (let i = 0; i < 100; i++) source.value = i;
+      await bench(`[Warm] effect repeated trigger (x${repeats})`, () => {
+        for (let i = 0; i < repeats; i++) source.value = i;
       }).run(microBenchOptions);
     } finally {
       warmEffect.dispose();

@@ -1,4 +1,4 @@
-import { describe, test } from 'vitest';
+import { afterAll, describe, test } from 'vitest';
 import $, { initAEJ } from '../../dist';
 import { microBenchOptions, withContainer } from '../utils/setup';
 
@@ -37,6 +37,10 @@ describe('Patch: jQuery method overrides overhead', () => {
   ];
 
   let currentPatch: boolean | undefined;
+
+  afterAll(() => {
+    initAEJ();
+  });
 
   test('patch comparison', async ({ bench }) => {
     await bench.compare(

@@ -77,27 +77,8 @@ describe('Macro: Todo App Scenarios', () => {
         runTodoWorkflow(20, 10, 5)
       ),
       bench(
-        'full workflow (large): add(100) → toggle(50) → filter(active) → delete(25) → all',
-        runTodoWorkflow(100, 50, 25)
-      ),
-      bench(
-        'full workflow (massive): add(500) → toggle(250) → filter(active) → delete(125) → all',
+        'full workflow (large): add(500) → toggle(250) → filter(active) → delete(125) → all',
         runTodoWorkflow(500, 250, 125)
-      ),
-      bench(
-        'batch deletion: 500 items -> delete 250 items at once',
-        withContainer(($container) => {
-          const todos = $.atom(Array.from({ length: 500 }, (_, index) => createTodo(index + 1)));
-          $('<ul></ul>')
-            .appendTo($container)
-            .atomList(todos, {
-              key: 'id',
-              render: (todo: Todo) => `<li>${todo.text}</li>`,
-            });
-
-          // Delete 250
-          todos.value = todos.value.slice(250);
-        })
       ),
       bench(
         'filter toggling: 500 items -> toggle active/completed/all (10 times)',
@@ -204,20 +185,6 @@ describe('Macro: Dashboard & Reactive Topology', () => {
               .atomText($.computed(() => `W${i}: ${source.value}`));
           }
           for (let i = 0; i < 100; i++) source.value = i;
-        })
-      ),
-      bench(
-        'fan-in: 100 atoms → 1 computed → 1 DOM binding',
-        withContainer(($container) => {
-          const atoms = Array.from({ length: 100 }, (_, index) => $.atom(index));
-          $('<span></span>')
-            .appendTo($container)
-            .atomText($.computed(() => atoms.reduce((acc, someAtom) => acc + someAtom.value, 0)));
-          for (let round = 0; round < 50; round++) {
-            $.batch(() => {
-              for (const someAtom of atoms) someAtom.value = round;
-            });
-          }
         })
       ),
       macroBenchOptions

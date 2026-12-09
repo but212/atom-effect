@@ -22,7 +22,13 @@ import type {
   WritableAtom,
 } from '@/types';
 import { debug, generateId, mergeAtomValues } from '@/utils';
-import { getPathValue, type Paths, type PathValue, setDeepValue } from './lens-path';
+import {
+  getPathValueTrusted,
+  hasForbiddenPathKey,
+  type Paths,
+  type PathValue,
+  setDeepValueTrusted,
+} from './lens-path';
 import { batch } from './scheduler';
 
 /**
@@ -117,6 +123,7 @@ class LensImpl<T extends object, P extends string>
   #root: WritableAtom<T>;
   #path: P;
   #parts: string[];
+  #hasForbiddenKey: boolean;
   #sharedUnsubscribeCallback: (() => void) | null = null;
 
   constructor(root: WritableAtom<T>, path: P) {
@@ -124,27 +131,30 @@ class LensImpl<T extends object, P extends string>
     this.#root = root;
     this.#path = path;
     this.#parts = path.split('.');
+    this.#hasForbiddenKey = hasForbiddenPathKey(this.#parts);
     if (IS_DEV) debug.attachDebugInfo(this, 'lens', this.id, path);
   }
 
   get value(): PathValue<T, P> {
-    return getPathValue(this.#root.value, this.#parts);
+    if (this.#hasForbiddenKey) return undefined as PathValue<T, P>;
+    return getPathValueTrusted(this.#root.value, this.#parts);
   }
 
   set value(newValue: PathValue<T, P>) {
-    if (this.isDisposed) return;
+    if (this.isDisposed || this.#hasForbiddenKey) return;
     // A merged root cannot partition a sub-path write: its setter forwards the whole value to
     // every source, which would overwrite fields the caller never touched. Reads stay legal.
     if (((this.#root[BRAND] || 0) & BrandFlags.Merged) !== 0) {
       throw new Error(ERROR_MESSAGES.LENS_WRITE_THROUGH_MERGED_ROOT(this.#path));
     }
     const currentValue = this.#root.peek();
-    const updatedValue = setDeepValue(currentValue, this.#parts, 0, newValue);
+    const updatedValue = setDeepValueTrusted(currentValue, this.#parts, newValue);
     if (updatedValue !== currentValue) this.#root.value = updatedValue;
   }
 
   peek(): PathValue<T, P> {
-    return getPathValue(this.#root.peek(), this.#parts);
+    if (this.#hasForbiddenKey) return undefined as PathValue<T, P>;
+    return getPathValueTrusted(this.#root.peek(), this.#parts);
   }
 
   protected _equals(

@@ -1,9 +1,9 @@
 /**
- * @fileoverview Micro-benchmarks for component mounting and unmounting (atomMount / atomUnmount).
+ * @fileoverview Micro-benchmarks for component lifecycle and registry cleanup (atomMount / atomUnmount / cleanup).
  */
 
 import { describe, test } from 'vitest';
-import $ from '../../dist';
+import $, { cleanup } from '../../dist';
 import { buildDeepTree, microBenchOptions, withContainer } from '../utils/setup';
 
 interface CounterProps {
@@ -55,18 +55,33 @@ describe('Mounting: Component Lifecycle', () => {
           }
         })
       ),
-      bench(
-        'mount and deep unmount (depth 4, breadth 3 ~ 120 nodes)',
-        withContainer(($container) => {
-          const containerEl = $container[0];
-          if (!containerEl) return;
-          buildDeepTree(containerEl, 4, 3);
+      microBenchOptions
+    );
+  });
+});
 
-          $container
-            .find('div')
-            .last()
-            .atomMount(CounterComponent, { initialCount: 0, label: 'Deep' });
-          $container.atomUnbind();
+describe('Registry: Deep Tree Cleanup', () => {
+  test('cleanup comparison', async ({ bench }) => {
+    await bench.compare(
+      bench(
+        'cleanup() - non-reactive 1000 elements tree scan',
+        withContainer(($container) => {
+          if ($container[0]) buildDeepTree($container[0], 5, 4);
+          cleanup($container);
+        })
+      ),
+      bench(
+        'cleanup() - reactive 1000 elements tree (mixed bindings)',
+        withContainer(($container) => {
+          if ($container[0]) {
+            const source = $.atom('reactive-text');
+            buildDeepTree($container[0], 5, 4, (child, depthIndex, breadthIndex) => {
+              if ((depthIndex + breadthIndex) % 2 === 0) {
+                $(child).atomText(source);
+              }
+            });
+          }
+          cleanup($container);
         })
       ),
       microBenchOptions

@@ -4,7 +4,12 @@
 
 import { describe, test } from 'vitest';
 import $ from '../../dist';
-import { microBenchOptions, withContainer } from '../utils/setup';
+import {
+  cleanupContainer,
+  createContainer,
+  microBenchOptions,
+  withContainer,
+} from '../utils/setup';
 
 interface ListItem {
   id: number;
@@ -62,36 +67,50 @@ describe('List Rendering: Initial Render (1000 items)', () => {
   });
 });
 
-describe('List Diffing: Reconciliation computation overhead (1000 items)', () => {
-  const baseItems = Array.from({ length: 1000 }, (_, index) => ({
-    id: index,
-    value: `Item ${index}`,
-  }));
-  const newItems = Array.from({ length: 100 }, (_, index) => ({
-    id: 1000 + index,
-    value: `New Item ${index}`,
-  }));
+describe('List Diffing: Isolated Reconciliation (Pre-mounted 1000 items)', () => {
+  const baseItems = makeItems(1000);
+  const newItems = makeItems(100, 1000);
 
-  const cases = [
-    { name: 'No-op (Same reference, no diffing)', next: baseItems },
-    { name: 'Append 100 items (Tail insertion)', next: [...baseItems, ...newItems] },
-    { name: 'Prepend 100 items (Head insertion)', next: [...newItems, ...baseItems] },
-    { name: 'Reverse list (1000 items diff & swap)', next: [...baseItems].reverse() },
-    { name: 'Filter/Remove 500 items', next: baseItems.filter((item) => item.id % 2 === 0) },
-    { name: 'Clear all items', next: [] as typeof baseItems },
+  const isolatedCases = [
+    { name: 'Isolated: Append 100 items', next: [...baseItems, ...newItems] },
+    { name: 'Isolated: Prepend 100 items', next: [...newItems, ...baseItems] },
+    { name: 'Isolated: Reverse 1000 items', next: [...baseItems].reverse() },
+    {
+      name: 'Isolated: Filter 500 items',
+      next: baseItems.filter((item) => item.id % 2 === 0),
+    },
   ];
 
-  test('list diffing reconciliation comparison', async ({ bench }) => {
+  test('list diffing isolated (pre-mounted 1000 items)', async ({ bench }) => {
+    let $container: JQuery | undefined;
+    let list = $.atom(baseItems);
+
+    const mountHooks = {
+      beforeAll: () => {
+        $container = createContainer();
+        list = $.atom(baseItems);
+        $container.atomList(list, listOptions);
+      },
+      afterAll: () => {
+        if ($container) {
+          cleanupContainer($container);
+          $container = undefined;
+        }
+      },
+    };
+
     await bench.compare(
-      ...cases.map(({ name, next }) =>
-        bench(
-          name,
-          withContainer(($container) => {
-            const list = $.atom(baseItems);
-            $container.atomList(list, { key: 'id', render: () => '' });
-            list.value = next;
-          })
-        )
+      bench('Isolated: No-op (Same reference)', mountHooks, () => {
+        $.batch(() => {
+          list.value = baseItems;
+        });
+      }),
+      ...isolatedCases.map(({ name, next }) =>
+        bench(name, mountHooks, () => {
+          $.batch(() => {
+            list.value = list.peek() === baseItems ? next : baseItems;
+          });
+        })
       ),
       microBenchOptions
     );

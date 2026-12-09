@@ -19,7 +19,6 @@ Ensure the raw benchmark logs are located at the root of the workspace, or pass 
 
 - `core-micro.txt`
 - `core-macro.txt`
-- `core-realistic.txt`
 - `core-state.txt`
 - `jquery-macro.txt`
 - `jquery-micro.txt`

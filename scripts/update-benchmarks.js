@@ -24,7 +24,6 @@ const stripAnsi = (str) => str.replace(ansiRegex, '');
 const RAW_RESULT_FILES = [
   'core-macro.txt',
   'core-micro.txt',
-  'core-realistic.txt',
   'core-state.txt',
   'jquery-macro.txt',
   'jquery-micro.txt',
@@ -173,7 +172,7 @@ const OVERVIEW_SCHEMAS = [
         key: '[Atom] full workflow: add → toggle → filter → delete → stats',
         format: 'hz',
       },
-      '**Latency** | 100 Atom updates': { key: '[Batch] state sync (100 atoms)', format: 'ms' },
+      '**Latency** | 100 Atom updates': { key: 'batch update 100 atoms: active', format: 'ms' },
     },
   },
   {
@@ -234,7 +233,6 @@ const OVERVIEW_SCHEMAS = [
     mappings: {
       '**SlotBuffer** | push (small)': { key: 'push (small)', format: 'hz' },
       '**Result** | ok creation': { key: 'Result.ok creation', format: 'hz' },
-      '**Type Guard** | isPromise': { key: 'isPromise: native promise', format: 'hz' },
     },
   },
 ];

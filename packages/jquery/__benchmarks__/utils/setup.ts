@@ -8,7 +8,7 @@ import type { BenchRunOptions as BenchOptions } from 'vitest';
 
 /**
  * Standard benchmark options for micro-benchmarks
- * Reduced iterations vs core since DOM creation/teardown per iteration is expensive in jsdom
+ * Reduced iterations vs core since DOM creation/teardown per iteration is expensive in browser mode
  */
 export const microBenchOptions: BenchOptions = {
   time: 1000,

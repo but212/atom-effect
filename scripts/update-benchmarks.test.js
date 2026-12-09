@@ -11,7 +11,6 @@ const repositoryRoot = path.join(scriptsDirectory, '..');
 const rawResultFiles = [
   'core-macro.txt',
   'core-micro.txt',
-  'core-realistic.txt',
   'core-state.txt',
   'jquery-macro.txt',
   'jquery-micro.txt',
@@ -31,8 +30,8 @@ async function loadUpdater(temporaryScriptsDirectory) {
   return import(pathToFileURL(path.join(temporaryScriptsDirectory, 'update-benchmarks.js')).href);
 }
 
-test('updates documentation from a separate raw-results directory', async (t) => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'atom-effect-benchmarks-'));
+async function setupTestWorkspace(t, prefix, rawOutputs) {
+  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), prefix));
   t.after(() => rm(temporaryRoot, { recursive: true, force: true }));
 
   const temporaryScriptsDirectory = path.join(temporaryRoot, 'scripts');
@@ -44,7 +43,11 @@ test('updates documentation from a separate raw-results directory', async (t) =>
     path.join(scriptsDirectory, 'update-benchmarks.js'),
     path.join(temporaryScriptsDirectory, 'update-benchmarks.js')
   );
-  const { main } = await loadUpdater(temporaryScriptsDirectory);
+  await writeFile(
+    path.join(temporaryRoot, 'package.json'),
+    JSON.stringify({ type: 'module' }),
+    'utf8'
+  );
 
   for (const relativePath of documentationFiles) {
     const destination = path.join(temporaryRoot, relativePath);
@@ -53,8 +56,20 @@ test('updates documentation from a separate raw-results directory', async (t) =>
   }
 
   for (const fileName of rawResultFiles) {
-    await writeFile(path.join(temporaryResultsDirectory, fileName), sampleBenchmarkOutput);
+    const content = typeof rawOutputs === 'string' ? rawOutputs : (rawOutputs[fileName] ?? '');
+    await writeFile(path.join(temporaryResultsDirectory, fileName), content, 'utf8');
   }
+
+  const { main } = await loadUpdater(temporaryScriptsDirectory);
+  return { temporaryRoot, temporaryResultsDirectory, main };
+}
+
+test('updates documentation from a separate raw-results directory', async (t) => {
+  const { temporaryRoot, temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-',
+    sampleBenchmarkOutput
+  );
 
   main(['node', 'update-benchmarks.js', temporaryResultsDirectory]);
 
@@ -74,38 +89,15 @@ test('updates documentation from a separate raw-results directory', async (t) =>
 const sampleVitest5BenchmarkOutput = `
   name                    hz     min     max    mean     p75     p99    p995    p999     rme  samples
   untracked read: active  1,234.00  0.5000  2.0000  0.8100  0.9000  1.2000  1.3000  1.4000  ±1.20%     2000   fastest
+  batch update 100 atoms: active (x100)  25,000.00  0.0300  0.1000  0.0400  0.0450  0.0800  0.0900  0.0950  ±0.50%     2000
 `;
 
 test('updates documentation from Vitest 5 table output format', async (t) => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'atom-effect-benchmarks-v5-'));
-  t.after(() => rm(temporaryRoot, { recursive: true, force: true }));
-
-  const temporaryScriptsDirectory = path.join(temporaryRoot, 'scripts');
-  const temporaryResultsDirectory = path.join(temporaryRoot, 'results-merged');
-  await mkdir(temporaryScriptsDirectory, { recursive: true });
-  await mkdir(temporaryResultsDirectory, { recursive: true });
-
-  await cp(
-    path.join(scriptsDirectory, 'update-benchmarks.js'),
-    path.join(temporaryScriptsDirectory, 'update-benchmarks.js')
+  const { temporaryRoot, temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-v5-',
+    sampleVitest5BenchmarkOutput
   );
-  const { main } = await loadUpdater(temporaryScriptsDirectory);
-
-  for (const relativePath of documentationFiles) {
-    const destination = path.join(temporaryRoot, relativePath);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await cp(path.join(repositoryRoot, relativePath), destination);
-  }
-
-  await writeFile(
-    path.join(temporaryRoot, 'package.json'),
-    JSON.stringify({ type: 'module' }),
-    'utf8'
-  );
-
-  for (const fileName of rawResultFiles) {
-    await writeFile(path.join(temporaryResultsDirectory, fileName), sampleVitest5BenchmarkOutput);
-  }
 
   main(['node', 'update-benchmarks.js', temporaryResultsDirectory]);
 
@@ -114,6 +106,7 @@ test('updates documentation from Vitest 5 table output format', async (t) => {
     'utf8'
   );
   assert.match(overview, /\| \*\*Atom\*\* \| Read \(untracked\) \| 1\.2K ops\/sec \|/);
+  assert.match(overview, /\| \*\*Latency\*\* \| 100 Atom updates \| 0\.0400 ms \|/);
 
   const detailed = await readFile(
     path.join(temporaryRoot, 'packages/core/docs/BENCHMARKS.md'),
@@ -122,41 +115,42 @@ test('updates documentation from Vitest 5 table output format', async (t) => {
   assert.match(detailed, /\| untracked read: active \| 1,234\.00 \| 0\.8100 \| 1\.2000 \|/);
 });
 
-test('parses Vitest 5 benchmark when case name contains "ops/sec"', async (t) => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'atom-effect-benchmarks-ops-sec-'));
-  t.after(() => rm(temporaryRoot, { recursive: true, force: true }));
-
-  const temporaryScriptsDirectory = path.join(temporaryRoot, 'scripts');
-  const temporaryResultsDirectory = path.join(temporaryRoot, 'results-merged');
-  await mkdir(temporaryScriptsDirectory, { recursive: true });
-  await mkdir(temporaryResultsDirectory, { recursive: true });
-
-  await cp(
-    path.join(scriptsDirectory, 'update-benchmarks.js'),
-    path.join(temporaryScriptsDirectory, 'update-benchmarks.js')
+test('updates utils documentation from Vitest 5 utils-all output', async (t) => {
+  const utilsVitest5Output = `
+    name                                   hz     min     max    mean     p75     p99    p995    p999     rme  samples
+    push (small, x100)             112,013.35  0.0082  0.7322  0.0091  0.0090  0.0101  0.0217  0.0627  ±0.34%   109517   fastest
+    push (large, x1000)             10,954.09  0.0858  0.3605  0.0923  0.0918  0.1580  0.2031  0.2769  ±0.30%    10832
+    has (x100)                      94,882.47  0.0098  0.2586  0.0106  0.0105  0.0118  0.0233  0.0370  ±0.17%    93936
+    Result.ok creation (x100)      105,249.16  0.0083  2.7353  0.0101  0.0095  0.0211  0.0270  0.1742  ±1.06%    99099   fastest
+  `;
+  const { temporaryRoot, temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-utils-',
+    { 'utils-all.txt': utilsVitest5Output }
   );
-  const { main } = await loadUpdater(temporaryScriptsDirectory);
 
-  for (const relativePath of documentationFiles) {
-    const destination = path.join(temporaryRoot, relativePath);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await cp(path.join(repositoryRoot, relativePath), destination);
-  }
+  main(['node', 'update-benchmarks.js', temporaryResultsDirectory]);
 
+  const utilsDoc = await readFile(
+    path.join(temporaryRoot, 'packages/utils/docs/BENCHMARKS.md'),
+    'utf8'
+  );
+  assert.match(utilsDoc, /\| \*\*SlotBuffer\*\* \| push \(small\) \| 112\.0K ops\/sec \|/);
+  assert.match(utilsDoc, /\| \*\*Result\*\* \| ok creation \| 105\.2K ops\/sec \|/);
+  assert.match(utilsDoc, /\| push \(large, x10\) \| 10,954\.09 \| 0\.0923 \| 0\.1580 \|/);
+  assert.match(utilsDoc, /\| has \(x100\) \| 94,882\.47 \| 0\.0106 \| 0\.0118 \|/);
+});
+
+test('parses Vitest 5 benchmark when case name contains "ops/sec"', async (t) => {
   const vitest5OpsSecOutput = `
     name                                  hz     min     max    mean     p75     p99    p995    p999     rme  samples
     untracked read: active 500 ops/sec 1,234.00  0.5000  2.0000  0.8100  0.9000  1.2000  1.3000  1.4000  ±1.20%     2000   fastest
   `;
-
-  await writeFile(
-    path.join(temporaryRoot, 'package.json'),
-    JSON.stringify({ type: 'module' }),
-    'utf8'
+  const { temporaryRoot, temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-ops-sec-',
+    vitest5OpsSecOutput
   );
-
-  for (const fileName of rawResultFiles) {
-    await writeFile(path.join(temporaryResultsDirectory, fileName), vitest5OpsSecOutput);
-  }
 
   main(['node', 'update-benchmarks.js', temporaryResultsDirectory]);
 
@@ -170,33 +164,11 @@ test('parses Vitest 5 benchmark when case name contains "ops/sec"', async (t) =>
 });
 
 test('fails when no benchmark results parse', async (t) => {
-  const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'atom-effect-benchmarks-empty-'));
-  t.after(() => rm(temporaryRoot, { recursive: true, force: true }));
-
-  const temporaryScriptsDirectory = path.join(temporaryRoot, 'scripts');
-  const temporaryResultsDirectory = path.join(temporaryRoot, 'results-merged');
-  await mkdir(temporaryScriptsDirectory, { recursive: true });
-  await mkdir(temporaryResultsDirectory, { recursive: true });
-
-  await cp(
-    path.join(scriptsDirectory, 'update-benchmarks.js'),
-    path.join(temporaryScriptsDirectory, 'update-benchmarks.js')
+  const { temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-empty-',
+    'vitest failed: no benchmark output\n'
   );
-  const { main } = await loadUpdater(temporaryScriptsDirectory);
-
-  for (const relativePath of documentationFiles) {
-    const destination = path.join(temporaryRoot, relativePath);
-    await mkdir(path.dirname(destination), { recursive: true });
-    await cp(path.join(repositoryRoot, relativePath), destination);
-  }
-
-  for (const fileName of rawResultFiles) {
-    await writeFile(
-      path.join(temporaryResultsDirectory, fileName),
-      'vitest failed: no benchmark output\n',
-      'utf8'
-    );
-  }
 
   assert.throws(
     () => main(['node', 'update-benchmarks.js', temporaryResultsDirectory]),

@@ -68,6 +68,7 @@ export function createInputBinding<T>(
   const eventNamespace = `.atomBind-${++instanceCounter}`;
 
   const isMultipleSelect = element.tagName === 'SELECT' && (element as HTMLSelectElement).multiple;
+  const canSelect = supportsSelection(element);
 
   let debounceTimer: ReturnType<typeof setTimeout> | undefined;
   let reactiveEffect: EffectObject | undefined;
@@ -86,12 +87,12 @@ export function createInputBinding<T>(
     return options.parse ? options.parse(element.value) : (element.value as unknown as T);
   };
 
-  const writeToDom = (value: T, formatted: string): void => {
+  const writeToDom = (value: T, formatted: string, focused: boolean): void => {
     if (isMultipleSelect) {
       $element.val(value as string[]);
       return;
     }
-    if (supportsSelection(element) && isFocused(element)) {
+    if (canSelect && focused) {
       try {
         const { selectionStart, selectionEnd } = element;
         element.value = formatted;
@@ -130,19 +131,6 @@ export function createInputBinding<T>(
     return String(value ?? '');
   };
 
-  const isDomUpToDate = (atomValue: T) => {
-    if (!areEqual(readValue(), atomValue)) return false;
-
-    // Logic: While the input is focused, we allow minor discrepancies (e.g.,
-    // "1.0" in DOM vs 1 in Atom) to avoid disruptive formatting while the user is typing.
-    if (isFocused(element)) return true;
-
-    // Multiple Select doesn't use formatting for DOM writes, so matching parsed values is sufficient.
-    if (isMultipleSelect) return true;
-
-    return formatValue(atomValue) === element.value;
-  };
-
   const syncToAtom = () => {
     if (disposed || isInternalWrite) return;
     try {
@@ -159,13 +147,28 @@ export function createInputBinding<T>(
     if (disposed) return;
     let wrote = false;
     try {
-      if (isDomUpToDate(atomValue)) return;
+      const focused = isFocused(element);
+      let formatted: string | undefined;
+
+      if (!isMultipleSelect && !options.parse) {
+        formatted = formatValue(atomValue);
+        if (element.value === formatted) return;
+        if (focused && baseEqual(element.value as unknown as T, atomValue)) return;
+      } else if (!areEqual(readValue(), atomValue)) {
+        // Proceed to write
+      } else if (focused || isMultipleSelect) {
+        return;
+      } else {
+        formatted = formatValue(atomValue);
+        if (formatted === element.value) return;
+      }
+
       isInternalWrite = true;
       wrote = true;
-      const formatted = formatValue(atomValue);
+      const output = formatted ?? formatValue(atomValue);
       if (disposed) return;
-      writeToDom(atomValue, formatted);
-      if (logUpdate) debug.domUpdated('[atom-binding]', element, 'val', formatted);
+      writeToDom(atomValue, output, focused);
+      if (logUpdate) debug.domUpdated('[atom-binding]', element, 'val', output);
     } catch (error) {
       debug.warn('[atom-binding]', debugLabel, error);
     } finally {

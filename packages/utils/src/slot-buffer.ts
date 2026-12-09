@@ -261,19 +261,59 @@ export class SlotBuffer<T> {
     }
 
     let writeIndex = 0;
-    for (let readIndex = 0; readIndex < physicalCapacityCount; readIndex++) {
-      const item = this.at(readIndex);
-      if (item !== null) {
-        if (readIndex !== writeIndex) {
-          this.#rawWrite(writeIndex, item);
-          this.#rawWrite(readIndex, null);
+    const s0 = this.#fastSlot0;
+    const s1 = this.#fastSlot1;
+    const s2 = this.#fastSlot2;
+    const s3 = this.#fastSlot3;
+
+    if (s0 !== null) writeIndex = 1;
+    if (s1 !== null) {
+      if (writeIndex === 0) this.#fastSlot0 = s1;
+      writeIndex++;
+    }
+    if (s2 !== null) {
+      if (writeIndex === 0) this.#fastSlot0 = s2;
+      else if (writeIndex === 1) this.#fastSlot1 = s2;
+      writeIndex++;
+    }
+    if (s3 !== null) {
+      if (writeIndex === 0) this.#fastSlot0 = s3;
+      else if (writeIndex === 1) this.#fastSlot1 = s3;
+      else if (writeIndex === 2) this.#fastSlot2 = s3;
+      writeIndex++;
+    }
+
+    const ov = this.#overflowBuffer;
+    if (physicalCapacityCount > 4 && ov !== null && writeIndex < activeItemsCount) {
+      const overflowCount = physicalCapacityCount - 4;
+      const limit = Math.min(overflowCount, ov.length);
+      for (let i = 0; i < limit; i++) {
+        const item = ov[i];
+        if (item !== null && item !== undefined) {
+          if (writeIndex < 4) {
+            if (writeIndex === 0) this.#fastSlot0 = item;
+            else if (writeIndex === 1) this.#fastSlot1 = item;
+            else if (writeIndex === 2) this.#fastSlot2 = item;
+            else this.#fastSlot3 = item;
+            ov[i] = null;
+          } else {
+            const ovWrite = writeIndex - 4;
+            if (i !== ovWrite) {
+              ov[ovWrite] = item;
+              ov[i] = null;
+            }
+          }
+          if (++writeIndex === activeItemsCount) break;
         }
-        if (++writeIndex === activeItemsCount) break;
       }
     }
 
+    if (writeIndex <= 1) this.#fastSlot1 = null;
+    if (writeIndex <= 2) this.#fastSlot2 = null;
+    if (writeIndex <= 3) this.#fastSlot3 = null;
+
     this.#physicalCapacity = activeItemsCount;
-    this.#syncOverflowLength(writeIndex);
+    this.#syncOverflowLength(activeItemsCount);
     this.#hasPendingCompact = false;
   }
 
