@@ -4,30 +4,25 @@
 
 ## Overview
 
-- [Project Overview](README.md#overview)
-- [System Overview & Package Map](context.md#1-system-overview--package-map)
-- [Monorepo Development & Commands](README.md#monorepo-development)
+- [Project Overview & Packages](README.md#packages)
+- [Monorepo Development & Commands](README.md#development)
 - [Agent Operating Guide](AGENTS.md)
 
 ## Core (`@but212/atom-effect`)
 
 - [Core Package README](packages/core/README.md)
-- [Core Engine Architecture & Internals](context.md#2-core-engine--but212atom-effect)
-- [Core Onboarding Guide](packages/core/docs/ONBOARDING.md)
-- [Core Design Patterns](packages/core/docs/PATTERNS.md)
+- [Core Engine Architecture & Internals](context.md#1-core-engine--but212atom-effect)
 - [Core Benchmarks](packages/core/docs/BENCHMARKS.md)
 
 ## jQuery Bindings (`@but212/atom-effect-jquery`)
 
 - [jQuery Package README](packages/jquery/README.md)
-- [jQuery Bindings & Security Architecture](context.md#3-jquery-bindings--but212atom-effect-jquery)
-- [jQuery Onboarding Guide](packages/jquery/docs/ONBOARDING.md)
-- [jQuery Common Patterns](packages/jquery/docs/PATTERNS.md)
+- [jQuery Bindings & Security Architecture](context.md#2-jquery-bindings--but212atom-effect-jquery)
 - [jQuery Benchmarks](packages/jquery/docs/BENCHMARKS.md)
 
 ## Utilities (`@but212/atom-effect-utils`)
 
-- [Utilities Context & Primitives](context.md#4-utilities--but212atom-effect-utils)
+- [Utilities Context & Primitives](context.md#3-utilities--but212atom-effect-utils)
 - [Utilities Benchmarks](packages/utils/docs/BENCHMARKS.md)
 
 ## Conventions & Project Docs

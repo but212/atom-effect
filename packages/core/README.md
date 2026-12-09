@@ -4,17 +4,7 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
 ![ES2022+](https://img.shields.io/badge/target-ES2022%2B-blue)
 
-The core reactive engine for `atom-effect`, implementing an epoch-based propagation system with asynchronous orchestration.
-
-## Overview
-
-This package provides high-performance reactive primitives for JavaScript environments. It manages state synchronization through a deterministic push-pull dependency graph, ensuring glitch-free updates and automated resource management.
-
-### Key Characteristics
-
-- **Target**: ES2022+ environments.
-- **Architecture**: Epoch-based propagation with local version tracking.
-- **Async First**: Native `async/await` support in computed nodes with built-in race condition protection.
+The core reactive engine for `atom-effect`, implementing an epoch-based push-pull propagation graph with asynchronous orchestration.
 
 ## Installation
 
@@ -22,32 +12,150 @@ This package provides high-performance reactive primitives for JavaScript enviro
 pnpm add @but212/atom-effect
 ```
 
-## Usage
+## Quick Start
 
 ```typescript
 import { atom, computed, effect } from '@but212/atom-effect';
 
-// 1. Initialize Mutable State
 const count = atom(0);
+const double = computed(() => count.value * 2); // lazy & cached
 
-// 2. Define Derived State (Lazy & Cached)
-const double = computed(() => count.value * 2);
-
-// 3. Register Reactive Side-Effect
 const handle = effect(() => {
   console.log(`Count: ${count.value}, Double: ${double.value}`);
+  return () => console.log('Cleaning up...'); // optional cleanup before re-run or disposal
 });
 
-// 4. Update State
-count.value++; // Logs: "Count: 1, Double: 2"
+count.value++; // Triggers cleanup -> "Count: 1, Double: 2"
+console.log(count.peek()); // Read without tracking
 
-// 5. Cleanup
 handle.dispose();
+```
+
+## Utilities & Control Flow
+
+### `untracked(fn)`
+
+Reads reactive values without subscribing:
+
+```typescript
+import { atom, effect, untracked } from '@but212/atom-effect';
+
+const formData = atom({ name: 'Alice' });
+const submitTrigger = atom(0);
+
+effect(() => {
+  submitTrigger.value;
+  const data = untracked(() => formData.value);
+  api.submit(data);
+});
+```
+
+### `batch(fn)`
+
+Groups synchronous updates into one notification cycle:
+
+```typescript
+import { atom, batch } from '@but212/atom-effect';
+
+const x = atom(0);
+const y = atom(0);
+
+batch(() => {
+  x.value = 1;
+  y.value = 2;
+});
+```
+
+## Async Computeds
+
+`computed` supports `async` functions with `defaultValue` as a synchronous fallback while pending:
+
+```typescript
+import { atom, computed, effect } from '@but212/atom-effect';
+
+const userId = atom(1);
+
+const userProfile = computed(
+  async () => {
+    const currentId = userId.value;
+    const res = await fetch(`/api/user/${currentId}`);
+    if (!res.ok) throw new Error('Fetch failed');
+    return res.json();
+  },
+  { defaultValue: { loading: true } }
+);
+
+effect(() => {
+  if (userProfile.hasError) {
+    console.error(userProfile.lastError);
+    return;
+  }
+
+  console.log(userProfile.value.loading ? 'Loading...' : `Hello ${userProfile.value.name}`);
+});
+```
+
+## Lenses and State Composition
+
+### `atomLens`
+
+Creates two-way reactive path views with structural sharing:
+
+```typescript
+import { atom, atomLens } from '@but212/atom-effect';
+
+const appState = atom({
+  user: { name: 'Alice', theme: 'dark' },
+  ui: { sidebarOpen: false },
+});
+
+const themeLens = atomLens(appState, 'user.theme');
+themeLens.value = 'light';
+```
+
+#### Cloning Class Instances with `[LENS_CLONE]`
+
+```typescript
+import { atom, atomLens, LENS_CLONE } from '@but212/atom-effect';
+
+class Counter {
+  #count: number;
+  label: string;
+
+  constructor(count: number, label: string) {
+    this.#count = count;
+    this.label = label;
+  }
+
+  [LENS_CLONE]() {
+    return new Counter(this.#count, this.label);
+  }
+}
+
+const state = atom({ counter: new Counter(0, 'items') });
+atomLens(state, 'counter.label').value = 'records';
+```
+
+### `mergeAtoms` & `mergeLenses`
+
+- `mergeAtoms(...nodes)`: Read-only flattened computed over object-based atoms/computeds.
+- `mergeLenses(...lenses)`: Unified writable lens updated in one `batch`.
+
+```typescript
+import { atom, atomLens, mergeAtoms, mergeLenses } from '@but212/atom-effect';
+
+const user = atom({ profile: { name: 'Alice' } });
+const settings = atom({ config: { theme: 'dark' } });
+
+const readonlyView = mergeAtoms(user, settings);
+const combined = mergeLenses(atomLens(user, 'profile'), atomLens(settings, 'config'));
+combined.value = { name: 'Bob', theme: 'light' };
 ```
 
 ## Documentation
 
-- [**Onboarding Guide**](./docs/ONBOARDING.md): Core concepts, mental model, and best practices.
+- [Architecture & Domain Context](../../context.md)
+- [Benchmarks](./docs/BENCHMARKS.md)
 
 ## License
 
