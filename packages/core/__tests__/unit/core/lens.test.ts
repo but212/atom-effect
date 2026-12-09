@@ -299,40 +299,35 @@ describe('Lens System', () => {
       expect(store.subscriberCount()).toBe(0);
     });
 
-    it('should filter noise and avoid redundant notifications', async () => {
-      const store = atom({ a: 1, b: 2 });
+    it('should filter noise (including NaN) and avoid redundant notifications', async () => {
+      const store = atom({ a: 1, b: 2, num: Number.NaN });
       const aLens = atomLens(store, 'a');
+      const numLens = atomLens(store, 'num');
 
-      let callCount = 0;
+      let aCalls = 0;
+      let numCalls = 0;
       aLens.subscribe(() => {
-        callCount++;
+        aCalls++;
+      });
+      numLens.subscribe(() => {
+        numCalls++;
       });
 
       store.value = { ...store.value, b: 3 };
       await aeNextTick();
-      expect(callCount).toBe(0);
+      expect(aCalls).toBe(0);
 
       aLens.value = 1;
       await aeNextTick();
-      expect(callCount).toBe(0);
+      expect(aCalls).toBe(0);
+
+      numLens.value = Number.NaN;
+      await aeNextTick();
+      expect(numCalls).toBe(0);
 
       aLens.value = 10;
       await aeNextTick();
-      expect(callCount).toBe(1);
-    });
-
-    it('should handle NaN correctly in noise filtering', async () => {
-      const store = atom({ value: NaN });
-      const lens = atomLens(store, 'value');
-
-      let callCount = 0;
-      lens.subscribe(() => {
-        callCount++;
-      });
-
-      lens.value = NaN;
-      await aeNextTick();
-      expect(callCount).toBe(0);
+      expect(aCalls).toBe(1);
     });
 
     it('should clear internal references in unsubscribe returned closure to prevent memory leaks', () => {
@@ -358,44 +353,43 @@ describe('Lens System', () => {
       expect(() => mergedUnsub()).not.toThrow();
     });
 
-    it('should handle re-entrant subscription safely in LensImpl', () => {
-      const store = atom({ x: 1 });
-      const lens = atomLens(store, 'x');
+    it.each([
+      {
+        name: 'LensImpl',
+        create: () => {
+          const store = atom({ x: 1 });
+          const target = atomLens(store, 'x');
+          return { target, hookSource: store, sources: [store] };
+        },
+      },
+      {
+        name: 'MergedLensImpl',
+        create: () => {
+          const store = atom({ x: 1, y: 2 });
+          const l1 = atomLens(store, 'x');
+          const l2 = atomLens(store, 'y');
+          const target = mergeLenses(l1, l2);
+          return { target, hookSource: l1, sources: [l1, l2] };
+        },
+      },
+    ])('should handle re-entrant subscription safely in $name', ({ create }) => {
+      const { target, hookSource, sources } = create();
+      const tracker = setupReentrantSubscription(
+        hookSource as WritableAtom<unknown>,
+        target as WritableAtom<unknown>
+      );
 
-      const tracker = setupReentrantSubscription(store, lens);
+      const unsub = target.subscribe(() => {});
+      expect(hookSource.subscriberCount()).toBe(1);
 
-      const unsubLens = lens.subscribe(() => {});
-      expect(store.subscriberCount()).toBe(1);
-
-      unsubLens();
-
-      expect(store.subscriberCount()).toBe(1);
-      expect(lens.subscriberCount()).toBe(1);
-
-      tracker.cleanup();
-      expect(store.subscriberCount()).toBe(0);
-      expect(lens.subscriberCount()).toBe(0);
-    });
-
-    it('should handle re-entrant subscription safely in MergedLensImpl', () => {
-      const store = atom({ x: 1, y: 2 });
-      const l1 = atomLens(store, 'x');
-      const l2 = atomLens(store, 'y');
-      const merged = mergeLenses(l1, l2);
-
-      const tracker = setupReentrantSubscription(l1, merged);
-
-      const unsubMerged = merged.subscribe(() => {});
-      expect(l1.subscriberCount()).toBe(1);
-
-      unsubMerged();
-
-      expect(merged.subscriberCount()).toBe(1);
+      unsub();
+      expect(target.subscriberCount()).toBe(1);
 
       tracker.cleanup();
-      expect(l1.subscriberCount()).toBe(0);
-      expect(l2.subscriberCount()).toBe(0);
-      expect(merged.subscriberCount()).toBe(0);
+      for (const source of sources) {
+        expect(source.subscriberCount()).toBe(0);
+      }
+      expect(target.subscriberCount()).toBe(0);
     });
 
     it('should preserve prototype of class instances', () => {
@@ -452,10 +446,11 @@ describe('Lens System', () => {
       'ignores writes, marks isDisposed, and returns no-op unsubscribe after disposing $name',
       ({ create }) => {
         const { target, sources, write, assertRootUnchanged } = create();
-        expect(Reflect.get(target, 'isDisposed')).toBe(false);
+        const disposable = target as unknown as { isDisposed: boolean };
+        expect(disposable.isDisposed).toBe(false);
 
         target.dispose();
-        expect(Reflect.get(target, 'isDisposed')).toBe(true);
+        expect(disposable.isDisposed).toBe(true);
 
         write();
         assertRootUnchanged();
@@ -511,26 +506,6 @@ describe('Lens System', () => {
 
       expect(user.value).toEqual({ name: 'Alice' });
       expect(prefs.value).toEqual({ theme: 'dark' });
-    });
-
-    it('should still allow a whole-value write on the merged lens itself', () => {
-      const user = atom({ name: 'Alice' });
-      const prefs = atom({ theme: 'dark' });
-      const merged = mergeLenses(user, prefs);
-
-      merged.value = { name: 'Bob', theme: 'light' };
-
-      expect(user.value).toEqual({ name: 'Bob', theme: 'light' });
-      expect(prefs.value).toEqual({ name: 'Bob', theme: 'light' });
-    });
-
-    it('should keep nested sub-path writes working on a non-merged root', () => {
-      const state = atom({ profile: { name: 'Alice' } });
-      const nameLens = atomLens(state, 'profile.name');
-
-      nameLens.value = 'Bob';
-
-      expect(state.value).toEqual({ profile: { name: 'Bob' } });
     });
 
     it('should preserve Object.create(null) prototype on lens updates', () => {

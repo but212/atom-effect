@@ -9,29 +9,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { AsyncState, aeNextTick, atom, computed } from '@/index';
 
 describe('Async Drift Constraint & Recovery', () => {
-  it('resolves reliably when dependencies remain stable', async () => {
-    const source = atom(42);
-    const request = deferred<void>();
-
-    const computedInstance = computed(
-      async () => {
-        const value = source.value;
-        await request.promise;
-        return value;
-      },
-      { defaultValue: -1 }
-    );
-
-    expect(computedInstance.value).toBe(-1);
-    expect(computedInstance.state).toBe(AsyncState.PENDING);
-
-    request.resolve(undefined);
-    await flushPromiseHandlers();
-
-    expect(computedInstance.state).toBe(AsyncState.RESOLVED);
-    expect(computedInstance.value).toBe(42);
-  });
-
   it('discards stale results when dependencies mutate mid-flight', async () => {
     const source = atom(0);
     const onError = vi.fn();

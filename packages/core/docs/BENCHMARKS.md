@@ -273,13 +273,9 @@ Measurements for internal scheduling and execution context management.
 
 | Pattern | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | :--------------------------------------------- | :----------- | :-------- | :------- |
-| deep chain (100 levels) | 121,035.17 | 0.0084 | 0.0138 |
-| diamond pattern (1 → 10 → 10 → 1) | 694,319.67 | 0.0015 | 0.0025 |
 | pyramid pattern (50 levels) | 184,852.29 | 0.0055 | 0.0078 |
 | mixed dependencies (100 atoms → 200 computeds) | 967,839.01 | 0.0010 | 0.0011 |
 | circular avoidance (x100) | 28,612.63 | 0.0353 | 0.0461 |
-| conditional dependencies (x100) | 36,541.24 | 0.0290 | 0.0493 |
-| array-based selection (x100) | 38,363.57 | 0.0264 | 0.0385 |
 | batch update: 10 random cells | 767,570.69 | 0.0014 | 0.0023 |
 | bulk update: replace full grid | 80,351.92 | 0.0192 | 0.1082 |
 | read performance: 2500 lenses | 6,006.56 | 0.1668 | 0.1851 |
@@ -298,7 +294,6 @@ Measurements for internal scheduling and execution context management.
 | [Atom] sort + filter + paginate | 5,365.52 | 0.1870 | 0.2160 |
 | [Manual] update single cell (x100) | 31,370.96 | 0.0365 | 0.1528 |
 | [Lens] update single cell (x100) | 27,997.38 | 0.0404 | 0.1567 |
-| select/deselect rows (Set-based) | 27,716.86 | 0.0382 | 0.1301 |
 
 #### Memory and Lifecycle
 
@@ -309,7 +304,6 @@ Measurements for internal scheduling and execution context management.
 | create and dispose 1000 units | 1,303.04 | 0.7674 | 1.4376 |
 | circular reference cleanup (100 cycles) | 115,070.64 | 0.0095 | 0.0192 |
 | 10K entity state tree management | 632,179.45 | 0.0023 | 0.0034 |
-| heap monitoring (1000 large atoms) | 6,089.84 | 0.1671 | 0.2670 |
 
 #### Efficiency: Batching vs Manual Propagation
 
@@ -317,8 +311,6 @@ Measurements for internal scheduling and execution context management.
 | :------------------------------ | :----------- | :-------- | :------- |
 | [Batch] form reset (20 fields) | 379,302.85 | 0.0072 | 0.0204 |
 | [Manual] form reset (20 fields) | 415,824.31 | 0.0057 | 0.0154 |
-| [Batch] state sync (100 atoms) | 27,108.16 | 0.0370 | 0.0434 |
-| [Manual] state sync (100 atoms) | 230,838.63 | 0.0044 | 0.0051 |
 
 #### Realistic Scenarios (Workflow & Pipelines)
 

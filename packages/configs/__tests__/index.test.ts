@@ -99,88 +99,72 @@ describe('packages/configs', () => {
         expect(viteConfig.build?.sourcemap).toBe(true);
         expect(viteConfig.build?.outDir).toBe('dist');
 
-        const libraryOptions = viteConfig.build?.lib;
+        const libraryOptions = viteConfig.build?.lib as LibraryOptions;
         expect(libraryOptions).toBeTypeOf('object');
-        if (libraryOptions && typeof libraryOptions === 'object') {
-          expect(libraryOptions.entry).toBe(`${TEST_DIRECTORY_PATH}/src/index.ts`);
-          expect(libraryOptions.name).toBe(TEST_PACKAGE_NAME);
-          expect(libraryOptions.formats).toEqual(['es']);
+        expect(libraryOptions.entry).toBe(`${TEST_DIRECTORY_PATH}/src/index.ts`);
+        expect(libraryOptions.name).toBe(TEST_PACKAGE_NAME);
+        expect(libraryOptions.formats).toEqual(['es']);
+      });
+
+      it.each([
+        {
+          label: 'uses kebab-case for UMD builds',
+          options: { formats: ['umd'] as NonNullable<LibraryOptions['formats']> },
+          cases: [
+            ['umd', `${TEST_KEBAB_NAME}.min.js`],
+            ['es', 'index.mjs'],
+            ['cjs', 'index.cjs'],
+          ] as const,
+        },
+        {
+          label: 'applies custom libFileNames overrides',
+          options: { libFileNames: { es: 'custom.js' } },
+          cases: [
+            ['es', 'custom.js'],
+            ['umd', `${TEST_KEBAB_NAME}.min.js`],
+          ] as const,
+        },
+      ])('should format fileName ($label)', async ({ options, cases }) => {
+        const viteConfig = await runFactory<UserConfig>(
+          defineViteConfig({
+            packageDir: TEST_DIRECTORY_PATH,
+            name: TEST_PACKAGE_NAME,
+            ...options,
+          })
+        );
+
+        const libraryOptions = viteConfig.build?.lib as LibraryOptions;
+        expect(libraryOptions).toBeTypeOf('object');
+        const getFileName = libraryOptions.fileName as (
+          format: string,
+          entryName: string
+        ) => string;
+        expect(getFileName).toBeTypeOf('function');
+        for (const [format, expected] of cases) {
+          expect(getFileName(format, 'index')).toBe(expected);
         }
       });
 
-      it('should format filename using kebab-case for UMD builds', async () => {
-        const viteConfig = await runFactory<UserConfig>(
-          defineViteConfig({
-            packageDir: TEST_DIRECTORY_PATH,
-            name: TEST_PACKAGE_NAME,
-            formats: ['umd'],
-          })
-        );
-
-        const libraryOptions = viteConfig.build?.lib;
-        expect(libraryOptions).toBeTypeOf('object');
-        const getFileName = (libraryOptions as LibraryOptions)?.fileName as (
-          format: string,
-          entryName: string
-        ) => string;
-        expect(getFileName).toBeTypeOf('function');
-        expect(getFileName('umd', 'index')).toBe(`${TEST_KEBAB_NAME}.min.js`);
-        expect(getFileName?.('es', 'index')).toBe('index.mjs');
-        expect(getFileName?.('cjs', 'index')).toBe('index.cjs');
-      });
-
-      it('should apply custom filename overrides if specified', async () => {
-        const viteConfig = await runFactory<UserConfig>(
-          defineViteConfig({
-            packageDir: TEST_DIRECTORY_PATH,
-            name: TEST_PACKAGE_NAME,
-            libFileNames: {
-              es: 'custom.js',
-            },
-          })
-        );
-
-        const libraryOptions = viteConfig.build?.lib;
-        expect(libraryOptions).toBeTypeOf('object');
-        const getFileName = (libraryOptions as LibraryOptions)?.fileName as (
-          format: string,
-          entryName: string
-        ) => string;
-        expect(getFileName).toBeTypeOf('function');
-        expect(getFileName('es', 'index')).toBe('custom.js');
-        expect(getFileName?.('umd', 'index')).toBe(`${TEST_KEBAB_NAME}.min.js`);
-      });
-
       describe('buildTarget options', () => {
-        it('should structure formats for bundle target', async () => {
+        it.each([
+          { buildTarget: 'bundle' as const, formats: ['umd'] },
+          { buildTarget: 'lib' as const, formats: ['es', 'cjs'] },
+        ])('should structure formats for $buildTarget target', async ({ buildTarget, formats }) => {
           const viteConfig = await runFactory<UserConfig>(
             defineViteConfig({
               packageDir: TEST_DIRECTORY_PATH,
               name: TEST_PACKAGE_NAME,
-              buildTarget: 'bundle',
+              buildTarget,
             })
           );
 
-          const libraryOptions = viteConfig.build?.lib;
+          const libraryOptions = viteConfig.build?.lib as LibraryOptions;
           expect(libraryOptions).toBeTypeOf('object');
-          expect((libraryOptions as LibraryOptions)?.formats).toEqual(['umd']);
+          expect(libraryOptions.formats).toEqual(formats);
         });
 
-        it('should structure formats for lib target', async () => {
-          const viteConfig = await runFactory<UserConfig>(
-            defineViteConfig({
-              packageDir: TEST_DIRECTORY_PATH,
-              name: TEST_PACKAGE_NAME,
-              buildTarget: 'lib',
-            })
-          );
-
-          const libraryOptions = viteConfig.build?.lib;
-          expect(libraryOptions).toBeTypeOf('object');
-          expect((libraryOptions as LibraryOptions)?.formats).toEqual(['es', 'cjs']);
-        });
-
-        it('should configure settings for types target', async () => {
+        it('should configure settings and resolve tsconfigPath for types target', async () => {
+          mockDts.mockClear();
           const viteConfig = await runFactory<UserConfig>(
             defineViteConfig({
               packageDir: TEST_DIRECTORY_PATH,
@@ -190,21 +174,11 @@ describe('packages/configs', () => {
           );
           expect(viteConfig.build?.emptyOutDir).toBe(true);
           expect(viteConfig.plugins).toHaveLength(1);
-        });
-
-        it('should resolve tsconfigPath relative to packageDir instead of hardcoding ./tsconfig.build.json', async () => {
-          mockDts.mockClear();
-          await runFactory<UserConfig>(
-            defineViteConfig({
-              packageDir: TEST_DIRECTORY_PATH,
-              name: TEST_PACKAGE_NAME,
-              buildTarget: 'types',
+          expect(mockDts).toHaveBeenCalledWith(
+            expect.objectContaining({
+              tsconfigPath: `${TEST_DIRECTORY_PATH}/tsconfig.build.json`,
             })
           );
-          expect(mockDts).toHaveBeenCalled();
-          const callArgs = mockDts.mock.calls[0]?.[0];
-          expect(callArgs).toBeDefined();
-          expect(callArgs?.tsconfigPath).toBe(`${TEST_DIRECTORY_PATH}/tsconfig.build.json`);
         });
       });
     });
@@ -217,7 +191,7 @@ describe('packages/configs', () => {
         );
 
         expect(typeof configFactory).toBe('function');
-        const viteConfig = await (configFactory as ConfigFactory<UserConfig>)();
+        const viteConfig = await runFactory<UserConfig>(configFactory);
 
         expect(viteConfig.build?.target).toBe('ES2020');
         expect(viteConfig.build?.minify).toBe(false);
@@ -234,7 +208,7 @@ describe('packages/configs', () => {
           })
         );
 
-        const viteConfig = await (configFactory as ConfigFactory<UserConfig>)();
+        const viteConfig = await runFactory<UserConfig>(configFactory);
         expect(viteConfig.build?.minify).toBe(true);
       });
 
@@ -278,73 +252,69 @@ describe('packages/configs', () => {
     });
   });
 
-  describe('vitest config helpers', () => {
-    describe('defineVitestConfig', () => {
-      it('should generate base vitest config with default coverage options', async () => {
-        const vitestConfig = await runFactory<ViteUserConfig>(
-          defineVitestConfig(TEST_DIRECTORY_PATH)
-        );
-        expect(vitestConfig.resolve?.alias).toEqual({ '@': `${TEST_DIRECTORY_PATH}/src` });
-        expect(vitestConfig.test?.globals).toBe(true);
-        expect(vitestConfig.test?.coverage?.provider).toBe('v8');
-        expect(vitestConfig.test?.coverage?.exclude).toBe(baseCoverageExclusionPatterns);
+  describe('defineVitestConfig', () => {
+    it('should generate base vitest config with default coverage options', async () => {
+      const vitestConfig = await runFactory<ViteUserConfig>(
+        defineVitestConfig(TEST_DIRECTORY_PATH)
+      );
+      expect(vitestConfig.resolve?.alias).toEqual({ '@': `${TEST_DIRECTORY_PATH}/src` });
+      expect(vitestConfig.test?.globals).toBe(true);
+      expect(vitestConfig.test?.coverage?.provider).toBe('v8');
+      expect(vitestConfig.test?.coverage?.exclude).toBe(baseCoverageExclusionPatterns);
+    });
+
+    it('should merge Vitest overrides successfully', async () => {
+      const configFactory = defineVitestConfig(TEST_DIRECTORY_PATH, {
+        test: {
+          environment: 'jsdom',
+          globals: false,
+        },
       });
 
-      it('should merge Vitest overrides successfully', async () => {
-        const configFactory = defineVitestConfig(TEST_DIRECTORY_PATH, {
-          test: {
-            environment: 'jsdom',
-            globals: false,
-          },
-        });
+      expect(typeof configFactory).toBe('function');
+      const vitestConfig = await runFactory<ViteUserConfig>(configFactory);
 
-        expect(typeof configFactory).toBe('function');
-        const vitestConfig = await (configFactory as ConfigFactory<ViteUserConfig>)();
-
-        expect(vitestConfig.test?.environment).toBe('jsdom');
-        expect(vitestConfig.test?.globals).toBe(false);
-        expect(vitestConfig.resolve?.alias).toEqual({ '@': `${TEST_DIRECTORY_PATH}/src` });
-      });
+      expect(vitestConfig.test?.environment).toBe('jsdom');
+      expect(vitestConfig.test?.globals).toBe(false);
+      expect(vitestConfig.resolve?.alias).toEqual({ '@': `${TEST_DIRECTORY_PATH}/src` });
     });
   });
 
-  describe('benchmark config helpers', () => {
-    describe('defineVitestBenchConfig', () => {
-      it('should generate base benchmarking configurations', async () => {
-        const vitestConfig = await runFactory<ViteUserConfig>(
-          defineVitestBenchConfig(TEST_DIRECTORY_PATH)
-        );
-        expect(vitestConfig.resolve?.alias).toEqual({ '@': `${TEST_DIRECTORY_PATH}/src` });
-        expect(vitestConfig.test?.benchmark?.include).toEqual(['__benchmarks__/**/*.bench.ts']);
-      });
+  describe('defineVitestBenchConfig', () => {
+    it('should generate base benchmarking configurations', async () => {
+      const vitestConfig = await runFactory<ViteUserConfig>(
+        defineVitestBenchConfig(TEST_DIRECTORY_PATH)
+      );
+      expect(vitestConfig.resolve?.alias).toEqual({ '@': `${TEST_DIRECTORY_PATH}/src` });
+      expect(vitestConfig.test?.benchmark?.include).toEqual(['__benchmarks__/**/*.bench.ts']);
+    });
 
-      it('should completely override the benchmark include array instead of concatenating it', async () => {
-        const configFactory = defineVitestBenchConfig(TEST_DIRECTORY_PATH, {
-          test: {
-            benchmark: {
-              include: ['my-bench.ts'],
-            },
+    it('should completely override the benchmark include array instead of concatenating it', async () => {
+      const configFactory = defineVitestBenchConfig(TEST_DIRECTORY_PATH, {
+        test: {
+          benchmark: {
+            include: ['my-bench.ts'],
           },
-        });
-
-        expect(typeof configFactory).toBe('function');
-        const vitestConfig = await (configFactory as ConfigFactory<ViteUserConfig>)();
-        expect(vitestConfig.test?.benchmark?.include).toEqual(['my-bench.ts']);
+        },
       });
 
-      it('should merge other Vitest benchmark configuration properties successfully', async () => {
-        const configFactory = defineVitestBenchConfig(TEST_DIRECTORY_PATH, {
-          test: {
-            benchmark: {
-              exclude: ['**/custom-exclude/**'],
-            },
+      expect(typeof configFactory).toBe('function');
+      const vitestConfig = await runFactory<ViteUserConfig>(configFactory);
+      expect(vitestConfig.test?.benchmark?.include).toEqual(['my-bench.ts']);
+    });
+
+    it('should merge other Vitest benchmark configuration properties successfully', async () => {
+      const configFactory = defineVitestBenchConfig(TEST_DIRECTORY_PATH, {
+        test: {
+          benchmark: {
+            exclude: ['**/custom-exclude/**'],
           },
-        });
-
-        const vitestConfig = await (configFactory as ConfigFactory<ViteUserConfig>)();
-        expect(vitestConfig.test?.benchmark?.include).toEqual(['__benchmarks__/**/*.bench.ts']);
-        expect(vitestConfig.test?.benchmark?.exclude).toContain('**/custom-exclude/**');
+        },
       });
+
+      const vitestConfig = await runFactory<ViteUserConfig>(configFactory);
+      expect(vitestConfig.test?.benchmark?.include).toEqual(['__benchmarks__/**/*.bench.ts']);
+      expect(vitestConfig.test?.benchmark?.exclude).toContain('**/custom-exclude/**');
     });
   });
 });

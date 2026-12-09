@@ -11,7 +11,6 @@ Benchmarking suite for `@but212/atom-effect-jquery` to measure DOM binding perfo
 | **List Render** | Reconciliation (100 items) | 2.0K ops/sec | Keyed 3-pass reconciliation |
 | **Input (DOM→Atom)** | 100 events | 3.0K ops/sec | Direct event-to-atom synchronization |
 | **Todo App** | Full workflow | 25.9K ops/sec | Batch-optimized workflow execution |
-| **Dashboard** | Fan-in chain | 465.3 ops/sec | Multi-level propagation chain |
 
 ---
 
@@ -107,7 +106,6 @@ Located in `__benchmarks__/macro/`, these test combined DOM scenarios:
 | atomList reconciliation (100 items) | 2.0K ops/sec | Frequency for 100-item reconciliation cycles |
 | atomVal DOM→Atom (100 events) | 3.0K ops/sec | Frequency for 100 sequential input events |
 | Todo full workflow | 25.9K ops/sec | Frequency for combined CRUD operations |
-| Dashboard fan-in | 465.3 ops/sec | Frequency for multi-level fan-in propagation |
 
 ## Contributing Benchmarks
 
@@ -182,13 +180,11 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | atomMount initial setup (100 elements) | 1,167.14 | 0.9437 | 4.3250 |
 | atomMount replacement (1 element x 100 re-mounts) | 2,318.31 | 0.4653 | 0.7000 |
 | atomUnmount (100 elements) | 1,146.86 | 0.9510 | 4.2350 |
-| mount and deep unmount (depth 4, breadth 3 ~ 120 nodes) | 8,655.85 | 0.1151 | 0.3000 |
 
 #### Sanitize: Safe Content & Vulnerability checks
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | -------------------------------------------------------- | ------------- | --------- | -------- |
-| sanitize small safe HTML | 12,653,819.90 | 0.0001 | 0.0000 |
 | sanitize medium safe HTML | 13,236,766.87 | 0.0001 | 0.0000 |
 | scrub blacklisted tags (script, iframe) | 56,915.00 | 0.0157 | 0.1000 |
 | scrub inline event attributes (onerror, onload, onclick) | 71,528.87 | 0.0126 | 0.1000 |
@@ -230,7 +226,6 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | Prepend 100 items (Head insertion) | 188.42 | 6.2745 | 20.7100 |
 | Reverse list (1000 items diff & swap) | 183.76 | 6.5675 | 19.9050 |
 | Filter/Remove 500 items | 189.57 | 6.3115 | 23.8030 |
-| Clear all items | 189.61 | 6.2785 | 21.2000 |
 
 #### Registry: Deep Tree Cleanup
 
@@ -249,8 +244,6 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | ------------------------------------------------------------------------------------ | ------------ | --------- | -------- |
 | Full Workflow (small): Add(20) → Toggle(10) → Filter(active) → Delete(5) → All | 25,900.42 | 0.0312 | 0.1000 |
 | Full Workflow (large): Add(100) → Toggle(50) → Filter(active) → Delete(25) → All | 28,354.55 | 0.0290 | 0.1000 |
-| Full Workflow (massive): Add(500) → Toggle(250) → Filter(active) → Delete(125) → All | 15,735.54 | 0.0495 | 0.2000 |
-| Batch Deletion (500 items -> delete 250 items at once) | 570.12 | 1.9167 | 7.8000 |
 | Filter Toggling (500 items -> toggle active/completed/all 10 times) | 605.47 | 1.7947 | 8.4950 |
 
 #### Dashboard & Reactive Topology
@@ -261,4 +254,3 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md#benchmarks) for further deta
 | Mount/Unmount 100 components (10 cycles) | 48.41 | 21.2423 | 35.9000 |
 | Deep Propagation: 10-level Chain → 100 DOM Widgets (50 updates) | 1,533.57 | 0.7231 | 3.5780 |
 | Fan-out: 1 Atom → 100 Computed → 100 DOM Bindings | 1,411.85 | 0.7623 | 2.3330 |
-| Fan-in: 100 Atoms → 1 Computed → 1 DOM Binding | 465.29 | 2.1682 | 3.7000 |

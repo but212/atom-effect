@@ -161,8 +161,6 @@ describe('Core - Error Handling and Propagation', () => {
       expect(effectInstance.isDisposed).toBe(false);
       effectInstance.dispose();
       expect(effectInstance.isDisposed).toBe(true);
-
-      consoleSpy.mockRestore();
     });
   });
 });

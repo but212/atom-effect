@@ -37,48 +37,53 @@ describe('Core Symbols & Branding', () => {
   });
 
   describe('isAtom() / isWritable() / isComputed() / isEffect()', () => {
-    it('stamps writable atoms with Atom and Writable flags', () => {
-      const someAtom = atom(42);
-      const flags = (someAtom as { [BRAND]: number })[BRAND];
-
-      expect(flags & BrandFlags.Atom).toBeTruthy();
-      expect(flags & BrandFlags.Writable).toBeTruthy();
-      expect(flags & BrandFlags.Computed).toBeFalsy();
-      expect(flags & BrandFlags.Effect).toBeFalsy();
-
-      expect(isAtom(someAtom)).toBe(true);
-      expect(isWritable(someAtom)).toBe(true);
-      expect(isComputed(someAtom)).toBe(false);
-    });
-
-    it('stamps computed atoms with Atom and Computed flags', () => {
-      const computedInstance = computed(() => 100);
-      const flags = (computedInstance as { [BRAND]: number })[BRAND];
-
-      expect(flags & BrandFlags.Atom).toBeTruthy();
-      expect(flags & BrandFlags.Computed).toBeTruthy();
-      expect(flags & BrandFlags.Writable).toBeFalsy();
-      expect(flags & BrandFlags.Effect).toBeFalsy();
-
-      expect(isAtom(computedInstance)).toBe(true);
-      expect(isComputed(computedInstance)).toBe(true);
-      expect(isWritable(computedInstance)).toBe(false);
-    });
-
-    it('stamps effects with Effect flag only', () => {
-      const effectInstance = effect(() => {});
-      const flags = (effectInstance as { [BRAND]: number })[BRAND];
-
-      expect(flags & BrandFlags.Effect).toBeTruthy();
-      expect(flags & BrandFlags.Atom).toBeFalsy();
-      expect(flags & BrandFlags.Writable).toBeFalsy();
-      expect(flags & BrandFlags.Computed).toBeFalsy();
-
-      expect(isEffect(effectInstance)).toBe(true);
-      expect(isAtom(effectInstance)).toBe(false);
-
-      effectInstance.dispose();
-    });
+    it.each([
+      {
+        label: 'writable atoms with Atom and Writable flags',
+        create: () => atom(42),
+        expectedFlags: BrandFlags.Atom | BrandFlags.Writable,
+        expectedAtom: true,
+        expectedWritable: true,
+        expectedComputed: false,
+        expectedEffect: false,
+      },
+      {
+        label: 'computed atoms with Atom and Computed flags',
+        create: () => computed(() => 100),
+        expectedFlags: BrandFlags.Atom | BrandFlags.Computed,
+        expectedAtom: true,
+        expectedWritable: false,
+        expectedComputed: true,
+        expectedEffect: false,
+      },
+      {
+        label: 'effects with Effect flag only',
+        create: () => effect(() => {}),
+        expectedFlags: BrandFlags.Effect,
+        expectedAtom: false,
+        expectedWritable: false,
+        expectedComputed: false,
+        expectedEffect: true,
+      },
+    ])(
+      'stamps $label',
+      ({
+        create,
+        expectedFlags,
+        expectedAtom,
+        expectedWritable,
+        expectedComputed,
+        expectedEffect,
+      }) => {
+        const instance = create() as { [BRAND]: number; dispose?: () => void };
+        expect(instance[BRAND]).toBe(expectedFlags);
+        expect(isAtom(instance)).toBe(expectedAtom);
+        expect(isWritable(instance)).toBe(expectedWritable);
+        expect(isComputed(instance)).toBe(expectedComputed);
+        expect(isEffect(instance)).toBe(expectedEffect);
+        instance.dispose?.();
+      }
+    );
 
     it('does not identify plain objects as atoms even if they mimic the shape', () => {
       const fakeAtom = {

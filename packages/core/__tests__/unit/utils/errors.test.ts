@@ -69,10 +69,11 @@ describe('Error Handling System', () => {
       const json = serializeError(topError);
 
       expect(json.message).toBe('top');
-      const mid = Reflect.get(json as object, 'cause');
-      expect(mid.code).toBe('C1');
-      expect(mid.cause?.name).toBe('TypeError');
-      expect(mid.cause?.stack).toBeDefined();
+      const mid = (json as { cause?: { code?: string; cause?: { name?: string; stack?: string } } })
+        .cause;
+      expect(mid?.code).toBe('C1');
+      expect(mid?.cause?.name).toBe('TypeError');
+      expect(mid?.cause?.stack).toBeDefined();
     });
 
     it('normalizes circular object graphs nested in an Error cause', () => {

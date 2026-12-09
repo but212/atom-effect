@@ -1,6 +1,7 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import $ from '@/index';
 import { isDangerousCssValue, isDangerousUrl, sanitizeCache, sanitizeHtml } from '@/utils/sanitize';
+import { setupDOMCleanup } from './test-helpers';
 
 // ─── Security Test Kit ───────────────────────────────────────────────────────
 
@@ -120,9 +121,7 @@ const ATTACK_VECTORS = {
 // ─── Security Specification ──────────────────────────────────────────────────
 
 describe('Atom-Effect: Security Specification', () => {
-  afterEach(() => {
-    document.body.innerHTML = '';
-  });
+  setupDOMCleanup();
 
   describe('Structural Isolation: Tag Neutralization', () => {
     it.each(ATTACK_VECTORS.TAGS)('should neutralize $type tags', async ({ payload, target }) => {
@@ -164,56 +163,30 @@ describe('Atom-Effect: Security Specification', () => {
       expect(result).toContain('data-unsafe-attr="onclick,onmouseover,onmouseenter"');
     });
 
-    it('should prevent DOM Clobbering via sensitive attribute names', async () => {
-      const cases: Array<[string, string]> = [
-        ['<form><input id="attributes"></form>', 'id="attributes"'],
-        ['<img id="tagName">', 'id="tagname"'],
-        ['<iframe name="nodeName"></iframe>', 'name="nodename"'],
-      ];
-      for (const [payload, forbiddenAttr] of cases) {
+    it.each([
+      ['<form><input id="attributes"></form>', 'id="attributes"'],
+      ['<img id="tagName">', 'id="tagname"'],
+      ['<iframe name="nodeName"></iframe>', 'name="nodename"'],
+    ] as const)(
+      'should prevent DOM Clobbering via sensitive attribute: %s',
+      async (payload, forbiddenAttr) => {
         const result = (await TestKit.sanitize(payload)).toLowerCase();
         expect(result).not.toContain(forbiddenAttr);
       }
-    });
+    );
 
     it('should bypass shadowed host document methods during sanitization', () => {
       sanitizeCache.clear();
-      const documentObject = document as Document & Record<string, unknown>;
-      const originalCreateElement = Object.getOwnPropertyDescriptor(document, 'createElement');
-      const originalCreateTreeWalker = Object.getOwnPropertyDescriptor(
-        document,
-        'createTreeWalker'
+      vi.spyOn(document, 'createElement').mockImplementation(() => {
+        throw new Error('shadowed createElement');
+      });
+      vi.spyOn(document, 'createTreeWalker').mockImplementation(() => {
+        throw new Error('shadowed createTreeWalker');
+      });
+
+      expect(sanitizeHtml('<img src="native-prototype-test">')).toContain(
+        '<img src="native-prototype-test">'
       );
-
-      Object.defineProperty(documentObject, 'createElement', {
-        configurable: true,
-        value: () => {
-          throw new Error('shadowed createElement');
-        },
-      });
-      Object.defineProperty(documentObject, 'createTreeWalker', {
-        configurable: true,
-        value: () => {
-          throw new Error('shadowed createTreeWalker');
-        },
-      });
-
-      try {
-        expect(sanitizeHtml('<img src="native-prototype-test">')).toContain(
-          '<img src="native-prototype-test">'
-        );
-      } finally {
-        if (originalCreateElement) {
-          Object.defineProperty(documentObject, 'createElement', originalCreateElement);
-        } else {
-          Reflect.deleteProperty(documentObject, 'createElement');
-        }
-        if (originalCreateTreeWalker) {
-          Object.defineProperty(documentObject, 'createTreeWalker', originalCreateTreeWalker);
-        } else {
-          Reflect.deleteProperty(documentObject, 'createTreeWalker');
-        }
-      }
     });
   });
 
@@ -224,13 +197,13 @@ describe('Atom-Effect: Security Specification', () => {
       expect(result).toContain('data-unsafe-protocol:');
     });
 
-    it('should enforce security on all registered URL-sinks', async () => {
-      const sinks = ['href', 'src', 'action', 'formaction', 'data', 'poster', 'xlink:href'];
-      for (const sink of sinks) {
+    it.each(['href', 'src', 'action', 'formaction', 'data', 'poster', 'xlink:href'])(
+      'should enforce security on URL-sink: %s',
+      async (sink) => {
         const isBlocked = await TestKit.isUrlBlocked(sink, 'javascript:alert(1)');
         expect(isBlocked, `URI should be blocked for sink: ${sink}`).toBe(true);
       }
-    });
+    );
 
     it('Regression: should block double-encoded HTML entity bypass', async () => {
       const payload = '<a href="&#x26;#x6A;avascript:1"></a>';
@@ -267,16 +240,15 @@ describe('Atom-Effect: Security Specification', () => {
       expect(result).not.toContain('javascript');
     });
 
-    it('should detect and block platform-specific dangerous CSS properties', async () => {
-      const patterns = [
-        ['background', 'url(javascript:alert(1))'],
-        ['width', 'expression(alert(1))'],
-        ['-moz-binding', 'url(https://evil.com/xbl)'],
-      ] as const;
-      for (const [prop, value] of patterns) {
-        const isBlocked = await TestKit.isCssBlocked(prop, value);
-        expect(isBlocked, `CSS property "${prop}" should block value: ${value}`).toBe(true);
-      }
+    it.each([
+      ['background', 'url(javascript:alert(1))'],
+      ['width', 'expression(alert(1))'],
+      ['width', 'expression (alert(1))'],
+      ['-moz-binding', 'url(https://evil.com/xbl)'],
+      ['background-image', "url('safe.png'), url('javascript:alert(1)')"],
+    ] as const)('should detect and block dangerous CSS %s: %s', async (prop, value) => {
+      const isBlocked = await TestKit.isCssBlocked(prop, value);
+      expect(isBlocked, `CSS property "${prop}" should block value: ${value}`).toBe(true);
     });
 
     it('Regression: should prevent attribute injection via quote smuggling in style strings', async () => {
@@ -361,38 +333,32 @@ describe('Atom-Effect: Security Specification', () => {
       expect(sanitizeHtml('')).toBe('');
     });
 
-    it('should handle SVG sensitive SMIL/animation attributes', async () => {
-      const payload1 =
-        '<animate attributeName="onmouseover" from="javascript:alert(1)" to="safe" />';
-      const result1 = await TestKit.sanitize(payload1);
-      expect(result1).not.toContain('attributeName');
-      expect(result1).not.toContain('from');
-
-      const payload2 = '<animate attributeName="href" from="onclick" to="javascript:alert(2)" />';
-      const result2 = await TestKit.sanitize(payload2);
-      expect(result2).not.toContain('attributeName');
-      expect(result2).not.toContain('from');
-      expect(result2).not.toContain('to');
-
-      const payloadUpper = '<animate attributeName="ONCLICK" values="alert(1)" />';
-      const resultUpper = await TestKit.sanitize(payloadUpper);
-      expect(resultUpper).not.toContain('attributeName');
-
-      const payloadPadded = '<animate attributeName="  onclick  " values="alert(1)" />';
-      const resultPadded = await TestKit.sanitize(payloadPadded);
-      expect(resultPadded).not.toContain('attributeName');
-    });
-
-    it('should detect multi-url and spaced expression() in CSS style attributes', async () => {
-      const payloadMulti =
-        "<div style=\"background-image: url('safe.png'), url('javascript:alert(1)')\">test</div>";
-      const resultMulti = await TestKit.sanitize(payloadMulti);
-      expect(resultMulti).toContain('data-unsafe-css:');
-
-      const payloadSpaced = '<div style="width: expression (alert(1))">test</div>';
-      const resultSpaced = await TestKit.sanitize(payloadSpaced);
-      expect(resultSpaced).toContain('data-unsafe-css:');
-    });
+    it.each([
+      {
+        payload: '<animate attributeName="onmouseover" from="javascript:alert(1)" to="safe" />',
+        absent: ['attributeName', 'from'],
+      },
+      {
+        payload: '<animate attributeName="href" from="onclick" to="javascript:alert(2)" />',
+        absent: ['attributeName', 'from', 'to'],
+      },
+      {
+        payload: '<animate attributeName="ONCLICK" values="alert(1)" />',
+        absent: ['attributeName'],
+      },
+      {
+        payload: '<animate attributeName="  onclick  " values="alert(1)" />',
+        absent: ['attributeName'],
+      },
+    ])(
+      'should handle SVG sensitive SMIL/animation attributes: $payload',
+      async ({ payload, absent }) => {
+        const result = await TestKit.sanitize(payload);
+        for (const attr of absent) {
+          expect(result).not.toContain(attr);
+        }
+      }
+    );
 
     it('should not crash on __proto__ or bypass isDangerousContent on constructor attributes', () => {
       sanitizeCache.clear();
@@ -413,46 +379,22 @@ describe('Atom-Effect: Security Specification', () => {
     });
 
     it('should fail closed when required native DOM operations are unavailable', async () => {
-      const globalRecord = globalThis as Record<string, unknown>;
-      const originalTreeWalker = Object.getOwnPropertyDescriptor(globalRecord, 'TreeWalker');
-      const originalDocument = Object.getOwnPropertyDescriptor(globalRecord, 'Document');
       const loadFreshSanitize = (tag: string) =>
         import(
           /* @vite-ignore */ new URL(`../../src/utils/sanitize.ts?${tag}`, import.meta.url).href
         ) as Promise<typeof import('@/utils/sanitize')>;
 
-      try {
-        Object.defineProperty(globalRecord, 'TreeWalker', {
-          configurable: true,
-          value: undefined,
-        });
-        const withoutWalker = await loadFreshSanitize('no-walker');
-        const payload = '<script>alert(1)</script><img src=x onerror=alert(1)>';
-        expect(() => withoutWalker.sanitizeHtml(payload)).toThrow(TypeError);
-        expect(withoutWalker.sanitizeCache.has(payload)).toBe(false);
+      vi.stubGlobal('TreeWalker', undefined);
+      const withoutWalker = await loadFreshSanitize('no-walker');
+      const payload = '<script>alert(1)</script><img src=x onerror=alert(1)>';
+      expect(() => withoutWalker.sanitizeHtml(payload)).toThrow(TypeError);
+      expect(withoutWalker.sanitizeCache.has(payload)).toBe(false);
 
-        if (originalTreeWalker) {
-          Object.defineProperty(globalRecord, 'TreeWalker', originalTreeWalker);
-        }
-        Object.defineProperty(globalRecord, 'Document', {
-          configurable: true,
-          value: undefined,
-        });
-        const withoutDocument = await loadFreshSanitize('no-document');
-        expect(() => withoutDocument.sanitizeHtml('<p>Hello</p>')).toThrow(TypeError);
-        expect(withoutDocument.sanitizeCache.has('<p>Hello</p>')).toBe(false);
-      } finally {
-        if (originalTreeWalker) {
-          Object.defineProperty(globalRecord, 'TreeWalker', originalTreeWalker);
-        } else {
-          Reflect.deleteProperty(globalRecord, 'TreeWalker');
-        }
-        if (originalDocument) {
-          Object.defineProperty(globalRecord, 'Document', originalDocument);
-        } else {
-          Reflect.deleteProperty(globalRecord, 'Document');
-        }
-      }
+      vi.unstubAllGlobals();
+      vi.stubGlobal('Document', undefined);
+      const withoutDocument = await loadFreshSanitize('no-document');
+      expect(() => withoutDocument.sanitizeHtml('<p>Hello</p>')).toThrow(TypeError);
+      expect(withoutDocument.sanitizeCache.has('<p>Hello</p>')).toBe(false);
     });
   });
 

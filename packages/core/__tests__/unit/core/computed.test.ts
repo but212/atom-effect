@@ -478,7 +478,7 @@ describe('Computed', () => {
     });
 
     it('should recover from system error (ReferenceError) and maintain tracking context integrity', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
 
       const computed1 = computed(() => {
         throw new ReferenceError('Mock ReferenceError');
@@ -503,7 +503,6 @@ describe('Computed', () => {
       expect(spy).toHaveBeenCalledTimes(2);
 
       subscribe.dispose();
-      consoleError.mockRestore();
     });
 
     it('should preserve dependencies when computed evaluation throws a system error (e.g., ReferenceError)', () => {
@@ -561,7 +560,7 @@ describe('Computed', () => {
     });
 
     it('should surface error state when lazy:false computation throws', () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const computedInstance = computed(
         () => {
           throw new Error('eager_failure');
@@ -572,11 +571,10 @@ describe('Computed', () => {
       expect(computedInstance.hasError).toBe(true);
       expect(computedInstance.lastError).not.toBeNull();
       expect(computedInstance.lastError?.message).toContain('eager_failure');
-      consoleError.mockRestore();
     });
 
     it('should clear error state when computation recovers from error', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       let shouldFail = true;
       const source = atom(0);
       const computedInstance = computed(() => {
@@ -606,11 +604,10 @@ describe('Computed', () => {
       computedInstance.dispose();
       expect(computedInstance.isRejected).toBe(false);
       expect(computedInstance.lastError).toBeNull();
-      consoleError.mockRestore();
     });
 
     it('should aggregate errors from upstream computed dependencies', () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const failing = computed(() => {
         throw new Error('upstream_error');
       });
@@ -627,7 +624,6 @@ describe('Computed', () => {
       const errs = downstream.errors;
       expect(errs.length).toBeGreaterThan(0);
       expect(errs.some((e) => e.message.includes('upstream_error'))).toBe(true);
-      consoleError.mockRestore();
     });
 
     it('tracks upstream errors only while the failing computed is a dependency', () => {

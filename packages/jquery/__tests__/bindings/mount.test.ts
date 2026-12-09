@@ -49,7 +49,6 @@ describe('Atom Mount (Component Lifecycle)', () => {
 
     $element.atomUnbind();
     expect(cleanup).toHaveBeenCalledTimes(1);
-    $element.remove();
   });
 
   it('should recursively cleanup descendants', () => {
@@ -154,7 +153,6 @@ describe('Atom Mount (Component Lifecycle)', () => {
       expect(Object.isFrozen(props)).toBe(true);
     });
     expect(receivedProps).toHaveLength(2);
-    $items.remove();
 
     const $host = $('<div>').appendTo(document.body);
     const order: string[] = [];
@@ -169,7 +167,6 @@ describe('Atom Mount (Component Lifecycle)', () => {
     });
     $host.atomUnbind();
     expect(order).toEqual(['teardown', 'handler']);
-    $host.remove();
   });
 
   it('supports atomUnmount as an alias for atomUnbind', () => {
@@ -178,6 +175,5 @@ describe('Atom Mount (Component Lifecycle)', () => {
     $host.atomMount(() => cleanup);
     $host.atomUnmount();
     expect(cleanup).toHaveBeenCalledTimes(1);
-    $host.remove();
   });
 });

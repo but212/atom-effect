@@ -305,7 +305,6 @@ describe('Atom', () => {
       unsubFirst();
       expect(someAtom.subscriberCount()).toBe(5);
       expect(() => unsubFirst()).not.toThrow();
-      consoleWarn.mockRestore();
     });
 
     it('should isolate subscriber errors and log across all slots and overflow', async () => {
@@ -325,7 +324,6 @@ describe('Atom', () => {
 
       expect(good).toHaveBeenCalledTimes(1);
       expect(consoleError).toHaveBeenCalledTimes(6);
-      consoleError.mockRestore();
     });
   });
 

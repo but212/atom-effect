@@ -196,10 +196,6 @@ const OVERVIEW_SCHEMAS = [
         key: 'full workflow (small): add(20) → toggle(10) → filter(active) → delete(5) → all',
         format: 'hz',
       },
-      '**Dashboard** | Fan-in chain': {
-        key: 'fan-in: 100 atoms → 1 computed → 1 DOM binding',
-        format: 'hz',
-      },
     },
   },
   {
@@ -223,7 +219,6 @@ const OVERVIEW_SCHEMAS = [
         key: 'full workflow (small): add(20) → toggle(10) → filter(active) → delete(5) → all',
         format: 'hz',
       },
-      'Dashboard fan-in': { key: 'fan-in: 100 atoms → 1 computed → 1 DOM binding', format: 'hz' },
     },
   },
   {

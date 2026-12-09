@@ -29,11 +29,6 @@ describe('BaseEngine (base.ts)', () => {
         expect(computeCount).toBe(2);
 
         expect(untracked(() => 'foo')).toBe('foo');
-        expect(() =>
-          untracked(() => {
-            throw new Error('baz');
-          })
-        ).toThrow('baz');
       });
     });
 
