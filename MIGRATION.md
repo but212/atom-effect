@@ -4,6 +4,8 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 
 | Version    | Package | Breaking change                                                                                                                  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| Unreleased | Core    | `globalScheduler.schedule()` returns `void`; `IS_DEV` static evaluation; `composeLens` and error `_tag` removed                  |
+| Unreleased | jQuery  | `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()` removed                                               |
 | Unreleased | Utils   | `Result.isErr()` and `SlotBuffer.dispose()` removed                                                                              |
 | v0.35.0    | jQuery  | `$.route`, `$.atomFetch`, `$.useAtomComponent`, `$.provideAtom`, `$.injectAtom` and their types removed                          |
 | v0.35.0 | jQuery  | `$.atomNav` removed                                                                                                              |
@@ -17,6 +19,18 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 ---
 
 ## Unreleased
+
+### Core: Scheduler, `IS_DEV`, `composeLens`, and error `_tag` changes
+
+- `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (instead of returning `Result<void, Error>`).
+- Aggregate execution overflow now uses `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` instead of `AggregateExecutionLimitError`. During a queued flush, the scheduler logs the error and calls `globalScheduler.onOverflow` if configured; `aeNextTick()` does not reject for this overflow. A direct `effect()` or `.run()` call can throw this error if it hits the limit.
+- `IS_DEV` is evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV`; `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups are removed.
+- `composeLens` is removed from public exports; use `atomLens(lens, path)` directly.
+- `_tag` is removed from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`; use `instanceof` or `.name` / `.code` instead.
+
+### jQuery: `atomForm` and form-binding APIs removed
+
+- `.atomForm()`, `atomBind({ form })`, `FormOptions`, and `refreshFormBinding()` are removed; use `.atomVal()` and `.atomChecked()` for two-way form control bindings.
 
 ### Utils: `Result.isErr()` and `SlotBuffer.dispose()` removed
 

@@ -9,10 +9,10 @@
 
 #### Changed
 
-- **BREAKING** **Scheduler**: `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (was `Result<void, Error>`); aggregate execution limit overflow throws `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` (was `AggregateExecutionLimitError`).
+- **BREAKING** **Scheduler**: `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (was `Result<void, Error>`); aggregate execution overflow is reported as `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` (was `AggregateExecutionLimitError`). See [MIGRATION.md](./MIGRATION.md#core-scheduler-is_dev-composelens-and-error-_tag-changes) for when it throws.
 - **BREAKING** **Constants**: `IS_DEV` is evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV` (removed `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups).
 - **Exports**: Exported `Executable`, `Subscriber`, and `SubscriberTarget` types from the public entry point.
-- **Internal**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `ReactiveTracker` (`truncateDepsFrom`, `isDepsDirty`); collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`; extracted `ReactiveNodeBase` and `SubscribableBase` in `base.ts`, replacing `ReactiveNode` with `SubscribableNode`; replaced `SCHEDULER_STATE.BATCHING` with `#batchDepth > 0`; removed obsolete `base.ts` tracking helpers and internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`).
+- **Internal**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `ReactiveTracker` (`truncateDepsFrom`, `isDepsDirty`); collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`; replaced `ReactiveNode` with `SubscribableNode`; replaced `SCHEDULER_STATE.BATCHING` with `#batchDepth > 0`; removed obsolete `base.ts` tracking helpers and internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`).
 
 #### Removed
 

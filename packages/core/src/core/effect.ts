@@ -53,18 +53,18 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   #windowStartTimestampMs = 0;
   #totalExecutionCount = 0;
 
-  constructor(effectCallback: EffectFunction, options: EffectOptions = {}) {
+  constructor(effectCallback: EffectFunction, options?: EffectOptions) {
     super();
     this.#effectCallback = effectCallback;
-    this.#onErrorCallback = options.onError ?? null;
+    this.#onErrorCallback = options?.onError ?? null;
 
     this.#maxExecutionsPerSecondLimit =
-      options.maxExecutionsPerSecond ?? SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_SECOND;
+      options?.maxExecutionsPerSecond ?? SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_SECOND;
     this.#maxExecutionsPerFlushLimit =
-      options.maxExecutionsPerFlush ?? SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_EFFECT;
+      options?.maxExecutionsPerFlush ?? SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_EFFECT;
 
     this.#notifyCallback =
-      (options.sync ?? false)
+      (options?.sync ?? false)
         ? () => {
             const executionResult = runInFlushScope(() => this.execute());
             if (
@@ -79,7 +79,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
           }
         : () => scheduler.schedule(this);
 
-    if (IS_DEV) debug.attachDebugInfo(this, 'effect', this.id, options.name);
+    if (IS_DEV) debug.attachDebugInfo(this, 'effect', this.id, options?.name);
   }
 
   /** Triggers the effect execution immediately. */
@@ -124,7 +124,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
       return Result.ok(undefined);
     }
 
-    if (!(force || this._depSlots.size === 0 || this.isDepsDirty(true))) {
+    if (!(force || (this._depSlots?.size ?? 0) === 0 || this.isDepsDirty(true))) {
       return Result.ok(undefined);
     }
 
@@ -313,7 +313,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
  * subscribe.dispose(); // Stops the effect
  * ```
  */
-export function effect(effectCallback: EffectFunction, options: EffectOptions = {}): EffectObject {
+export function effect(effectCallback: EffectFunction, options?: EffectOptions): EffectObject {
   if (typeof effectCallback !== 'function') {
     throw new EffectError(ERROR_MESSAGES.EFFECT_MUST_BE_FUNCTION);
   }

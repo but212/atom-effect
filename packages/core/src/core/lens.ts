@@ -11,16 +11,17 @@
  * root atom, so it re-runs when any part of the root changes.
  */
 
-import { shallowEqual } from '@but212/atom-effect-utils';
+import { type SlotBuffer, shallowEqual } from '@but212/atom-effect-utils';
 import { BRAND, BrandFlags, ERROR_MESSAGES, FLAGS, IS_DEV, UNINITIALIZED_EPOCH } from '@/constants';
-import { nodeNotifySubscribers, SubscribableBase } from '@/core/base';
+import { nodeNotifySubscribers, nodeSubscribe } from '@/core/base';
 import type {
+  DependencyId,
   MergedDependencyValue,
   SubscribableNode,
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
-import { debug, mergeAtomValues } from '@/utils';
+import { debug, generateId, mergeAtomValues } from '@/utils';
 import { getPathValue, type Paths, type PathValue, setDeepValue } from './lens-path';
 import { batch } from './scheduler';
 
@@ -35,14 +36,31 @@ import { batch } from './scheduler';
  *
  * @internal
  */
-abstract class BaseLens<T = unknown> extends SubscribableBase<T> {
+abstract class BaseLens<T = unknown> implements SubscribableNode<T> {
+  flags: number = 0;
   version = 0;
   _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
+  readonly id: DependencyId = generateId();
+  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
   #previousValue: T | undefined;
 
-  readonly isComputed = false;
-  readonly isRejected = false;
-  readonly hasError = false;
+  get isDisposed(): boolean {
+    return (this.flags & FLAGS.DISPOSED) !== 0;
+  }
+
+  get isComputed(): boolean {
+    return false;
+  }
+  get isRejected(): boolean {
+    return false;
+  }
+  get hasError(): boolean {
+    return false;
+  }
+
+  subscriberCount(): number {
+    return this._subscriberSlots?.size ?? 0;
+  }
 
   abstract get value(): T;
   abstract peek(): T;
@@ -52,9 +70,9 @@ abstract class BaseLens<T = unknown> extends SubscribableBase<T> {
   /** Releases every upstream subscription; must be safe to call repeatedly. */
   protected abstract _detach(): void;
 
-  override subscribe(listener: SubscriberTarget<T>): () => void {
+  subscribe(listener: SubscriberTarget<T>): () => void {
     const wasEmpty = (this._subscriberSlots?.size ?? 0) === 0;
-    const innerUnsubscribe = super.subscribe(listener);
+    const innerUnsubscribe = nodeSubscribe(this, listener);
     if (this.isDisposed) {
       return innerUnsubscribe;
     }

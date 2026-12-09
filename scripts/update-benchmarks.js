@@ -189,10 +189,6 @@ const OVERVIEW_SCHEMAS = [
         key: 'atom-effect: toggle class (100 elements x 100 toggles)',
         format: 'hz',
       },
-      '**List Render** | Reconciliation (100 items)': {
-        key: 'reconciliation: full shuffle 100 items',
-        format: 'hz',
-      },
       '**Input (DOM→Atom)** | 100 events': {
         key: 'Standard input event propagation (100 events)',
         format: 'hz',
@@ -218,10 +214,6 @@ const OVERVIEW_SCHEMAS = [
       },
       'atomClass toggle (100el × 100)': {
         key: 'atom-effect: toggle class (100 elements x 100 toggles)',
-        format: 'hz',
-      },
-      'atomList reconciliation (100 items)': {
-        key: 'reconciliation: full shuffle 100 items',
         format: 'hz',
       },
       'atomVal DOM→Atom (100 events)': {

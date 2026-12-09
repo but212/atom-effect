@@ -77,8 +77,8 @@ Async computeds operate as session-scoped state machines:
 
 Hybrid model avoiding `try-catch` overhead in hot paths:
 
-1. **Internal monadic propagation**: Internal checks (argument validation, loop budgets, disposed access, circularity) return `Result<T, Error>`. Exception: `.subscribe()` with an invalid listener throws `AtomError` immediately.
-2. **Synchronous boundary unwrapping**: Public boundaries (`.value` getters, factories, public scheduler wrappers) call `Result.unwrap`, throwing `ComputedError`, `EffectError`, or `SchedulerError`.
+1. **Internal monadic propagation**: Effect budget checks and `execute()` return `Result<void, Error>`. Argument validation at boundaries (`.subscribe()`, `scheduler.schedule()` in `IS_DEV`) throws `AtomError` / `SchedulerError` directly.
+2. **Synchronous boundary unwrapping**: Effect execution boundaries (`effect()`, `run()`) call `Result.unwrap`, throwing `EffectError` or `SchedulerError`.
 3. **Asynchronous scheduler isolation**: Failed flush jobs are wrapped in `SchedulerError` and logged — never unhandled rejections.
 4. **`defaultValue` fallback**: Ordinary computation and circular-reference failures are caught internally, returning `defaultValue` and recording the error on `errors`/`hasError` until a later successful recomputation. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
 
@@ -163,7 +163,7 @@ Options: `name`, `sync`, `onError`, `maxExecutionsPerFlush` (default 100), `maxE
 
 - **Guards**: `isAtom`, `isComputed`, `isEffect`, `isWritable`, `isPromise` (`Promise` or thenable).
 - **Low-level**: `getPathValue(source, parts)`, `setDeepValue(obj, keys, index, value)` (immutable, structural-sharing update).
-- **Debug**: `dumpGraph()` (active node metadata), `trackUpdate(id, name)`; auto-names `atom_1`, `calc_5`, `effect_3`.
+- **Debug**: `dumpGraph()` (active node metadata), `trackUpdate(id, name)`; auto-names `atom_1`, `calc_5`, `fx_3`.
 - **Internal**: `SlotBuffer` and `ReactiveTracker` dependency tracking with swap-based link reconciliation.
 
 ### 2.11 Architectural Rationale & Constraints
@@ -191,7 +191,7 @@ Onboarding and usage patterns: `packages/jquery/docs/`.
 Central dispatcher accepting `text`, `html`, `class`, `css`, `attr`, `prop`, `show`, `hide`, `val`, `checked`, `on`:
 
 - **Batched effect collection**: Collects effect-based bindings (`text`, `html`, `class`, `css`, `attr`, `prop`, `show`, `hide`) into a shared effect per element before applying imperative bindings (`val`, `checked`, `on`).
-- **Monomorphic strategy**: Resolves read/write strategy (e.g. `multipleSelect`) at construction, avoiding feature-detection branches on the reactive path.
+- **Select-mode specialization**: Detects `<select multiple>` once at binding creation (`isMultipleSelect`) to handle array read/write and equality checks.
 - **Local caching**: Caches the last written DOM value to avoid layout thrashing.
 - **Scoped radio synchronization**: Finds radio peers via scoped `querySelectorAll` on the form or root container (no persistent O(1) `WeakMap` cache).
 - `.atomUnbind()` disposes all bindings and effects on elements and descendants.

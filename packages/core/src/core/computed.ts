@@ -73,10 +73,8 @@ class ComputedAtomImpl<T>
   implements ComputedAtom<T>, Subscriber, SubscribableNode<T>
 {
   // Logic: Engine-exposed state (Public fields for monomorphic performance)
-  override flags: number = FLAGS.DIRTY | FLAGS.IDLE;
   public version: number = 0;
   public _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
-  public readonly isComputed = true;
   public _error: Error | null = null;
 
   public _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
@@ -93,21 +91,25 @@ class ComputedAtomImpl<T>
   #defaultValue: T | typeof UNSET;
   #onErrorCallback: ((error: Error) => void) | null;
 
-  constructor(computation: () => T | Promise<T>, options: ComputedOptions<T> = {}) {
-    super();
+  constructor(computation: () => T | Promise<T>, options?: ComputedOptions<T>) {
+    super(FLAGS.DIRTY | FLAGS.IDLE);
 
     this.#value = undefined as T;
 
-    this.#isEqual = options.equal ?? Object.is;
+    this.#isEqual = options?.equal ?? Object.is;
     this.#computationCallback = computation;
-    this.#defaultValue = 'defaultValue' in options ? (options.defaultValue as T) : UNSET;
-    this.#onErrorCallback = options.onError ?? null;
+    this.#defaultValue = options && 'defaultValue' in options ? (options.defaultValue as T) : UNSET;
+    this.#onErrorCallback = options?.onError ?? null;
 
-    if (IS_DEV) debug.attachDebugInfo(this, 'computed', this.id, options.name);
+    if (IS_DEV) debug.attachDebugInfo(this, 'computed', this.id, options?.name);
 
-    if (options.lazy === false) {
+    if (options?.lazy === false) {
       this.#recompute();
     }
+  }
+
+  get isComputed(): boolean {
+    return true;
   }
 
   get isDirty(): boolean {
@@ -158,7 +160,7 @@ class ComputedAtomImpl<T>
         (currentFlags & (FLAGS.FORCE_COMPUTE | FLAGS.DIRTY)) !== 0 ||
         asyncState === FLAGS.IDLE ||
         this.isDepsDirty(true) ||
-        (asyncState === FLAGS.RESOLVED && this._depSlots.size === 0)
+        (asyncState === FLAGS.RESOLVED && (this._depSlots?.size ?? 0) === 0)
       ) {
         this.#recompute();
       } else {
@@ -462,10 +464,12 @@ function collectErrorsRecursive(startNode: ComputedAtomImpl<any>, stopOnFirst: b
 
     if (node._hasComputedDeps) {
       const slots = node._depSlots;
-      const slotsLength = slots.length;
-      for (let i = 0; i < slotsLength; i++) {
-        const dependency = slots.at(i)?.node;
-        if (dependency instanceof ComputedAtomImpl && walk(dependency)) return true;
+      if (slots) {
+        const slotsLength = slots.length;
+        for (let i = 0; i < slotsLength; i++) {
+          const dependency = slots.at(i)?.node;
+          if (dependency instanceof ComputedAtomImpl && walk(dependency)) return true;
+        }
       }
     }
     return false;
@@ -512,7 +516,7 @@ export function computed<T>(
 ): ComputedAtom<T>;
 export function computed<T>(
   computationCallback: () => T | Promise<T>,
-  options: ComputedOptions<T> = {}
+  options?: ComputedOptions<T>
 ): ComputedAtom<T> {
   if (typeof computationCallback !== 'function') {
     throw new ComputedError(ERROR_MESSAGES.COMPUTED_MUST_BE_FUNCTION);

@@ -11,6 +11,7 @@
  * as data sources for Computeds and Effects.
  */
 
+import type { SlotBuffer } from '@but212/atom-effect-utils';
 import {
   BRAND,
   BrandFlags,
@@ -21,9 +22,16 @@ import {
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
-import { nodeNotifySubscribers, SubscribableBase, trackingContext } from '@/core/base';
-import type { AtomOptions, SchedulerJobObject, WritableAtom } from '@/types';
-import { AtomError, debug, nextSmi, SchedulerError } from '@/utils';
+import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/base';
+import type {
+  AtomOptions,
+  DependencyId,
+  SchedulerJobObject,
+  SubscribableNode,
+  SubscriberTarget,
+  WritableAtom,
+} from '@/types';
+import { AtomError, debug, generateId, nextSmi, SchedulerError } from '@/utils';
 import { scheduler } from './scheduler';
 
 /**
@@ -35,10 +43,13 @@ import { scheduler } from './scheduler';
  *
  * @internal
  */
-class AtomImpl<T> extends SubscribableBase<T> implements WritableAtom<T>, SchedulerJobObject {
+class AtomImpl<T> implements WritableAtom<T>, SchedulerJobObject, SubscribableNode<T> {
+  flags: number = 0;
   version: number = 0;
   _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
   _nextEpoch: number | undefined = undefined;
+  readonly id: DependencyId = generateId();
+  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
 
   #value: T;
   #pendingPreviousValue: T | typeof UNSET = UNSET;
@@ -48,7 +59,6 @@ class AtomImpl<T> extends SubscribableBase<T> implements WritableAtom<T>, Schedu
   readonly [BRAND] = BrandFlags.Atom | BrandFlags.Writable;
 
   constructor(initialValue: T, options?: AtomOptions<T>) {
-    super();
     this.#value = initialValue;
     this.#isEqual = options?.equal ?? Object.is;
 
@@ -59,10 +69,28 @@ class AtomImpl<T> extends SubscribableBase<T> implements WritableAtom<T>, Schedu
     if (IS_DEV) debug.attachDebugInfo(this, 'atom', this.id, options?.name);
   }
 
-  // ReactiveNode Personality Traits (Declarative Data)
-  readonly isComputed = false;
-  readonly isRejected = false;
-  readonly hasError = false;
+  get isDisposed(): boolean {
+    return (this.flags & FLAGS.DISPOSED) !== 0;
+  }
+
+  // ReactiveNode Personality Traits (Prototype getters to avoid per-instance slots)
+  get isComputed(): boolean {
+    return false;
+  }
+  get isRejected(): boolean {
+    return false;
+  }
+  get hasError(): boolean {
+    return false;
+  }
+
+  subscriberCount(): number {
+    return this._subscriberSlots?.size ?? 0;
+  }
+
+  subscribe(listener: SubscriberTarget<T>): () => void {
+    return nodeSubscribe(this, listener);
+  }
 
   /**
    * Logic: Reactive Tracking
@@ -246,7 +274,7 @@ class AtomImpl<T> extends SubscribableBase<T> implements WritableAtom<T>, Schedu
  * count.value += 1; // Logs: "0 -> 1"
  * ```
  */
-export function atom<T>(initialValue: T, options: AtomOptions<T> = {}): WritableAtom<T> {
+export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom<T> {
   if (
     options != null &&
     typeof options === 'object' &&

@@ -13,45 +13,8 @@
 
 import { SlotBuffer } from '@but212/atom-effect-utils';
 import { ERROR_MESSAGES, FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type {
-  DependencyId,
-  DependencySubscriber,
-  SubscribableNode,
-  SubscriberTarget,
-} from '@/types';
-import { AtomError, generateId, wrapError } from '@/utils';
-
-/**
- * Minimal shared base for reactive nodes (`flags`, `id`, `isDisposed`).
- * @internal
- */
-export abstract class ReactiveNodeBase {
-  flags: number = 0;
-  readonly id: DependencyId = generateId();
-
-  get isDisposed(): boolean {
-    return (this.flags & FLAGS.DISPOSED) !== 0;
-  }
-}
-
-/**
- * Shared base for subscribable reactive nodes (`AtomImpl`, `BaseLens`).
- * @internal
- */
-export abstract class SubscribableBase<T = unknown>
-  extends ReactiveNodeBase
-  implements SubscribableNode<T>
-{
-  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
-
-  subscriberCount(): number {
-    return this._subscriberSlots?.size ?? 0;
-  }
-
-  subscribe(listener: SubscriberTarget<T>): () => void {
-    return nodeSubscribe(this, listener);
-  }
-}
+import type { DependencySubscriber, SubscribableNode, SubscriberTarget } from '@/types';
+import { AtomError, wrapError } from '@/utils';
 
 /**
  * Role: Global singleton orchestrating the current reactive tracking state.

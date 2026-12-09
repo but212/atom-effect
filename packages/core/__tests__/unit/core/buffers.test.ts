@@ -56,9 +56,9 @@ describe('ReactiveTracker Dependency Buffer', () => {
       tracker.addDependency(dep0);
       tracker.truncateDepsFrom(tracker._trackCount);
 
-      expect(tracker._depSlots.at(0)?.node).toBe(dep2);
-      expect(tracker._depSlots.at(1)?.node).toBe(dep1);
-      expect(tracker._depSlots.at(2)?.node).toBe(dep0);
+      expect(tracker._depSlots?.at(0)?.node).toBe(dep2);
+      expect(tracker._depSlots?.at(1)?.node).toBe(dep1);
+      expect(tracker._depSlots?.at(2)?.node).toBe(dep0);
       expect(dep2.subscribe).toHaveBeenCalledTimes(1);
     });
 
@@ -95,7 +95,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
       tracker.addDependency(dep0);
       tracker.truncateDepsFrom(tracker._trackCount);
 
-      expect(tracker._depSlots.size).toBe(1);
+      expect(tracker._depSlots?.size).toBe(1);
       expect(dep0.subscribe).toHaveBeenCalledTimes(1);
     });
 
@@ -107,15 +107,15 @@ describe('ReactiveTracker Dependency Buffer', () => {
       tracker.startTracking();
       tracker.addDependency(dep0);
       tracker.truncateDepsFrom(tracker._trackCount);
-      expect(tracker._depSlots.size).toBe(1);
+      expect(tracker._depSlots?.size).toBe(1);
 
       tracker.truncateDepsFrom(0);
-      expect(tracker._depSlots.size).toBe(0);
+      expect(tracker._depSlots?.size).toBe(0);
 
       tracker.startTracking();
       tracker.addDependency(dep1);
       tracker.truncateDepsFrom(tracker._trackCount);
-      expect(tracker._depSlots.size).toBe(1);
+      expect(tracker._depSlots?.size).toBe(1);
     });
   });
 
@@ -126,7 +126,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
       for (let i = 0; i < unsubscribeCallbacks.length; i++) {
         const u = unsubscribeCallbacks[i];
         if (u) {
-          tracker._depSlots.push(createLink(createMockDep(i), 1, u));
+          tracker.ensureDepSlots().push(createLink(createMockDep(i), 1, u));
         }
       }
 
@@ -137,7 +137,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
 
       tracker.truncateDepsFrom(0);
       expect(unsubscribeCallbacks[0]).toHaveBeenCalled();
-      expect(tracker._depSlots.size).toBe(0);
+      expect(tracker._depSlots?.size).toBe(0);
     });
 
     it('handles unsubscribe callback throwing errors during truncation', () => {
@@ -145,7 +145,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
       const errorThrowingUnsubscribe = () => {
         throw new Error('Unsubscribe failed error');
       };
-      tracker._depSlots.push(createLink(createMockDep(1), 1, errorThrowingUnsubscribe));
+      tracker.ensureDepSlots().push(createLink(createMockDep(1), 1, errorThrowingUnsubscribe));
 
       expect(() => {
         tracker.truncateDepsFrom(0);
@@ -167,7 +167,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
         subscribe: vi.fn(() => vi.fn()),
       };
 
-      tracker._depSlots.push(createLink(systemErrorDep as Dependency, 1));
+      tracker.ensureDepSlots().push(createLink(systemErrorDep as Dependency, 1));
 
       expect(() => tracker.isDepsDirty(true)).toThrow(RangeError);
     });
@@ -185,7 +185,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
         subscribe: vi.fn(() => vi.fn()),
       };
 
-      tracker._depSlots.push(createLink(customErrorDep as Dependency, 1));
+      tracker.ensureDepSlots().push(createLink(customErrorDep as Dependency, 1));
 
       expect(tracker.isDepsDirty(true)).toBe(true);
     });
@@ -202,7 +202,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
         },
         subscribe: vi.fn(() => vi.fn()),
       };
-      tracker._depSlots.push(createLink(computedDep as Dependency, 1));
+      tracker.ensureDepSlots().push(createLink(computedDep as Dependency, 1));
 
       const mockContext = {
         addDependency: vi.fn(),

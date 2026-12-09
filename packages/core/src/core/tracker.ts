@@ -12,18 +12,42 @@
 
 import { SlotBuffer } from '@but212/atom-effect-utils';
 import { FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type { Dependency, DependencyLink, DependencySubscriber, SubscriberTarget } from '@/types';
-import { debug, isSystemError, nextSmi } from '@/utils';
-import { ReactiveNodeBase, trackingContext, untracked } from './base';
+import type {
+  Dependency,
+  DependencyId,
+  DependencyLink,
+  DependencySubscriber,
+  SubscriberTarget,
+} from '@/types';
+import { debug, generateId, isSystemError, nextSmi } from '@/utils';
+import { trackingContext, untracked } from './base';
 
 let trackingSessionEpoch = 0;
 
-export abstract class ReactiveTracker extends ReactiveNodeBase implements DependencySubscriber {
-  _depSlots: SlotBuffer<DependencyLink> = new SlotBuffer<DependencyLink>();
+export abstract class ReactiveTracker implements DependencySubscriber {
+  flags: number;
+  readonly id: DependencyId = generateId();
+  _depSlots: SlotBuffer<DependencyLink> | null = null;
   _hasComputedDeps = false;
   _trackEpoch: number = 0;
   _trackCount: number = 0;
   _nextEpoch: number | undefined = undefined;
+
+  constructor(initialFlags = 0) {
+    this.flags = initialFlags;
+  }
+
+  get isDisposed(): boolean {
+    return (this.flags & FLAGS.DISPOSED) !== 0;
+  }
+
+  /** Lazily initializes and returns the dependency slot buffer. */
+  ensureDepSlots(): SlotBuffer<DependencyLink> {
+    if (!this._depSlots) {
+      this._depSlots = new SlotBuffer<DependencyLink>();
+    }
+    return this._depSlots;
+  }
 
   abstract addDependency(dependency: Dependency): void;
 
@@ -49,10 +73,12 @@ export abstract class ReactiveTracker extends ReactiveNodeBase implements Depend
 
     if (dependency._lastSeenEpoch > trackEpoch) {
       const slots = this._depSlots;
-      for (let i = 0; i < this._trackCount; i++) {
-        if (slots.at(i)?.node === dependency) {
-          dependency._lastSeenEpoch = trackEpoch;
-          return;
+      if (slots) {
+        for (let i = 0; i < this._trackCount; i++) {
+          if (slots.at(i)?.node === dependency) {
+            dependency._lastSeenEpoch = trackEpoch;
+            return;
+          }
         }
       }
     }
@@ -63,13 +89,14 @@ export abstract class ReactiveTracker extends ReactiveNodeBase implements Depend
 
     if (!this.#claimExisting(dependency, trackIndex)) {
       const unsubscribe = dependency.subscribe(notifyCallback);
-      const occupant = this._depSlots.at(trackIndex);
-      this._depSlots.setAt(trackIndex, {
+      const slots = this.ensureDepSlots();
+      const occupant = slots.at(trackIndex);
+      slots.setAt(trackIndex, {
         node: dependency,
         version: dependency.version,
         unsubscribeCallback: unsubscribe,
       });
-      if (occupant !== null) this._depSlots.push(occupant);
+      if (occupant !== null) slots.push(occupant);
     }
 
     if (!this._hasComputedDeps && dependency.isComputed) {
@@ -82,7 +109,7 @@ export abstract class ReactiveTracker extends ReactiveNodeBase implements Depend
    */
   #claimExisting(dependency: Dependency, trackIndex: number): boolean {
     const slots = this._depSlots;
-    if (slots.length <= trackIndex) return false;
+    if (!slots || slots.length <= trackIndex) return false;
 
     const current = slots.at(trackIndex);
     if (current?.node === dependency) {
@@ -108,6 +135,10 @@ export abstract class ReactiveTracker extends ReactiveNodeBase implements Depend
    */
   truncateDepsFrom(index: number): void {
     const slots = this._depSlots;
+    if (!slots) {
+      this._hasComputedDeps = false;
+      return;
+    }
     const slotsLength = slots.length;
     if (index < slotsLength) {
       for (let i = index; i < slotsLength; i++) {
@@ -134,6 +165,7 @@ export abstract class ReactiveTracker extends ReactiveNodeBase implements Depend
    */
   isDepsDirty(deep = true): boolean {
     const slots = this._depSlots;
+    if (!slots) return false;
     const slotsLength = slots.length;
     if (slotsLength === 0) return false;
 
