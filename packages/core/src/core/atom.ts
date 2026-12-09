@@ -139,7 +139,9 @@ class AtomImpl<T> implements WritableAtom<T>, SchedulerJobObject, SubscribableNo
     // Computed nodes must become dirty on every write, not only the first of a
     // pending notification, so pull reads observe the latest source value even
     // while ordinary notifications remain batched.
-    nodeNotifySubscribers(this, undefined, undefined, true);
+    if ((this.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
+      nodeNotifySubscribers(this, undefined, undefined, true);
+    }
 
     // Optimization: Avoid redundant scheduling if already queued.
     if ((this.flags & SCHED) !== 0) return;

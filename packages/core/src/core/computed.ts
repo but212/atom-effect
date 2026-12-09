@@ -24,13 +24,7 @@ import {
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
-import {
-  nodeNotifySubscribers,
-  nodeSubscribe,
-  runInTrackingContext,
-  trackingContext,
-  untracked,
-} from '@/core/base';
+import { nodeNotifySubscribers, nodeSubscribe, trackingContext, untracked } from '@/core/base';
 import type {
   AsyncStateType,
   ComputedAtom,
@@ -56,6 +50,8 @@ import { ReactiveTracker } from './tracker';
 const STATE_MASKS = {
   CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
   LIFECYCLE_MASK: FLAGS.ASYNC_MASK | FLAGS.DIRTY,
+  STABLE_MASK:
+    FLAGS.ASYNC_MASK | FLAGS.DIRTY | FLAGS.FORCE_COMPUTE | FLAGS.DISPOSED | FLAGS.RECOMPUTING,
 } as const;
 
 /**
@@ -133,7 +129,7 @@ class ComputedAtomImpl<T>
   get value(): T {
     trackingContext.current?.addDependency(this);
 
-    if (this.#isStable()) return this.#value;
+    if ((this.flags & STATE_MASKS.STABLE_MASK) === FLAGS.RESOLVED) return this.#value;
 
     return this.#checkValueState();
   }
@@ -190,16 +186,6 @@ class ComputedAtomImpl<T>
     throw error;
   }
 
-  /**
-   * Logic: Stability Optimization
-   * A node is stable if it is RESOLVED and not marked as DIRTY or currently
-   * undergoing re-computation.
-   */
-  #isStable(): boolean {
-    const STABLE_MASK =
-      FLAGS.ASYNC_MASK | FLAGS.DIRTY | FLAGS.FORCE_COMPUTE | FLAGS.DISPOSED | FLAGS.RECOMPUTING;
-    return (this.flags & STABLE_MASK) === FLAGS.RESOLVED;
-  }
   /**
    * Reads the current cached value without triggering reactive tracking.
    */
@@ -326,13 +312,19 @@ class ComputedAtomImpl<T>
     if (!computationCallback) return;
 
     this.flags = (this.flags & ~FLAGS.FORCE_COMPUTE) | FLAGS.RECOMPUTING;
+    const prevSubscriber = trackingContext.current;
 
     try {
       this.startTracking();
+      if (prevSubscriber !== this) trackingContext.current = this;
 
       let computedValue: T | Promise<T>;
       try {
-        computedValue = runInTrackingContext(this, computationCallback);
+        try {
+          computedValue = computationCallback();
+        } finally {
+          if (prevSubscriber !== this) trackingContext.current = prevSubscriber;
+        }
       } catch (computationError) {
         if (isSystemError(computationError)) {
           throw computationError;

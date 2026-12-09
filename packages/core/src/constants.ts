@@ -154,6 +154,7 @@ export const IS_DEV: boolean =
  */
 export const FLAGS = {
   DISPOSED: 1 << 0,
+  HAS_COMPUTED_SUB: 1 << 1,
 
   DIRTY: 1 << 8,
   RECOMPUTING: 1 << 9,

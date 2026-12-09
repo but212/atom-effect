@@ -202,7 +202,6 @@ describe('Scheduler Engine', () => {
       scheduler.onOverflow = onOverflow;
       expect(scheduler.onOverflow).toBe(onOverflow);
 
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
       scheduler.maxFlushIterations = 10;
 
       const loop = () => scheduler.schedule(loop);
@@ -223,13 +222,10 @@ describe('Scheduler Engine', () => {
 
       scheduler.onOverflow = null;
       expect(scheduler.onOverflow).toBeNull();
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
 
     it('retries dropped jobs once so transient overload still converges', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       scheduler.maxFlushIterations = 10;
 
       let executions = 0;
@@ -245,14 +241,10 @@ describe('Scheduler Engine', () => {
       // Without one-shot recovery the job would halt at ~5-6 executions.
       // The retry must carry it well past a single flush budget.
       expect(executions).toBeGreaterThanOrEqual(8);
-
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
 
     it('flushes jobs scheduled from the onOverflow callback after a terminal overflow', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       scheduler.maxFlushIterations = 10;
 
       let overflows = 0;
@@ -275,14 +267,10 @@ describe('Scheduler Engine', () => {
 
       expect(overflows).toBeGreaterThanOrEqual(2);
       expect(probe).toHaveBeenCalledTimes(1);
-
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
 
     it('notifies atoms again after a terminal overflow dropped their pending notification', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       scheduler.maxFlushIterations = 10;
 
       const a = atom(0);
@@ -313,8 +301,6 @@ describe('Scheduler Engine', () => {
 
       a.dispose();
       b.dispose();
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
   });
 

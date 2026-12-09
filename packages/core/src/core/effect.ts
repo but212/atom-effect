@@ -24,12 +24,14 @@ import {
   SCHEDULER_CONFIG,
   UNINITIALIZED_EPOCH,
 } from '@/constants';
-import { runInTrackingContext } from '@/core/base';
+import { trackingContext } from '@/core/base';
 import type { Dependency, EffectFunction, EffectObject, EffectOptions, Subscriber } from '@/types';
 import { debug, EffectError, invokeErrorHandler, SchedulerError, wrapError } from '@/utils';
 import { isPromise } from '@/utils/type-guards';
 import { runInFlushScope, scheduler } from './scheduler';
 import { ReactiveTracker } from './tracker';
+
+const RESULT_OK: Result<void, Error> = Result.ok(undefined);
 
 class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
   /** @internal */
@@ -121,11 +123,11 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
     const flags = this.flags;
     const effectCallback = this.#effectCallback;
     if ((flags & (FLAGS.DISPOSED | FLAGS.EFFECT_EXECUTING)) !== 0 || !effectCallback) {
-      return Result.ok(undefined);
+      return RESULT_OK;
     }
 
     if (!(force || (this._depSlots?.size ?? 0) === 0 || this.isDepsDirty(true))) {
-      return Result.ok(undefined);
+      return RESULT_OK;
     }
 
     const budgetValidationResult = this.#validateBudget();
@@ -139,7 +141,14 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
     this.startTracking();
 
     try {
-      const executionResult = runInTrackingContext(this, effectCallback);
+      let executionResult: ReturnType<EffectFunction>;
+      const prevSubscriber = trackingContext.current;
+      if (prevSubscriber !== this) trackingContext.current = this;
+      try {
+        executionResult = effectCallback();
+      } finally {
+        if (prevSubscriber !== this) trackingContext.current = prevSubscriber;
+      }
       this.truncateDepsFrom(this._trackCount);
       this.#handleResult(executionResult, sessionId);
     } catch (executionError) {
@@ -149,7 +158,7 @@ class EffectImpl extends ReactiveTracker implements EffectObject, Subscriber {
       if (this.isDisposed) this.#releaseCallbacks();
     }
 
-    return Result.ok(undefined);
+    return RESULT_OK;
   }
 
   /** Registers a dependency during the tracking session. */

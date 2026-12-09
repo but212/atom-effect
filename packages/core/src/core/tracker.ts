@@ -20,7 +20,7 @@ import type {
   SubscriberTarget,
 } from '@/types';
 import { debug, generateId, isSystemError, nextSmi } from '@/utils';
-import { trackingContext, untracked } from './base';
+import { trackingContext } from './base';
 
 let trackingSessionEpoch = 0;
 
@@ -140,23 +140,31 @@ export abstract class ReactiveTracker implements DependencySubscriber {
       return;
     }
     const slotsLength = slots.length;
-    if (index < slotsLength) {
-      for (let i = index; i < slotsLength; i++) {
-        const link = slots.at(i);
-        if (link) {
-          try {
-            link.unsubscribeCallback();
-          } catch (unsubscribeError) {
-            if (IS_DEV) console.error(`${LOG_PREFIX} Unsubscribe failed:`, unsubscribeError);
-          }
+    if (index >= slotsLength) return;
+
+    for (let i = index; i < slotsLength; i++) {
+      const link = slots.at(i);
+      if (link) {
+        try {
+          link.unsubscribeCallback();
+        } catch (unsubscribeError) {
+          if (IS_DEV) console.error(`${LOG_PREFIX} Unsubscribe failed:`, unsubscribeError);
         }
       }
-      slots.truncateFrom(index);
     }
+    slots.truncateFrom(index);
 
     if (!this._hasComputedDeps) return;
 
-    this._hasComputedDeps = slots.some((link) => link.node.isComputed);
+    let hasComputed = false;
+    const remainingLength = slots.length;
+    for (let i = 0; i < remainingLength; i++) {
+      if (slots.at(i)?.node.isComputed) {
+        hasComputed = true;
+        break;
+      }
+    }
+    this._hasComputedDeps = hasComputed;
   }
 
   /**
@@ -176,18 +184,18 @@ export abstract class ReactiveTracker implements DependencySubscriber {
       const dependency = link.node;
 
       if (deep && dependency.isComputed) {
+        const prevCtx = trackingContext.current;
+        if (prevCtx !== null) trackingContext.current = null;
         try {
-          if (trackingContext.current) {
-            untracked(() => dependency.value);
-          } else {
-            dependency.value;
-          }
+          dependency.value;
         } catch (error) {
           if (IS_DEV) debug.trackEvaluationFailure(dependency.id);
           if (isSystemError(error)) {
             throw error;
           }
           return true;
+        } finally {
+          if (prevCtx !== null) trackingContext.current = prevCtx;
         }
       }
 

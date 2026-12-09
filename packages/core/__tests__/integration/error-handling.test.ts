@@ -2,6 +2,7 @@
  * @fileoverview Consolidated error handling and propagation tests
  */
 
+import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { aeNextTick, atom, computed, effect } from '@/index';
 
@@ -31,16 +32,8 @@ describe('Core - Error Handling and Propagation', () => {
       expect(computedZ.hasError).toBe(false);
       expect(computedZ.errors).toEqual([]);
 
-      try {
-        computedX.value;
-      } catch {
-        /* expected */
-      }
-      try {
-        computedY.value;
-      } catch {
-        /* expected */
-      }
+      expect(computedX.value).toBe(0);
+      expect(computedY.value).toBe(0);
 
       expect(computedZ.value).toBe(0); // 0 + 0
       expect(computedZ.hasError).toBe(true);
@@ -81,16 +74,8 @@ describe('Core - Error Handling and Propagation', () => {
       );
       const computedD = computed(() => computedB.value + computedC.value, { defaultValue: -1 });
 
-      try {
-        computedB.value;
-      } catch {
-        /* expected */
-      }
-      try {
-        computedC.value;
-      } catch {
-        /* expected */
-      }
+      expect(computedB.value).toBe(0);
+      expect(computedC.value).toBe(0);
 
       expect(computedD.value).toBe(0);
       expect(computedD.hasError).toBe(true);
@@ -106,12 +91,13 @@ describe('Core - Error Handling and Propagation', () => {
 
   describe('Async Lifecycle Error Propagation', () => {
     it('transitions asynchronously to rejected state and recovers fully upon retry', async () => {
-      vi.useFakeTimers();
       const shouldFail = atom(true);
+      let pendingRequest = deferred<void>();
       const user = computed(
         async () => {
-          await new Promise((resolve) => setTimeout(resolve, 10));
-          if (shouldFail.value) throw new Error('API Fail');
+          const fail = shouldFail.value;
+          await pendingRequest.promise;
+          if (fail) throw new Error('API Fail');
           return { name: 'Test' };
         },
         { defaultValue: null }
@@ -121,18 +107,20 @@ describe('Core - Error Handling and Propagation', () => {
       user.value;
       expect(user.state).toBe('pending');
 
-      await vi.advanceTimersByTimeAsync(10);
+      pendingRequest.resolve();
+      await flushPromiseHandlers();
 
       expect(user.state).toBe('rejected');
       expect(user.hasError).toBe(true);
       expect(user.errors[0]?.message).toContain('API Fail');
 
       shouldFail.value = false;
-      user.value; // retry
+      pendingRequest = deferred<void>();
       user.invalidate();
       user.value;
 
-      await vi.advanceTimersByTimeAsync(10);
+      pendingRequest.resolve();
+      await flushPromiseHandlers();
 
       expect(user.state).toBe('resolved');
       expect(user.hasError).toBe(false);

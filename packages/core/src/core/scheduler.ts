@@ -26,6 +26,8 @@ import { nextSmi, SchedulerError } from '@/utils';
 
 import { trackingContext } from './base';
 
+const RESULT_OK: Result<void, Error> = Result.ok(undefined);
+
 /**
  * Role: Central orchestrator for the reactive task lifecycle.
  *
@@ -190,7 +192,7 @@ class ReactiveScheduler {
    * are picked up by the re-arm in the microtask's finally block.
    */
   #armFlush(): void {
-    if ((this.#state & SCHEDULER_STATE.PROCESSING) !== 0) return;
+    if ((this.#state & SCHEDULER_STATE.PROCESSING) !== 0 || this.#batchDepth > 0) return;
     this.#state |= SCHEDULER_STATE.PROCESSING;
     queueMicrotask(() => {
       try {
@@ -341,9 +343,9 @@ class ReactiveScheduler {
 
   /** @internal - Tracks the number of jobs executed in the current cycle. */
   incrementFlushExecutionCount(job?: SchedulerJob): Result<void, Error> {
-    if (!this.#isSessionActive) return Result.ok(undefined);
+    if (!this.#isSessionActive) return RESULT_OK;
     const count = ++this.#sessionExecutionCount;
-    if (count <= SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH) return Result.ok(undefined);
+    if (count <= SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH) return RESULT_OK;
 
     const error = new SchedulerError(`${LOG_PREFIX} Infinite loop detected: limit exceeded.`, {
       code: ERROR_CODES.AGGREGATE_EXECUTION_LIMIT,
