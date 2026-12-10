@@ -502,7 +502,6 @@ describe('Chainable Methods', () => {
       expect($iframe.attr('title')).toBe('ok');
       expect($img.attr('srcset')).toBeUndefined();
       expect(warnSpy).toHaveBeenCalledTimes(5);
-      warnSpy.mockRestore();
     });
 
     it('Security: atomProp blocks dangerous properties, URLs, srcset, and style', async () => {
@@ -527,7 +526,6 @@ describe('Chainable Methods', () => {
       expect($link1.attr('href')).toBeUndefined();
       expect($link2.attr('href')).toBeUndefined();
       expect(warnSpy).toHaveBeenCalledTimes(6);
-      warnSpy.mockRestore();
     });
 
     it('Guards & invalid arguments: warns on invalid usage and ignores null maps', () => {
@@ -544,7 +542,6 @@ describe('Chainable Methods', () => {
 
       expect(warnSpy).toHaveBeenCalledTimes(4);
       expect($div).toBeInstanceOf($);
-      warnSpy.mockRestore();
     });
 
     it('Robustness: multi-element sets and static arrays', async () => {
@@ -632,7 +629,7 @@ describe('Chainable Methods', () => {
     });
 
     it('atomAttr: filterSafeMap isolates caller mutations and handles __proto__ safely', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      vi.spyOn(console, 'warn').mockImplementation(() => {});
       const a = $.atom('first');
       const b = $.atom('second');
       const attrs: Record<string, unknown> = { title: a };
@@ -653,7 +650,6 @@ describe('Chainable Methods', () => {
       await $.nextTick();
       expect($div2.attr('onclick')).toBeUndefined();
       expect($div2.attr('__proto__')).toBe('safe-val');
-      warnSpy.mockRestore();
     });
   });
 });

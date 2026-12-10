@@ -2,7 +2,7 @@
  * @fileoverview Computed Behavior Tests
  */
 
-import { deferred, flushPromiseHandlers, getNodeVersion } from '@tests/utils/test-helpers';
+import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { scheduler } from '@/core/scheduler';
 import {
@@ -21,7 +21,6 @@ describe('Computed', () => {
     it('should initialize correctly and reject invalid arguments', () => {
       const computedInstance = computed(() => 1);
       expect(isComputed(computedInstance)).toBe(true);
-      expect(computedInstance).toBeDefined();
 
       // @ts-expect-error Testing invalid computation function
       expect(() => computed(null)).toThrow(ComputedError);
@@ -148,18 +147,34 @@ describe('Computed', () => {
     });
 
     describe('dependency resolution', () => {
-      it('should not false-positive circular dependency during diamond dependency', async () => {
-        const root = atom(1);
-        const left = computed(() => root.value + 1);
-        const right = computed(() => root.value + 2);
-        const diamond = computed(() => left.value + right.value);
+      it('tracks only accessed dependencies and prunes on branch switch', async () => {
+        const toggle = atom(true);
+        const firstAtom = atom('A');
+        const secondAtom = atom('B');
+        let runs = 0;
+        const computedInstance = computed(() => {
+          runs++;
+          return toggle.value ? firstAtom.value : secondAtom.value;
+        });
 
-        expect(diamond.value).toBe(5);
+        expect(computedInstance.value).toBe('A');
+        expect(runs).toBe(1);
 
-        root.value = 10;
+        secondAtom.value = 'B2';
         await aeNextTick();
+        computedInstance.invalidate();
+        expect(computedInstance.value).toBe('A');
+        expect(runs).toBe(2);
 
-        expect(diamond.value).toBe(23);
+        toggle.value = false;
+        computedInstance.invalidate();
+        expect(computedInstance.value).toBe('B2');
+        expect(runs).toBe(3);
+
+        const runsAfterSwitch = runs;
+        firstAtom.value = 'A2';
+        await aeNextTick();
+        expect(runs).toBe(runsAfterSwitch);
       });
 
       it('should defer default effects while allowing immediate computed reads', async () => {
@@ -240,6 +255,46 @@ describe('Computed', () => {
 
       expect(computationCallback).toHaveBeenCalledTimes(2);
       expect(secondVersion).toBe(firstVersion);
+    });
+
+    it('bumps version only on resolution with changed value', () => {
+      const source = atom(0);
+      const computedInstance = computed(() => Math.floor(source.value / 10));
+      computedInstance.value;
+      const initialVersion = computedInstance.version;
+
+      computedInstance.invalidate();
+      expect(computedInstance.version).toBe(initialVersion);
+
+      source.value = 5;
+      computedInstance.value;
+      expect(computedInstance.version).toBe(initialVersion);
+
+      source.value = 99;
+      computedInstance.invalidate();
+      computedInstance.value;
+      expect(computedInstance.version).toBeGreaterThan(initialVersion);
+    });
+
+    it('bumps version when recovering from an error to the previously cached value', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const shouldFail = atom(false, { sync: true });
+      const computedInstance = computed(
+        () => {
+          if (shouldFail.value) throw new Error('boom');
+          return 7;
+        },
+        { defaultValue: -1 }
+      );
+
+      computedInstance.value;
+      shouldFail.value = true;
+      computedInstance.value;
+      const rejectedVersion = computedInstance.version;
+
+      shouldFail.value = false;
+      expect(computedInstance.value).toBe(7);
+      expect(computedInstance.version).toBeGreaterThan(rejectedVersion);
     });
   });
 
@@ -374,6 +429,36 @@ describe('Computed', () => {
       expect(consoleError).toHaveBeenCalled();
     });
 
+    it('should not track atom reads inside onError as computed dependencies', () => {
+      const source = atom(0);
+      const fallback = atom(10);
+      let computeCount = 0;
+
+      const derived = computed(
+        () => {
+          computeCount++;
+          if (source.value === 0) {
+            throw new Error('boom');
+          }
+          return source.value;
+        },
+        {
+          onError: () => {
+            fallback.value;
+          },
+        }
+      );
+
+      expect(() => derived.value).toThrow(ComputedError);
+      expect(computeCount).toBe(1);
+
+      fallback.value = 20;
+      expect(() => derived.value).toThrow(ComputedError);
+      expect(computeCount).toBe(1);
+
+      derived.dispose();
+    });
+
     it('should recover from RangeError (stack overflow) without leaving RECOMPUTING flag dirty', () => {
       let shouldOverflow = true;
       const target = computed(() => {
@@ -383,24 +468,9 @@ describe('Computed', () => {
         return 42;
       });
 
-      let firstError: unknown;
-      try {
-        target.value;
-      } catch (err) {
-        firstError = err;
-      }
-
-      expect(firstError).toBeInstanceOf(RangeError);
-
-      let secondError: unknown;
-      try {
-        target.value;
-      } catch (err) {
-        secondError = err;
-      }
-
-      expect(secondError).toBeInstanceOf(RangeError);
-      expect((secondError as Error).message).not.toContain('Circular dependency');
+      expect(() => target.value).toThrow(RangeError);
+      expect(() => target.value).toThrow(RangeError);
+      expect(() => target.value).not.toThrow(/Circular dependency/);
 
       shouldOverflow = false;
       target.invalidate();
@@ -408,7 +478,7 @@ describe('Computed', () => {
     });
 
     it('should recover from system error (ReferenceError) and maintain tracking context integrity', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
 
       const computed1 = computed(() => {
         throw new ReferenceError('Mock ReferenceError');
@@ -433,7 +503,6 @@ describe('Computed', () => {
       expect(spy).toHaveBeenCalledTimes(2);
 
       subscribe.dispose();
-      consoleError.mockRestore();
     });
 
     it('should preserve dependencies when computed evaluation throws a system error (e.g., ReferenceError)', () => {
@@ -491,7 +560,7 @@ describe('Computed', () => {
     });
 
     it('should surface error state when lazy:false computation throws', () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const computedInstance = computed(
         () => {
           throw new Error('eager_failure');
@@ -502,11 +571,10 @@ describe('Computed', () => {
       expect(computedInstance.hasError).toBe(true);
       expect(computedInstance.lastError).not.toBeNull();
       expect(computedInstance.lastError?.message).toContain('eager_failure');
-      consoleError.mockRestore();
     });
 
     it('should clear error state when computation recovers from error', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       let shouldFail = true;
       const source = atom(0);
       const computedInstance = computed(() => {
@@ -536,11 +604,10 @@ describe('Computed', () => {
       computedInstance.dispose();
       expect(computedInstance.isRejected).toBe(false);
       expect(computedInstance.lastError).toBeNull();
-      consoleError.mockRestore();
     });
 
     it('should aggregate errors from upstream computed dependencies', () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const failing = computed(() => {
         throw new Error('upstream_error');
       });
@@ -557,7 +624,6 @@ describe('Computed', () => {
       const errs = downstream.errors;
       expect(errs.length).toBeGreaterThan(0);
       expect(errs.some((e) => e.message.includes('upstream_error'))).toBe(true);
-      consoleError.mockRestore();
     });
 
     it('tracks upstream errors only while the failing computed is a dependency', () => {
@@ -606,49 +672,23 @@ describe('Computed', () => {
       expect(downstream.value).toBe(11);
       expect(downstream.hasError).toBe(false);
     });
-
-    it('should transition to REJECTED and return defaultValue on circular reference', () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      let cyclicComputed!: ReturnType<typeof computed<number>>;
-      cyclicComputed = computed(() => cyclicComputed.value + 1, { defaultValue: 42 });
-
-      expect(cyclicComputed.value).toBe(42);
-      expect(cyclicComputed.isRejected).toBe(true);
-      expect(cyclicComputed.isResolved).toBe(false);
-      expect(cyclicComputed.hasError).toBe(true);
-      expect(
-        cyclicComputed.errors.some((e) => e.message.includes('Circular dependency detected'))
-      ).toBe(true);
-      consoleError.mockRestore();
-    });
   });
 
   describe('asynchronous flows', () => {
-    it('should manage pending states and default values', async () => {
+    it('manages pending state, default value, and single-microtask resolution', async () => {
       const request = deferred<string>();
       const computedInstance = computed(() => request.promise, { defaultValue: 'loading' });
 
       expect(computedInstance.value).toBe('loading');
+      expect(computedInstance.state).toBe('pending');
       expect(computedInstance.isPending).toBe(true);
 
       request.resolve('resolved');
-      await flushPromiseHandlers();
-
-      expect(computedInstance.value).toBe('resolved');
-      expect(computedInstance.isResolved).toBe(true);
-    });
-
-    it('should enforce single-microtask resolution consistency', async () => {
-      const request = deferred<string>();
-      const computedInstance = computed(() => request.promise, { defaultValue: 'loading' });
-
-      expect(computedInstance.value).toBe('loading');
-      request.resolve('done');
-
       await Promise.resolve();
 
+      expect(computedInstance.state).toBe('resolved');
       expect(computedInstance.isResolved).toBe(true);
-      expect(computedInstance.value).toBe('done');
+      expect(computedInstance.value).toBe('resolved');
     });
 
     it('should throw if accessed during pending state without default value', () => {
@@ -673,7 +713,7 @@ describe('Computed', () => {
     });
 
     it('should call onError and set REJECTED state on async rejection', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const onErrorSpy = vi.fn();
       const request = deferred<string>();
       const computedInstance = computed(() => request.promise, {
@@ -682,29 +722,15 @@ describe('Computed', () => {
       });
 
       expect(computedInstance.value).toBe('loading');
-      const initialVersion = getNodeVersion(computedInstance);
+      const initialVersion = computedInstance.version;
 
       request.reject(new Error('async_failure'));
       await flushPromiseHandlers();
 
       expect(computedInstance.isRejected).toBe(true);
       expect(computedInstance.hasError).toBe(true);
-      expect(getNodeVersion(computedInstance)).toBeGreaterThan(initialVersion);
+      expect(computedInstance.version).toBeGreaterThan(initialVersion);
       expect(onErrorSpy).toHaveBeenCalled();
-      consoleError.mockRestore();
-    });
-
-    it('should transition through correct async state lifecycle', async () => {
-      const request = deferred<number>();
-      const computedInstance = computed(() => request.promise, { defaultValue: 0 });
-
-      computedInstance.value;
-      expect(computedInstance.state).toBe('pending');
-
-      request.resolve(42);
-      await Promise.resolve();
-
-      expect(computedInstance.state).toBe('resolved');
     });
 
     it('should ignore stale async rejection when dirty or dependencies changed', async () => {

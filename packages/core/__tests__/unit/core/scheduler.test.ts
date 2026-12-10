@@ -100,7 +100,7 @@ describe('Scheduler Engine', () => {
     });
 
     it('recovers from errors while preserving pending changes', () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       const someAtom = atom(0);
 
       expect(() => {
@@ -112,7 +112,6 @@ describe('Scheduler Engine', () => {
 
       expect(someAtom.value).toBe(42);
       expect(scheduler.isBatching).toBe(false);
-      consoleError.mockRestore();
     });
 
     it('prevents stack overflow through flat execution loops', () => {
@@ -142,7 +141,6 @@ describe('Scheduler Engine', () => {
       const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
       scheduler.endBatch();
       expect(consoleWarn).toHaveBeenCalled();
-      consoleWarn.mockRestore();
     });
   });
 
@@ -193,7 +191,6 @@ describe('Scheduler Engine', () => {
       expect(failingJob).toHaveBeenCalled();
       expect(successJob).toHaveBeenCalled();
       expect(consoleError).toHaveBeenCalled();
-      consoleError.mockRestore();
     });
 
     it('detects and halts infinite loops (overflow protection) and passes dropped jobs to onOverflow', async () => {
@@ -202,7 +199,6 @@ describe('Scheduler Engine', () => {
       scheduler.onOverflow = onOverflow;
       expect(scheduler.onOverflow).toBe(onOverflow);
 
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
       scheduler.maxFlushIterations = 10;
 
       const loop = () => scheduler.schedule(loop);
@@ -223,13 +219,10 @@ describe('Scheduler Engine', () => {
 
       scheduler.onOverflow = null;
       expect(scheduler.onOverflow).toBeNull();
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
 
     it('retries dropped jobs once so transient overload still converges', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       scheduler.maxFlushIterations = 10;
 
       let executions = 0;
@@ -245,14 +238,10 @@ describe('Scheduler Engine', () => {
       // Without one-shot recovery the job would halt at ~5-6 executions.
       // The retry must carry it well past a single flush budget.
       expect(executions).toBeGreaterThanOrEqual(8);
-
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
 
     it('flushes jobs scheduled from the onOverflow callback after a terminal overflow', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       scheduler.maxFlushIterations = 10;
 
       let overflows = 0;
@@ -275,14 +264,10 @@ describe('Scheduler Engine', () => {
 
       expect(overflows).toBeGreaterThanOrEqual(2);
       expect(probe).toHaveBeenCalledTimes(1);
-
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
 
     it('notifies atoms again after a terminal overflow dropped their pending notification', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
-      const originalMax = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+      vi.spyOn(console, 'error').mockImplementation(() => {});
       scheduler.maxFlushIterations = 10;
 
       const a = atom(0);
@@ -313,18 +298,15 @@ describe('Scheduler Engine', () => {
 
       a.dispose();
       b.dispose();
-      scheduler.maxFlushIterations = originalMax;
-      consoleError.mockRestore();
     });
   });
 
   describe('configuration & invariants', () => {
-    it('should ensure SCHEDULER_STATE is runtime-frozen to prevent mutation', () => {
-      expect(Object.isFrozen(SCHEDULER_STATE)).toBe(true);
-    });
-
-    it('should ensure SCHEDULER_CONFIG is runtime-frozen to prevent mutation', () => {
-      expect(Object.isFrozen(SCHEDULER_CONFIG)).toBe(true);
+    it.each([
+      ['SCHEDULER_STATE', SCHEDULER_STATE],
+      ['SCHEDULER_CONFIG', SCHEDULER_CONFIG],
+    ])('should ensure %s is runtime-frozen to prevent mutation', (_name, target) => {
+      expect(Object.isFrozen(target)).toBe(true);
     });
 
     it('should enforce sanity invariants on SCHEDULER_CONFIG values', () => {
@@ -406,21 +388,18 @@ describe('Scheduler Engine', () => {
         expect(consoleWarn).toHaveBeenCalled();
 
         scheduler.endFlush();
-        consoleWarn.mockRestore();
       });
 
       it('incrementFlushExecutionCount returns error when limit is exceeded', () => {
         const started = scheduler.startFlush();
         expect(started).toBe(true);
 
-        // Run 10000 times (the MAX_EXECUTIONS_PER_FLUSH threshold)
-        for (let i = 0; i < 10000; i++) {
+        for (let i = 0; i < SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH; i++) {
           const res = scheduler.incrementFlushExecutionCount();
           expect(res.ok).toBe(true);
           expect(Object.is(res, Result.ok(undefined))).toBe(true);
         }
 
-        // The 10001st call should exceed the limit and return an error
         const overflowRes = scheduler.incrementFlushExecutionCount();
         expect(overflowRes.ok).toBe(false);
         expect(overflowRes.error?.message).toContain('Infinite loop detected: limit exceeded');
@@ -429,7 +408,7 @@ describe('Scheduler Engine', () => {
       });
 
       it('keeps sync effects alive and retries once after aggregate execution overflow', async () => {
-        const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+        vi.spyOn(console, 'error').mockImplementation(() => {});
         const originalOnOverflow = scheduler.onOverflow;
         const onOverflow = vi.fn();
         scheduler.onOverflow = onOverflow;
@@ -464,7 +443,6 @@ describe('Scheduler Engine', () => {
         effectInstance.dispose();
         source.dispose();
         scheduler.onOverflow = originalOnOverflow;
-        consoleError.mockRestore();
       });
 
       describe('aggregate overflow settlement', () => {
@@ -506,12 +484,10 @@ describe('Scheduler Engine', () => {
           await aeNextTick();
           expect(failingJob.execute).toHaveBeenCalledTimes(1);
           expect(lateJob.execute).not.toHaveBeenCalled();
-
-          consoleError.mockRestore();
         });
 
         it('notifies atoms again after a terminal aggregate overflow', async () => {
-          const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+          vi.spyOn(console, 'error').mockImplementation(() => {});
           await aeNextTick(); // clean drain re-arms the one-shot recovery
 
           const source = atom(0);
@@ -540,7 +516,6 @@ describe('Scheduler Engine', () => {
           expect(seen).toEqual([2]);
 
           source.dispose();
-          consoleError.mockRestore();
         });
 
         it('flushSync preserves existing scheduler state bits', () => {

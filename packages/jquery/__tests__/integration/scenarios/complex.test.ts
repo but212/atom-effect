@@ -60,8 +60,6 @@ describe('Complex App Scenarios', () => {
     todos.value = todos.value.map((todo: Todo) => (todo.id === 1 ? { ...todo, done: true } : todo));
     await $.nextTick();
     expect($list.find('#todo-1').hasClass('done')).toBe(true);
-
-    $app.remove();
   });
 
   it('should handle Complex Form Validation (atomBind with parse/format and computed state)', async () => {
@@ -127,8 +125,6 @@ describe('Complex App Scenarios', () => {
     expect($display.text()).toBe('Invalid age');
     expect($submit.prop('disabled')).toBe(true);
     expect($input.css('border-top-color')).toMatch(/red|rgb\(255, 0, 0\)/);
-
-    $form.remove();
   });
 
   it('should handle Nested Lists (atomList within atomList)', async () => {
@@ -180,7 +176,5 @@ describe('Complex App Scenarios', () => {
     expect($app.find('.category').length).toBe(2);
     expect($app.find('#cat-1 .item-list li').length).toBe(2);
     expect($app.find('#cat-2 .item-list li').length).toBe(1);
-
-    $app.remove();
   });
 });

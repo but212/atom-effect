@@ -2,6 +2,7 @@
  * @fileoverview Atom Behavior Tests
  */
 
+import { getNodeVersion } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
@@ -237,6 +238,20 @@ describe('Atom', () => {
     });
   });
 
+  describe('version', () => {
+    it('increments on change and stays unchanged on same-value assignment', () => {
+      const someAtom = atom(0);
+      const initialVersion = getNodeVersion(someAtom);
+
+      someAtom.value = 1;
+      expect(getNodeVersion(someAtom)).toBe(initialVersion + 1);
+
+      const firstVersion = getNodeVersion(someAtom);
+      someAtom.value = 1;
+      expect(getNodeVersion(someAtom)).toBe(firstVersion);
+    });
+  });
+
   describe('subscribe()', () => {
     it('rejects invalid subscribers and notifies valid function/object subscribers', async () => {
       const someAtom = atom(42);
@@ -290,7 +305,6 @@ describe('Atom', () => {
       unsubFirst();
       expect(someAtom.subscriberCount()).toBe(5);
       expect(() => unsubFirst()).not.toThrow();
-      consoleWarn.mockRestore();
     });
 
     it('should isolate subscriber errors and log across all slots and overflow', async () => {
@@ -310,7 +324,6 @@ describe('Atom', () => {
 
       expect(good).toHaveBeenCalledTimes(1);
       expect(consoleError).toHaveBeenCalledTimes(6);
-      consoleError.mockRestore();
     });
   });
 

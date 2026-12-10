@@ -240,11 +240,6 @@ export function createInputBinding<T>(
     rawOn($element, events, handleInput);
   }
 
-  if (disposed) {
-    rawOff($element, eventNamespace);
-    return;
-  }
-
   // The initial evaluation can synchronously dispose the binding.
   const runningEffect = effect(syncToDom);
   if (disposed) runningEffect.dispose();

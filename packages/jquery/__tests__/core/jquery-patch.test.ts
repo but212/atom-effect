@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
 import $ from '@/index';
-import { castTo } from '../utils/test-helpers';
+import { castTo, setupDOMCleanup } from '../utils/test-helpers';
 
 describe('jQuery Patch (Lifecycle & Events)', () => {
+  const { appendToBody } = setupDOMCleanup();
+
   beforeEach(() => {
     document.body.innerHTML = '';
     $.initAEJ({ patch: true, autoCleanup: true });
@@ -188,7 +190,37 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
   });
 
   describe('Reactive Event Integration', () => {
-    it('should apply reactive batching across all registration signatures', async () => {
+    it.each([
+      {
+        name: 'Standard .on()',
+        setup: ($btn: JQuery, increment: () => void) =>
+          $btn.on('click', increment).trigger('click'),
+      },
+      {
+        name: 'One-time .one()',
+        setup: ($btn: JQuery, increment: () => void) =>
+          $btn.one('dblclick', increment).trigger('dblclick'),
+      },
+      {
+        name: 'Event Map',
+        setup: ($btn: JQuery, increment: () => void) =>
+          $btn.on({ mouseenter: increment }).trigger('mouseenter'),
+      },
+      {
+        name: 'Robust positioning (handler not last)',
+        setup: ($btn: JQuery, increment: () => void) => {
+          const $span = $('<span>').appendTo($btn);
+          ($btn.on as (t: string, s: string, d: unknown, h: unknown, e: string) => JQuery)(
+            'keydown',
+            'span',
+            { d: 1 },
+            increment,
+            'extra'
+          );
+          $span.trigger('keydown');
+        },
+      },
+    ])('should apply reactive batching for $name', async ({ name, setup }) => {
       const count = $.atom(0);
       let computeCount = 0;
       const batchingEffect = $.effect(() => {
@@ -197,51 +229,21 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
         return undefined;
       });
 
-      const $btn = $('<button>').appendTo(document.body);
+      const $btn = appendToBody('<button>');
       const increment = () => {
         count.value++;
         count.value++;
       };
 
-      // Batching verification patterns
-      const patterns: Array<{ name: string; setup: () => void }> = [
-        { name: 'Standard .on()', setup: () => $btn.on('click', increment).trigger('click') },
-        {
-          name: 'One-time .one()',
-          setup: () => $btn.one('dblclick', increment).trigger('dblclick'),
-        },
-        {
-          name: 'Event Map',
-          setup: () => $btn.on({ mouseenter: increment }).trigger('mouseenter'),
-        },
-        {
-          name: 'Robust positioning (handler not last)',
-          setup: () => {
-            const $span = $('<span>').appendTo($btn);
-            ($btn.on as (t: string, s: string, d: unknown, h: unknown, e: string) => JQuery)(
-              'keydown',
-              'span',
-              { d: 1 },
-              increment,
-              'extra'
-            );
-            $span.trigger('keydown');
-          },
-        },
-      ];
-
-      for (const { name, setup } of patterns) {
-        computeCount = 0;
-        setup();
-        await $.nextTick();
-        expect(computeCount, `Batching failed for: ${name}`).toBe(1);
-      }
+      computeCount = 0;
+      setup($btn, increment);
+      await $.nextTick();
+      expect(computeCount, `Batching failed for: ${name}`).toBe(1);
       batchingEffect.dispose();
-      $btn.remove();
     });
 
     it('should ensure handler identification and unbinding works correctly', () => {
-      const $element = $('<div>').appendTo('body');
+      const $element = appendToBody('<div>');
       let count = 0;
       const handler = () => {
         count++;
@@ -271,27 +273,22 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
 
       // 2. Special handler (boolean false) compatibility
       let submitCount = 0;
-      const form = $('<form>')
-        .on('submit', () => {
-          submitCount++;
-          return false;
-        })
-        .appendTo('body');
+      const form = appendToBody('<form>').on('submit', () => {
+        submitCount++;
+        return false;
+      });
 
       form.trigger('submit');
       expect(submitCount).toBe(1);
 
       form.off('submit');
       // Do not trigger submit again as it will cause a real navigation in the browser.
-
-      form.remove();
-      $element.remove();
     });
 
     it('defers DOM updates until batched event handler completes', () => {
       const count = $.atom(0);
-      const $count = $('<div>0</div>').appendTo(document.body).atomText(count);
-      const $btn = $('<button></button>').appendTo(document.body);
+      const $count = appendToBody('<div>0</div>').atomText(count);
+      const $btn = appendToBody('<button></button>');
       let domValueInside = '';
 
       $btn.on('click', () => {
@@ -303,9 +300,6 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
 
       expect(domValueInside).toBe('0');
       expect($count.text()).toBe('1');
-
-      $btn.remove();
-      $count.remove();
     });
   });
 
@@ -356,17 +350,40 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
     });
 
     it('should handle null/undefined nodes in target collections during remove/detach without throwing', () => {
-      const $element = $('<span>').appendTo(document.body);
+      const $element = appendToBody('<span>');
       const $mixed = $element.add(castTo<Element>(null));
 
       expect(() => $mixed.remove()).not.toThrow();
 
-      const $el2 = $('<span>').appendTo(document.body);
+      const $el2 = appendToBody('<span>');
       const $mixed2 = $el2.add(castTo<Element>(undefined));
       expect(() => $mixed2.detach()).not.toThrow();
+    });
+  });
 
-      $element.remove();
-      $el2.remove();
+  describe('jQuery Namespace Surface', () => {
+    it.each(['atom', 'computed', 'effect', 'batch', 'nextTick', 'isAtom', 'isPromise', 'debug'])(
+      'exposes $.%s',
+      (name) => {
+        expect(castTo<Record<string, unknown>>($)[name]).toBeDefined();
+      }
+    );
+
+    it.each([
+      'atomLens',
+      'lensFor',
+      'mergeLenses',
+      'mergeAtoms',
+      'isComputed',
+      'isEffect',
+      'untracked',
+      'route',
+      'atomFetch',
+      'provideAtom',
+      'injectAtom',
+      'useAtomComponent',
+    ])('does not expose $.%s', (name) => {
+      expect(castTo<Record<string, unknown>>($)[name]).toBeUndefined();
     });
   });
 });

@@ -1,10 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  nodeNotifySubscribers,
-  runInTrackingContext,
-  trackingContext,
-  untracked,
-} from '@/core/base';
+import { nodeNotifySubscribers, trackingContext, untracked } from '@/core/base';
 import { aeNextTick, atom, computed, effect } from '@/index';
 import type { DependencySubscriber, SubscribableNode } from '@/types';
 
@@ -34,52 +29,17 @@ describe('BaseEngine (base.ts)', () => {
         expect(computeCount).toBe(2);
 
         expect(untracked(() => 'foo')).toBe('foo');
-        expect(() =>
-          untracked(() => {
-            throw new Error('baz');
-          })
-        ).toThrow('baz');
       });
     });
 
     describe('trackingContext.current restoration', () => {
       const makeSubscriber = (): DependencySubscriber => ({ addDependency: () => {} });
 
-      it('restores the outer subscriber after nested runInTrackingContext', () => {
-        const outer = makeSubscriber();
-        const inner = makeSubscriber();
-        const seen: unknown[] = [];
-
-        runInTrackingContext(outer, () => {
-          seen.push(trackingContext.current);
-          runInTrackingContext(inner, () => seen.push(trackingContext.current));
-          seen.push(trackingContext.current);
-        });
-
-        expect(seen).toEqual([outer, inner, outer]);
-        expect(trackingContext.current).toBeNull();
-      });
-
-      it('restores the outer subscriber when the callback throws', () => {
-        const outer = makeSubscriber();
-        const inner = makeSubscriber();
-
-        runInTrackingContext(outer, () => {
-          expect(() =>
-            runInTrackingContext(inner, () => {
-              throw new Error('boom');
-            })
-          ).toThrow('boom');
-          expect(trackingContext.current).toBe(outer);
-        });
-
-        expect(trackingContext.current).toBeNull();
-      });
-
       it('suppresses tracking inside untracked and restores it afterwards, including on throw', () => {
         const outer = makeSubscriber();
 
-        runInTrackingContext(outer, () => {
+        trackingContext.current = outer;
+        try {
           untracked(() => {
             expect(trackingContext.current).toBeNull();
             untracked(() => expect(trackingContext.current).toBeNull());
@@ -93,7 +53,9 @@ describe('BaseEngine (base.ts)', () => {
             })
           ).toThrow('boom');
           expect(trackingContext.current).toBe(outer);
-        });
+        } finally {
+          trackingContext.current = null;
+        }
 
         expect(trackingContext.current).toBeNull();
       });
@@ -199,15 +161,30 @@ describe('BaseEngine (base.ts)', () => {
           }
         });
 
-        try {
-          computedInstance.value;
-        } catch (_e) {
-          // Ignored: first evaluation throws
-        }
+        expect(() => computedInstance.value).toThrow();
 
         expect(subscriberError).toBeDefined();
         expect(subscriberError.message).toContain(errorMsg);
         expect(subscriberError.message).not.toContain('Circular dependency detected');
+      });
+
+      it('preserves HAS_COMPUTED_SUB when a computed subscribes during notification', async () => {
+        const source = atom(1);
+        let derived: ReturnType<typeof computed<number>> | undefined;
+
+        source.subscribe(() => {
+          if (!derived) {
+            derived = computed(() => source.value * 2);
+            derived.value;
+          }
+        });
+
+        source.value = 2;
+        await aeNextTick();
+        expect(derived?.value).toBe(4);
+
+        source.value = 3;
+        expect(derived?.value).toBe(6);
       });
     });
   });

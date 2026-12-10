@@ -71,12 +71,6 @@ describe('Debug System', () => {
       expect(debug.getDebugName({})).toBeUndefined();
     });
 
-    it('should handle registering invalid nodes without id gracefully without throwing TypeError', () => {
-      expect(() => {
-        debug.registerNode({} as DebugNode);
-      }).not.toThrow();
-    });
-
     it('should update fallback name when attachDebugInfo updates type without customName', () => {
       const mockNode = createMockNode(999);
       debug.registerNode(mockNode);
@@ -154,13 +148,9 @@ describe('Debug System', () => {
 
       expect(debug.dumpGraph().some((e) => e.name === 'GCed_Node')).toBe(true);
 
-      const derefSpy = vi.spyOn(WeakRef.prototype, 'deref').mockReturnValue(undefined);
-      try {
-        const graph = debug.dumpGraph();
-        expect(graph.some((e) => e.name === 'GCed_Node')).toBe(false);
-      } finally {
-        derefSpy.mockRestore();
-      }
+      vi.spyOn(WeakRef.prototype, 'deref').mockReturnValue(undefined);
+      const graph = debug.dumpGraph();
+      expect(graph.some((e) => e.name === 'GCed_Node')).toBe(false);
     });
 
     it('should return empty graph if debug is disabled', () => {

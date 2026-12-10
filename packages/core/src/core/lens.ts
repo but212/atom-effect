@@ -2,26 +2,30 @@
  * @module LensEngine
  *
  * Responsibility:
- * Provides two-way reactive lenses for type-safe deep state management.
- * Orchestrates immutable deep updates with structural sharing and path flattening.
+ * Provides unified two-way reactive lenses (`atomLens`, `mergeLenses`) as flat
+ * `DerivedWritable` data records and modular functions.
  *
  * Design Intent:
- * Push-based subscriptions to a lens notify only when the sub-path value actually changes.
- * A pull-based read of `lens.value` inside a tracked scope registers a dependency on the
- * root atom, so it re-runs when any part of the root changes.
+ * Both single-path lenses and merged lenses share the exact same reactive
+ * read/write/filter morphism while projecting zero-overhead fast paths:
+ * - Untracked, unsubscribed `value` reads bypass caching/tracking via `peek()`.
+ * - Static upstream sources bind directly without `runTracked` slot allocation.
+ * - Push-only listeners defer evaluation to the microtask flush; Pull consumers
+ *   promote synchronous dirty propagation for `equals`-based early cutoff.
  */
 
 import { type SlotBuffer, shallowEqual } from '@but212/atom-effect-utils';
 import { BRAND, BrandFlags, ERROR_MESSAGES, FLAGS, IS_DEV, UNINITIALIZED_EPOCH } from '@/constants';
-import { nodeNotifySubscribers, nodeSubscribe } from '@/core/base';
+import { nodeNotifySubscribers, nodeSubscribe, trackingContext, untracked } from '@/core/base';
 import type {
   DependencyId,
   MergedDependencyValue,
   SubscribableNode,
+  Subscriber,
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
-import { debug, generateId, mergeAtomValues } from '@/utils';
+import { debug, generateId, mergeAtomValues, nextSmi } from '@/utils';
 import {
   getPathValueTrusted,
   hasForbiddenPathKey,
@@ -31,305 +35,321 @@ import {
 } from './lens-path';
 import { batch } from './scheduler';
 
-/**
- * Base class providing common engine properties for reactive nodes to guarantee consistent
- * hidden class shapes and monomorphic hot-path access in V8.
- *
- * Logic: Shared Subscription
- * Only attaches to the upstream source(s) while the lens itself has active listeners,
- * preventing memory leaks and unnecessary computations for unused lenses.
- * `subscribe()` is granular: it re-notifies only when the lens value changes under `_equals`.
- *
- * @internal
- */
-abstract class BaseLens<T = unknown> implements SubscribableNode<T> {
-  flags: number = 0;
-  version = 0;
-  _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
-  readonly id: DependencyId = generateId();
-  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
-  #previousValue: T | undefined;
+interface DerivedWritableStrategy<T> {
+  read(): T;
+  peek(): T;
+  write(newValue: T): void;
+  equals(nextValue: T, previousValue: T | undefined): boolean;
+  attach(subscriber: Subscriber): () => void;
+  promoteSync(): void;
+}
 
-  get isDisposed(): boolean {
-    return (this.flags & FLAGS.DISPOSED) !== 0;
-  }
+interface UpstreamSubscriber extends Subscriber {
+  isComputed: boolean;
+}
 
-  get isComputed(): boolean {
-    return false;
-  }
-  get isRejected(): boolean {
-    return false;
-  }
-  get hasError(): boolean {
-    return false;
-  }
+interface DerivedWritableRecord<T>
+  extends WritableAtom<T>,
+    Omit<Subscriber, 'isComputed'>,
+    SubscribableNode<T> {
+  flags: number;
+  readonly id: DependencyId;
+  version: number;
+  _lastSeenEpoch: number;
+  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
+  readonly [BRAND]: number;
 
-  subscriberCount(): number {
-    return this._subscriberSlots?.size ?? 0;
-  }
+  _value: T;
+  _lastNotifiedValue: T | undefined;
+  _strategy: DerivedWritableStrategy<T>;
+  _upstreamSub: UpstreamSubscriber | null;
+  _detachUpstream: (() => void) | null;
+  _root?: WritableAtom<object> | undefined;
+  _path?: string | undefined;
+}
 
-  abstract get value(): T;
-  abstract peek(): T;
-  protected abstract _equals(nextValue: T, previousValue: T | undefined): boolean;
-  /** Subscribes to the upstream source(s); invoked when the first listener arrives. */
-  protected abstract _attach(onSourceChange: () => void): void;
-  /** Releases every upstream subscription; must be safe to call repeatedly. */
-  protected abstract _detach(): void;
-
-  subscribe(listener: SubscriberTarget<T>): () => void {
-    const wasEmpty = (this._subscriberSlots?.size ?? 0) === 0;
-    const innerUnsubscribe = nodeSubscribe(this, listener);
-    if (this.isDisposed) {
-      return innerUnsubscribe;
+function attachUpstream<T>(node: DerivedWritableRecord<T>, forPull: boolean): void {
+  if (node._detachUpstream !== null) {
+    if (forPull && node._upstreamSub && !node._upstreamSub.isComputed) {
+      node._upstreamSub.isComputed = true;
+      node._strategy.promoteSync();
+      node.flags |= FLAGS.DIRTY;
     }
-    if (wasEmpty && (this._subscriberSlots?.size ?? 0) === 1) {
-      this.#previousValue = this.peek();
-      this._attach(() => this.#notify());
-    }
-    return () => {
-      innerUnsubscribe();
-      if ((this._subscriberSlots?.size ?? 0) === 0) this._detach();
-    };
+    return;
   }
 
-  dispose(): void {
-    this.flags |= FLAGS.DISPOSED;
-    this._detach();
-    this._subscriberSlots?.clear();
+  const sub: UpstreamSubscriber = {
+    isComputed: forPull,
+    execute: () => markDerivedDirty(node),
+    onNotify: () => {
+      markDerivedDirty(node);
+      flushDerivedNotifications(node);
+    },
+  };
+  node._upstreamSub = sub;
+  node._detachUpstream = node._strategy.attach(sub);
+}
+
+function detachUpstream<T>(node: DerivedWritableRecord<T>): void {
+  const detach = node._detachUpstream;
+  node._detachUpstream = null;
+  node._upstreamSub = null;
+  detach?.();
+}
+
+function evaluateDerived<T>(node: DerivedWritableRecord<T>): T {
+  const strategy = node._strategy;
+  const nextValue = untracked(() => strategy.read());
+  if ((node.flags & FLAGS.ASYNC_MASK) === FLAGS.IDLE || !strategy.equals(nextValue, node._value)) {
+    node.version = nextSmi(node.version);
+    node._value = nextValue;
+  }
+  node.flags = (node.flags & ~(FLAGS.DIRTY | FLAGS.IDLE)) | FLAGS.RESOLVED;
+  return node._value;
+}
+
+function markDerivedDirty<T>(node: DerivedWritableRecord<T>): void {
+  const flags = node.flags;
+  if ((flags & FLAGS.DISPOSED) !== 0) return;
+
+  // Push-only lenses with no downstream Computed/Effect pullers defer evaluation
+  // to the microtask flush, avoiding synchronous work on every upstream write.
+  if ((flags & FLAGS.HAS_COMPUTED_SUB) === 0) {
+    node.flags = flags | FLAGS.DIRTY;
+    return;
   }
 
-  #notify(): void {
-    const nextValue = this.peek();
-    if (!this._equals(nextValue, this.#previousValue)) {
-      const oldValue = this.#previousValue;
-      this.#previousValue = nextValue;
-      nodeNotifySubscribers(this, nextValue, oldValue);
-    }
+  const prevVersion = node.version;
+  evaluateDerived(node);
+  if (node.version !== prevVersion) {
+    if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
+    nodeNotifySubscribers(node, undefined, undefined, true);
   }
 }
 
-/**
- * Role: Orchestrator for a Single-Property Reactive Lens.
- *
- * A pull-based read of `value`/`peek()` tracks the root atom instead, so a tracked
- * scope re-runs on any root write, even one that leaves this path unchanged.
- *
- * @internal
- */
-class LensImpl<T extends object, P extends string>
-  extends BaseLens<PathValue<T, P>>
-  implements WritableAtom<PathValue<T, P>>, SubscribableNode<PathValue<T, P>>
-{
-  #root: WritableAtom<T>;
-  #path: P;
-  #parts: string[];
-  #hasForbiddenKey: boolean;
-  #sharedUnsubscribeCallback: (() => void) | null = null;
+function flushDerivedNotifications<T>(node: DerivedWritableRecord<T>): void {
+  if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+  if ((node._subscriberSlots?.size ?? 0) === 0) return;
 
-  constructor(root: WritableAtom<T>, path: P) {
-    super();
-    this.#root = root;
-    this.#path = path;
-    this.#parts = path.split('.');
-    this.#hasForbiddenKey = hasForbiddenPathKey(this.#parts);
-    if (IS_DEV) debug.attachDebugInfo(this, 'lens', this.id, path);
+  const nextValue =
+    (node.flags & (FLAGS.DIRTY | FLAGS.IDLE)) === 0 ? node._value : evaluateDerived(node);
+
+  if (!node._strategy.equals(nextValue, node._lastNotifiedValue)) {
+    const oldValue = node._lastNotifiedValue;
+    node._lastNotifiedValue = nextValue;
+    nodeNotifySubscribers(node, nextValue, oldValue);
   }
+}
 
-  get value(): PathValue<T, P> {
-    if (this.#hasForbiddenKey) return undefined as PathValue<T, P>;
-    return getPathValueTrusted(this.#root.value, this.#parts);
-  }
+function disposeDerived<T>(node: DerivedWritableRecord<T>): void {
+  if ((node.flags & FLAGS.DISPOSED) !== 0) return;
 
-  set value(newValue: PathValue<T, P>) {
-    if (this.isDisposed || this.#hasForbiddenKey) return;
-    // A merged root cannot partition a sub-path write: its setter forwards the whole value to
-    // every source, which would overwrite fields the caller never touched. Reads stay legal.
-    if (((this.#root[BRAND] || 0) & BrandFlags.Merged) !== 0) {
-      throw new Error(ERROR_MESSAGES.LENS_WRITE_THROUGH_MERGED_ROOT(this.#path));
+  node.flags |= FLAGS.DISPOSED;
+  detachUpstream(node);
+  node._subscriberSlots?.clear();
+  node._lastNotifiedValue = undefined;
+}
+
+const derivedWritablePrototype = {
+  isComputed: true,
+  isRejected: false,
+  hasError: false,
+
+  get isDisposed(): boolean {
+    return ((this as unknown as DerivedWritableRecord<unknown>).flags & FLAGS.DISPOSED) !== 0;
+  },
+  subscriberCount(this: DerivedWritableRecord<unknown>): number {
+    return this._subscriberSlots?.size ?? 0;
+  },
+  get value(): unknown {
+    const node = this as unknown as DerivedWritableRecord<unknown>;
+    const ctx = trackingContext.current;
+    if ((node.flags & FLAGS.DISPOSED) !== 0) {
+      return node._strategy.peek();
     }
-    const currentValue = this.#root.peek();
-    const updatedValue = setDeepValueTrusted(currentValue, this.#parts, newValue);
-    if (updatedValue !== currentValue) this.#root.value = updatedValue;
-  }
 
-  peek(): PathValue<T, P> {
-    if (this.#hasForbiddenKey) return undefined as PathValue<T, P>;
-    return getPathValueTrusted(this.#root.peek(), this.#parts);
-  }
+    if (!ctx && !node._upstreamSub?.isComputed) {
+      return node._strategy.peek();
+    }
 
-  protected _equals(
-    nextValue: PathValue<T, P>,
-    previousValue: PathValue<T, P> | undefined
-  ): boolean {
-    return Object.is(nextValue, previousValue);
-  }
+    if (ctx) {
+      attachUpstream(node, true);
+      ctx.addDependency(node);
+    }
 
-  protected _attach(onSourceChange: () => void): void {
-    this.#sharedUnsubscribeCallback = this.#root.subscribe(onSourceChange);
-  }
+    if ((node.flags & (FLAGS.DIRTY | FLAGS.IDLE)) !== 0) {
+      return evaluateDerived(node);
+    }
+    return node._value;
+  },
+  set value(newValue: unknown) {
+    const node = this as unknown as DerivedWritableRecord<unknown>;
+    if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+    node._strategy.write(newValue);
+  },
+  peek<T>(this: DerivedWritableRecord<T>): T {
+    return this._strategy.peek();
+  },
+  subscribe<T>(this: DerivedWritableRecord<T>, listener: SubscriberTarget<T>): () => void {
+    const wasEmpty = (this._subscriberSlots?.size ?? 0) === 0;
+    const innerUnsubscribe = nodeSubscribe(this, listener);
+    if ((this.flags & FLAGS.DISPOSED) !== 0) {
+      return innerUnsubscribe;
+    }
 
-  protected _detach(): void {
-    const unsubscribeCallback = this.#sharedUnsubscribeCallback;
-    this.#sharedUnsubscribeCallback = null;
-    unsubscribeCallback?.();
-  }
+    if (wasEmpty && (this._subscriberSlots?.size ?? 0) === 1) {
+      const forPull = typeof listener !== 'function' && Boolean(listener.isComputed);
+      attachUpstream(this, forPull);
+      this._lastNotifiedValue = evaluateDerived(this);
+    }
 
-  get _root() {
-    return this.#root;
-  }
-  get _path() {
-    return this.#path;
-  }
-  get [BRAND]() {
-    return BrandFlags.Atom | BrandFlags.Writable | BrandFlags.Lens;
-  }
+    return () => {
+      innerUnsubscribe();
+      if ((this._subscriberSlots?.size ?? 0) === 0) {
+        detachUpstream(this);
+        this.flags = (this.flags & ~FLAGS.ASYNC_MASK) | FLAGS.DIRTY | FLAGS.IDLE;
+      }
+    };
+  },
+  dispose(this: DerivedWritableRecord<unknown>): void {
+    disposeDerived(this);
+  },
+  execute(this: DerivedWritableRecord<unknown>): void {
+    markDerivedDirty(this);
+  },
+  onNotify(this: DerivedWritableRecord<unknown>): void {
+    markDerivedDirty(this);
+    flushDerivedNotifications(this);
+  },
+};
+
+function createDerivedWritable<T>(
+  brand: number,
+  debugType: string,
+  strategy: DerivedWritableStrategy<T>,
+  debugName?: string,
+  root?: WritableAtom<object>,
+  path?: string
+): DerivedWritableRecord<T> {
+  const node = Object.create(derivedWritablePrototype) as DerivedWritableRecord<T>;
+  node.flags = FLAGS.DIRTY | FLAGS.IDLE;
+  (node as { id: DependencyId }).id = generateId();
+  node.version = 0;
+  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
+  node._subscriberSlots = null;
+  (node as { [BRAND]: number })[BRAND] = brand;
+
+  node._value = undefined as T;
+  node._lastNotifiedValue = undefined;
+  node._strategy = strategy;
+  node._upstreamSub = null;
+  node._detachUpstream = null;
+  node._root = root;
+  node._path = path;
+
+  if (IS_DEV) debug.attachDebugInfo(node, debugType, node.id, debugName);
+  return node;
 }
 
 /**
  * Creates a reactive, two-way Lens into a nested property of an atom.
  *
- * When to use:
- * - To bind UI inputs to specific fields in a large state object.
- * - To re-notify subscribers only when a specific sub-path changes (via `.subscribe()`).
- * - To create "slices" of state that can be passed to components.
- *
  * Logic: Path Flattening
- * If the source atom is already a lens, this factory flattens the path
- * (e.g., lens(lens(a, 'b'), 'c') -> lens(a, 'b.c')) to reduce proxy overhead.
- *
- * @param atom The source atom or lens to derive from.
- * @param path A dot-separated string representing the path to the property.
- * @returns A writable atom representing the value at the specified path.
- *
- * @example
- * ```typescript
- * import { atom, atomLens } from '@but212/atom-effect';
- *
- * const user = atom({ profile: { name: 'Alice', age: 25 } });
- *
- * // Create a two-way lens for the 'name' property
- * const nameLens = atomLens(user, 'profile.name');
- *
- * console.log(nameLens.value); // 'Alice'
- * nameLens.value = 'Bob';      // Updates user.value.profile.name
- * ```
+ * If the source atom is already a lens, flattens the path (`lens(lens(a, 'b'), 'c') -> lens(a, 'b.c')`).
  */
 export function atomLens<T extends object, P extends Paths<T>>(
   atom: WritableAtom<T>,
   path: P
 ): WritableAtom<PathValue<T, P>> {
-  if (atom instanceof LensImpl) {
-    return atomLens(atom._root, `${atom._path}.${path}` as P);
-  }
-  return new LensImpl(atom, path);
-}
+  let root: WritableAtom<object> = atom as unknown as WritableAtom<object>;
+  let fullPath = path as string;
 
-/**
- * Role: Implementation of a Unified Merged Lens.
- *
- * Logic: Multi-Write Batching
- * When setting a value on a merged lens, all underlying lenses are updated
- * within a single `batch()` to prevent intermediate inconsistent states.
- *
- * @internal
- */
-class MergedLensImpl<L extends WritableAtom<unknown>[]>
-  extends BaseLens<MergedDependencyValue<L>>
-  implements WritableAtom<MergedDependencyValue<L>>, SubscribableNode<MergedDependencyValue<L>>
-{
-  #lenses: L;
-  #unsubscribeCallbacks: (() => void)[] = [];
-
-  constructor(lenses: L) {
-    super();
-    this.#lenses = lenses;
-    if (IS_DEV) debug.attachDebugInfo(this, 'merged-lens', this.id);
-  }
-
-  get value(): MergedDependencyValue<L> {
-    return mergeAtomValues(this.#lenses);
-  }
-
-  set value(newValue: MergedDependencyValue<L>) {
-    if (this.isDisposed) return;
-    batch(() => {
-      for (const lens of this.#lenses) lens.value = newValue;
-    });
-  }
-
-  peek(): MergedDependencyValue<L> {
-    return mergeAtomValues(this.#lenses, true);
-  }
-
-  protected _equals(
-    nextValue: MergedDependencyValue<L>,
-    previousValue: MergedDependencyValue<L> | undefined
-  ): boolean {
-    return shallowEqual(nextValue, previousValue);
-  }
-
-  protected _attach(onSourceChange: () => void): void {
-    for (const lens of this.#lenses) {
-      this.#unsubscribeCallbacks.push(lens.subscribe(onSourceChange));
+  if (((atom[BRAND] ?? 0) & BrandFlags.Lens) !== 0) {
+    const parentLens = atom as unknown as DerivedWritableRecord<T>;
+    if (parentLens._root && parentLens._path !== undefined) {
+      root = parentLens._root;
+      fullPath = `${parentLens._path}.${path}`;
     }
   }
 
-  protected _detach(): void {
-    const unsubscribeCallbacks = this.#unsubscribeCallbacks;
-    this.#unsubscribeCallbacks = [];
-    for (const unsubscribeCallback of unsubscribeCallbacks) unsubscribeCallback();
-  }
+  const parts = fullPath.split('.');
+  const hasForbiddenKey = hasForbiddenPathKey(parts);
 
-  get [BRAND]() {
-    return BrandFlags.Atom | BrandFlags.Writable | BrandFlags.Merged;
-  }
+  return createDerivedWritable<PathValue<T, P>>(
+    BrandFlags.Atom | BrandFlags.Writable | BrandFlags.Lens,
+    'lens',
+    {
+      read: () => {
+        if (hasForbiddenKey) return undefined as PathValue<T, P>;
+        return getPathValueTrusted(root.value, parts);
+      },
+      peek: () => {
+        if (hasForbiddenKey) return undefined as PathValue<T, P>;
+        return getPathValueTrusted(root.peek(), parts);
+      },
+      write: (newValue: PathValue<T, P>) => {
+        if (hasForbiddenKey) return;
+        if (((root[BRAND] || 0) & BrandFlags.Merged) !== 0) {
+          throw new Error(ERROR_MESSAGES.LENS_WRITE_THROUGH_MERGED_ROOT(fullPath));
+        }
+        const currentValue = root.peek();
+        const updatedValue = setDeepValueTrusted(currentValue, parts, newValue);
+        if (updatedValue !== currentValue) root.value = updatedValue;
+      },
+      equals: (nextValue, previousValue) => Object.is(nextValue, previousValue),
+      attach: (sub) => root.subscribe(sub),
+      promoteSync: () => {
+        root.flags |= FLAGS.HAS_COMPUTED_SUB;
+        if (((root[BRAND] ?? 0) & (BrandFlags.Lens | BrandFlags.Merged)) !== 0) {
+          attachUpstream(root as unknown as DerivedWritableRecord<unknown>, true);
+        }
+      },
+    },
+    fullPath,
+    root,
+    fullPath
+  );
 }
 
 /**
- * Merges multiple writable lenses into a single unified lens.
- *
- * When to use:
- * - To synchronize multiple fields across different state trees.
- * - To create a single "form" atom from multiple disparate source atoms.
- *
- * @param lenses A list of writable atoms/lenses to merge.
- * @returns A unified writable atom that synchronizes all input lenses.
- *
- * @example
- * ```typescript
- * const firstName = atom('Alice');
- * const lastName = atom('Smith');
- *
- * const fullName = mergeLenses(firstName, lastName);
- *
- * // Sets both firstName and lastName to 'Bob'
- * fullName.value = 'Bob';
- * ```
+ * Merges multiple writable lenses into a single unified derived writable node.
  */
 export function mergeLenses<L extends WritableAtom<unknown>[]>(
   ...lenses: L
 ): WritableAtom<MergedDependencyValue<L>> {
-  return new MergedLensImpl(lenses);
+  return createDerivedWritable<MergedDependencyValue<L>>(
+    BrandFlags.Atom | BrandFlags.Writable | BrandFlags.Merged,
+    'merged-lens',
+    {
+      read: () => mergeAtomValues(lenses),
+      peek: () => mergeAtomValues(lenses, true),
+      write: (newValue: MergedDependencyValue<L>) => {
+        batch(() => {
+          for (const lens of lenses) lens.value = newValue;
+        });
+      },
+      equals: (nextValue, previousValue) => shallowEqual(nextValue, previousValue),
+      attach: (sub) => {
+        const unsubs: (() => void)[] = [];
+        for (const lens of lenses) unsubs.push(lens.subscribe(sub));
+        return () => {
+          for (const unsub of unsubs) unsub();
+        };
+      },
+      promoteSync: () => {
+        for (const lens of lenses) {
+          lens.flags |= FLAGS.HAS_COMPUTED_SUB;
+          if (((lens[BRAND] ?? 0) & (BrandFlags.Lens | BrandFlags.Merged)) !== 0) {
+            attachUpstream(lens as unknown as DerivedWritableRecord<unknown>, true);
+          }
+        }
+      },
+    }
+  );
 }
 
 /**
  * Creates a lens factory for a specific atom.
- *
- * When to use:
- * - To create multiple lenses from the same root atom without repeating the root.
- * - To enhance readability when defining many field bindings for a single state object.
- *
- * @param atom The root atom to create lenses for.
- * @returns A function that accepts a path and returns a lens for that path.
- *
- * @example
- * ```typescript
- * const user = atom({ profile: { name: 'Alice', age: 25 } });
- * const userLens = lensFor(user);
- *
- * const nameLens = userLens('profile.name');
- * const ageLens = userLens('profile.age');
- * ```
  */
 export const lensFor =
   <T extends object>(atom: WritableAtom<T>) =>

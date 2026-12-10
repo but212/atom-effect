@@ -7,6 +7,12 @@ import '@/index';
 describe('Input Bindings (Two-way)', () => {
   const { appendToBody } = setupDOMCleanup();
 
+  function createMultiSelect(options: string[]): JQuery {
+    return appendToBody(
+      `<select multiple>${options.map((o) => `<option value="${o}">${o}</option>`).join('')}</select>`
+    );
+  }
+
   describe('Core Synchronization', () => {
     it('should sync values between Atom and DOM with parse/format/debounce', async () => {
       vi.useFakeTimers();
@@ -124,10 +130,7 @@ describe('Input Bindings (Two-way)', () => {
 
       // Simulate potential infinite loop via manual trigger in prop setter
       const originalProp = $.fn.prop;
-      const propSpy = vi.spyOn($.fn, 'prop').mockImplementation(function (
-        this: JQuery,
-        ...args: unknown[]
-      ) {
+      vi.spyOn($.fn, 'prop').mockImplementation(function (this: JQuery, ...args: unknown[]) {
         const result = (originalProp as (...argsList: unknown[]) => unknown).apply(this, args);
         const [name, propVal] = args;
         if (name === 'checked' && propVal !== undefined) {
@@ -139,17 +142,10 @@ describe('Input Bindings (Two-way)', () => {
       isChecked.value = false;
       await $.nextTick();
       expect($cb.prop('checked')).toBe(false);
-      propSpy.mockRestore();
 
       // Multiple Select
       const list = $.atom(['A', 'C']);
-      const $sel = appendToBody(`
-        <select multiple>
-          <option value="A">A</option>
-          <option value="B">B</option>
-          <option value="C">C</option>
-        </select>
-      `);
+      const $sel = createMultiSelect(['A', 'B', 'C']);
       $sel.atomVal(list);
       await $.nextTick();
       expect($sel.val()).toEqual(['A', 'C']);
@@ -292,45 +288,28 @@ describe('Input Bindings (Two-way)', () => {
     it('should not perform redundant DOM writes if value is up-to-date', async () => {
       const val = $.atom('initial');
       const $element = appendToBody('<input>');
-      const element = $element[0] as HTMLInputElement;
 
       $element.atomVal(val);
       await $.nextTick();
 
-      let writeCount = 0;
-      const originalDescriptor = Object.getOwnPropertyDescriptor(
-        HTMLInputElement.prototype,
-        'value'
-      );
-
-      // Spy on the element.value setter
-      Object.defineProperty(element, 'value', {
-        get: function () {
-          return originalDescriptor?.get?.call(this);
-        },
-        set: function (value) {
-          writeCount++;
-          originalDescriptor?.set?.call(this, value);
-        },
-        configurable: true,
-      });
+      const writeSpy = vi.spyOn(HTMLInputElement.prototype, 'value', 'set');
 
       // Case: Atom updates normally
-      writeCount = 0;
+      writeSpy.mockClear();
       val.value = 'second';
       await $.nextTick();
-      expect(writeCount).toBe(1);
+      expect(writeSpy).toHaveBeenCalledTimes(1);
 
       // Case: User types something, Atom updates, Effect triggers.
       // In this case, DOM is ALREADY 'third'. The effect should see this and NOT write again.
       $element.val('third');
-      writeCount = 0;
+      writeSpy.mockClear();
       $element.trigger('input');
       expect(val.value).toBe('third');
       await $.nextTick();
 
       // Redundant write count should be 0
-      expect(writeCount).toBe(0);
+      expect(writeSpy).not.toHaveBeenCalled();
     });
 
     it('should log warnings when synchronization fails (Error Logging)', async () => {
@@ -397,12 +376,7 @@ describe('Input Bindings (Two-way)', () => {
 
     it('should test select-multiple format strategy edge cases', async () => {
       const list = $.atom<unknown>(['A']);
-      const $sel = appendToBody(`
-        <select multiple>
-          <option value="A">A</option>
-          <option value="B">B</option>
-        </select>
-      `);
+      const $sel = createMultiSelect(['A', 'B']);
 
       let formattedValue: unknown;
       $sel.atomVal(list, {
@@ -428,12 +402,7 @@ describe('Input Bindings (Two-way)', () => {
         id: number;
       }
       const list = $.atom<ItemType[]>([{ id: 1 }, { id: 2 }]);
-      const $sel = appendToBody(`
-        <select multiple>
-          <option value="1">1</option>
-          <option value="2">2</option>
-        </select>
-      `);
+      const $sel = createMultiSelect(['1', '2']);
 
       // Custom equal comparator checking objects' id
       const customEqual: EqualFn<ItemType[]> = (first, second) => {
@@ -462,23 +431,14 @@ describe('Input Bindings (Two-way)', () => {
 
     it('should not perform redundant DOM writes for select-multiple when value is up-to-date', async () => {
       const list = $.atom(['A', 'B']);
-      const $sel = appendToBody(`
-        <select multiple>
-          <option value="A">A</option>
-          <option value="B">B</option>
-          <option value="C">C</option>
-        </select>
-      `);
+      const $sel = createMultiSelect(['A', 'B', 'C']);
 
       $sel.atomVal(list);
       await $.nextTick();
 
       const originalFnVal = $.fn.val;
       let valCallCount = 0;
-      const valSpy = vi.spyOn($.fn, 'val').mockImplementation(function (
-        this: JQuery,
-        ...args: unknown[]
-      ) {
+      vi.spyOn($.fn, 'val').mockImplementation(function (this: JQuery, ...args: unknown[]) {
         if (args.length > 0 && this[0] === $sel[0]) {
           valCallCount++;
         }
@@ -496,8 +456,6 @@ describe('Input Bindings (Two-way)', () => {
       list.value = ['A', 'C'];
       await $.nextTick();
       expect(valCallCount).toBe(0);
-
-      valSpy.mockRestore();
     });
   });
 });

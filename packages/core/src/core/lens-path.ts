@@ -9,13 +9,13 @@
  * by blacklisting sensitive keys like `__proto__`.
  */
 
-import type { Equal } from '@/types';
+import type { Equal } from '@but212/atom-effect-utils';
 
 /**
  * Logic: Numeric Key Conversion
  * Casts numeric string literals to numbers to ensure correct array index typing.
  */
-export type StringKeyToNumber<S extends string> = S extends `${infer N extends number}` ? N : S;
+type StringKeyToNumber<S extends string> = S extends `${infer N extends number}` ? N : S;
 
 /** Symbol protocol for cloning class instances updated through a lens. */
 export const LENS_CLONE: unique symbol = Symbol.for('atom-effect/lens-clone') as never;
@@ -29,19 +29,19 @@ export interface LensCloneable<T extends object = object> {
  * Logic: Broad Index Detection
  * Detects if a type contains a broad string indexer (e.g., Record<string, any>).
  */
-export type HasBroadStringKey<T> = string extends keyof T ? true : false;
+type HasBroadStringKey<T> = string extends keyof T ? true : false;
 
 /** @public */
-export type StringIndexValue<T> = T extends Record<string, infer V> ? V : never;
+type StringIndexValue<T> = T extends Record<string, infer V> ? V : never;
 
 /** @public */
-export type ArrayElement<T> = T extends readonly (infer U)[] ? U : never;
+type ArrayElement<T> = T extends readonly (infer U)[] ? U : never;
 
 /**
  * Logic: Recursion Termination
  * Defines primitive and built-in types that terminate recursive path exploration.
  */
-export type TerminalTypes =
+type TerminalTypes =
   | Date
   | RegExp
   | Map<unknown, unknown>

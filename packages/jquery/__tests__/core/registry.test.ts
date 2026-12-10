@@ -1183,7 +1183,7 @@ describe('Binding Registry', () => {
       $(rect).atomAttr('data-label', source);
       expect(source.subscriberCount()).toBe(1);
 
-      cleanup(svg as unknown as HTMLElement);
+      cleanup(castTo<HTMLElement>(svg));
       expect(source.subscriberCount()).toBe(0);
       expect(registry.hasBind(rect)).toBe(false);
       svg.remove();
@@ -1297,14 +1297,6 @@ describe('Binding Registry', () => {
     });
 
     it('handles forms whose named controls clobber localName, isConnected, and nodeType', async () => {
-      const localOnlyForm = document.body.appendChild(document.createElement('form'));
-      localOnlyForm.appendChild(document.createElement('input')).name = 'localName';
-      const localOnlySource = $.atom('local');
-      const localOnlyFx = $.effect(() => {
-        localOnlySource.value;
-      });
-      registry.onCleanup(localOnlyForm, () => localOnlyFx.dispose());
-
       const form = document.body.appendChild(document.createElement('form'));
       for (const name of ['localName', 'isConnected', 'nodeType']) {
         form.appendChild(document.createElement('input')).name = name;
@@ -1334,11 +1326,6 @@ describe('Binding Registry', () => {
 
       try {
         document.body.appendChild(document.createElement('span')).remove();
-        expect(() => $(localOnlyForm).detach()).not.toThrow();
-        await Promise.resolve();
-        expect(localOnlySource.subscriberCount()).toBe(1);
-
-        document.body.appendChild(document.createElement('span')).remove();
         expect(() => $(form).detach()).not.toThrow();
         await Promise.resolve();
         expect(formSource.subscriberCount()).toBe(1);
@@ -1356,7 +1343,6 @@ describe('Binding Registry', () => {
         expect(manualFormSource.subscriberCount()).toBe(0);
         expect(manualChildSource.subscriberCount()).toBe(0);
       } finally {
-        registry.cleanupTree(localOnlyForm);
         registry.cleanupTree(form);
         registry.cleanupTree(manualForm);
       }

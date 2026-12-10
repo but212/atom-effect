@@ -69,7 +69,7 @@ function applyListBinding<T>(
   element: HTMLElement,
   source: ReadonlyAtom<T[]>,
   options: ListOptions<T>
-): ListContext<T> {
+): void {
   const { key, update, isEqual, empty, events, onRemove } = options;
   const containerElement = $(element);
 
@@ -152,7 +152,7 @@ function applyListBinding<T>(
           removeNode(ctx, snapshot.node);
         }
       }
-      placeItems(ctx, diff, options);
+      placeItems(ctx, diff, options, isInitial);
 
       // Snapshot current state and dense key-to-snapshot indices for the next O(N) diff cycle.
       ctx.snapshots = [];
@@ -174,7 +174,6 @@ function applyListBinding<T>(
   }
 
   instances.set(element, ctx);
-  return ctx;
 }
 
 $.fn.atomList = function <T>(

@@ -12,6 +12,20 @@ export function castTo<T>(value: unknown): T {
 }
 
 /**
+ * Creates a deferred promise with an exposed `resolve` callback.
+ */
+export function createDeferred<T = void>(): {
+  promise: Promise<T>;
+  resolve: (value: T | PromiseLike<T>) => void;
+} {
+  let resolve!: (value: T | PromiseLike<T>) => void;
+  const promise = new Promise<T>((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+/**
  * Set up automatic DOM node cleanup and mock restoration for tests.
  * Returns an `appendToBody` function to register elements.
  */
@@ -41,6 +55,7 @@ export function setupDOMCleanup(): {
     }
     activeElements.length = 0;
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
     vi.useRealTimers();
   });
 

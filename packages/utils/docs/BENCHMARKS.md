@@ -6,8 +6,8 @@ Benchmarking suite for `@but212/atom-effect-utils` to quantify the performance o
 
 | Category       | Key Metric   | Value          | Technical Context                       |
 | :------------- | :----------- | :------------- | :-------------------------------------- |
-| **SlotBuffer** | push (small) | 950.9K ops/sec | Internal high-performance buffer (x100) |
-| **Result**     | ok creation  | 931.7K ops/sec | Error handling primitive (x100)         |
+| **SlotBuffer** | push (small) | 221.1K ops/sec | Internal high-performance buffer (x100) |
+| **Result**     | ok creation  | 214.1K ops/sec | Error handling primitive (x100)         |
 
 ---
 
@@ -54,9 +54,9 @@ This document provides raw data and detailed breakdowns for the `@but212/atom-ef
 
 | Test Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | :---------------------- | :----------- | :-------- | :------- |
-| Result.ok creation | 931,663.52 | 0.0011 | 0.0018 |
-| Result.err creation | 931,967.14 | 0.0011 | 0.0018 |
-| Result.tryCatch (mixed) | 76,258.84 | 0.0133 | 0.0200 |
+| Result.ok creation | 214,060.47 | 0.0049 | 0.0080 |
+| Result.err creation | 211,226.75 | 0.0049 | 0.0067 |
+| Result.tryCatch (mixed) | 54,544.83 | 0.0185 | 0.0249 |
 
 ---
 
@@ -64,10 +64,10 @@ This document provides raw data and detailed breakdowns for the `@but212/atom-ef
 
 | Test Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | :---------------------- | :----------- | :-------- | :------- |
-| push (small, x100) | 950,938.27 | 0.0011 | 0.0016 |
-| push (large, x10) | 85,060.03 | 0.0121 | 0.0203 |
-| has (x100) | 294,644.49 | 0.0034 | 0.0036 |
-| forEach (x100) | 48,338.53 | 0.0208 | 0.0272 |
+| push (small, x100) | 221,060.76 | 0.0046 | 0.0075 |
+| push (large, x10) | 22,235.00 | 0.0456 | 0.0591 |
+| has (x100) | 137,662.33 | 0.0073 | 0.0124 |
+| forEach (x100) | 31,673.87 | 0.0316 | 0.0388 |
 | compact (x100) | 26,794.87 | 0.0380 | 0.0526 |
-| some (early exit, x100) | 714,278.95 | 0.0014 | 0.0015 |
-| some (full scan, x100) | 66,886.95 | 0.0151 | 0.0267 |
+| some (early exit, x100) | 232,338.25 | 0.0044 | 0.0085 |
+| some (full scan, x100) | 84,815.07 | 0.0119 | 0.0186 |

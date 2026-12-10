@@ -7,8 +7,10 @@ import {
 import * as registry from '@/core/registry';
 import $ from '@/index';
 import { debug } from '@/utils/debug';
+import { createDeferred, setupDOMCleanup } from '../utils/test-helpers';
 
 describe('Effect Factory', () => {
+  const { appendToBody } = setupDOMCleanup();
   /**
    * 1. Basic Synchronization & Reactive Path
    */
@@ -88,15 +90,8 @@ describe('Effect Factory', () => {
 
     it('Race Conditions: discards values from outdated promises when a newer update starts', async () => {
       const element = document.createElement('div');
-      let resolve1: (value: string) => void = () => {};
-      let resolve2: (value: string) => void = () => {};
-
-      const p1 = new Promise<string>((r) => {
-        resolve1 = r;
-      });
-      const p2 = new Promise<string>((r) => {
-        resolve2 = r;
-      });
+      const { promise: p1, resolve: resolve1 } = createDeferred<string>();
+      const { promise: p2, resolve: resolve2 } = createDeferred<string>();
 
       const atom = $.atom<Promise<string> | string>(p1);
       $(element).atomText(atom);
@@ -123,8 +118,7 @@ describe('Effect Factory', () => {
    */
   describe('Diagnostics & Lifecycle Safety', () => {
     it('Memory Safety: prevents zombie updates for both reactive and static async sources', async () => {
-      const element = document.createElement('div');
-      document.body.appendChild(element);
+      const element = appendToBody('<div>')[0] as HTMLElement;
 
       // Case A: Reactive Source
       const atom = $.atom('initial');
@@ -138,16 +132,9 @@ describe('Effect Factory', () => {
       expect(element.textContent).not.toBe('discarded');
 
       // Case B: Static Promise Source
-      const { promise, resolve } = (() => {
-        let resolveCallback: (value: string) => void = () => {};
-        const promiseInstance = new Promise<string>((resolve) => {
-          resolveCallback = resolve;
-        });
-        return { promise: promiseInstance, resolve: resolveCallback };
-      })();
+      const { promise, resolve } = createDeferred<string>();
 
-      const el2 = document.createElement('div');
-      document.body.appendChild(el2);
+      const el2 = appendToBody('<div>')[0] as HTMLElement;
       $(el2).atomText(promise);
       document.body.removeChild(el2); // Disconnect before resolution
 
@@ -165,7 +152,6 @@ describe('Effect Factory', () => {
 
       await $.nextTick();
       expect(errorSpy).toHaveBeenCalledWith(expect.anything(), expect.anything(), error);
-      errorSpy.mockRestore();
     });
 
     it('handles updater error gracefully by logging error', () => {
@@ -181,11 +167,9 @@ describe('Effect Factory', () => {
         'text'
       );
       expect(errorSpy).toHaveBeenCalled();
-      errorSpy.mockRestore();
     });
 
     it('handles falsy static values correctly in batched effects', async () => {
-      const registry = await import('@/core/registry');
       const element = document.createElement('div');
       const el2 = document.createElement('div');
 
@@ -232,13 +216,12 @@ describe('Effect Factory', () => {
         expect(element.textContent).toBe('ok');
       } finally {
         $(element).atomUnbind();
-        errorSpy.mockRestore();
       }
     });
 
     it('collects tasks only inside withBatchedEffects scope', () => {
-      const target = document.body.appendChild(document.createElement('div'));
-      const other = document.body.appendChild(document.createElement('div'));
+      const target = appendToBody('<div>')[0] as HTMLElement;
+      const other = appendToBody('<div>')[0] as HTMLElement;
       const source = $.atom('v1');
       const targetUpdates: string[] = [];
       const otherUpdates: string[] = [];
@@ -255,13 +238,11 @@ describe('Effect Factory', () => {
 
       registry.cleanup(target);
       registry.cleanup(other);
-      target.remove();
-      other.remove();
       expect(source.subscriberCount()).toBe(0);
     });
 
     it('preserves own __proto__ keys in registerMapEffect resolvedMap', () => {
-      const el = document.body.appendChild(document.createElement('div'));
+      const el = appendToBody('<div>')[0] as HTMLElement;
       const source = $.atom('safe-val');
       const protoKey = '__proto__';
       const map: Record<string, typeof source> = Object.create(null);
@@ -279,7 +260,6 @@ describe('Effect Factory', () => {
 
       expect(captured).toBe('safe-val');
       registry.cleanup(el);
-      el.remove();
     });
   });
 });

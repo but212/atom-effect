@@ -1,17 +1,32 @@
 /**
- * @fileoverview ReactiveTracker Dependency Buffer Tests
+ * @fileoverview Tracker Dependency Buffer Tests
  */
 
+import { SlotBuffer } from '@but212/atom-effect-utils';
 import { describe, expect, it, vi } from 'vitest';
 import { trackingContext } from '@/core/base';
-import { ReactiveTracker } from '@/core/tracker';
+import { isDepsDirty, startTracking, trackDependency, truncateDepsFrom } from '@/core/tracker';
 import { atom, type Dependency } from '@/index';
-import type { DependencyLink } from '@/types';
+import type { DependencyLink, TrackerNode } from '@/types';
 
-class TestTracker extends ReactiveTracker {
-  addDependency(dependency: Dependency): void {
-    this.trackDependency(dependency, () => {});
-  }
+function createTestTracker(): TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } {
+  const tracker: TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } = {
+    id: 1,
+    flags: 0,
+    _depSlots: null,
+    _hasComputedDeps: false,
+    _trackEpoch: 0,
+    _trackCount: 0,
+    _sessionId: 0,
+    addDependency(dependency: Dependency): void {
+      trackDependency(tracker, dependency, () => {});
+    },
+    ensureDepSlots(): SlotBuffer<DependencyLink> {
+      tracker._depSlots ??= new SlotBuffer<DependencyLink>();
+      return tracker._depSlots;
+    },
+  };
+  return tracker;
 }
 
 const createLink = (
@@ -34,27 +49,27 @@ describe('ReactiveTracker Dependency Buffer', () => {
 
   describe('trackDependency() link reuse & swapping', () => {
     it('should swap and relocate existing dependencies without re-subscribing', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
       const mockDependencies = [0, 1, 2].map((id) => createMockDep(id));
       const [dep0, dep1, dep2] = mockDependencies;
       if (!dep0 || !dep1 || !dep2) throw new Error('Setup failed');
 
-      tracker.startTracking();
+      startTracking(tracker);
       for (const dep of mockDependencies) {
         tracker.addDependency(dep);
       }
-      tracker.truncateDepsFrom(tracker._trackCount);
+      truncateDepsFrom(tracker, tracker._trackCount);
 
       expect(dep0.subscribe).toHaveBeenCalledTimes(1);
       expect(dep1.subscribe).toHaveBeenCalledTimes(1);
       expect(dep2.subscribe).toHaveBeenCalledTimes(1);
 
       // Re-track in reverse order: dep2 should be swapped to index 0 without re-subscribing
-      tracker.startTracking();
+      startTracking(tracker);
       tracker.addDependency(dep2);
       tracker.addDependency(dep1);
       tracker.addDependency(dep0);
-      tracker.truncateDepsFrom(tracker._trackCount);
+      truncateDepsFrom(tracker, tracker._trackCount);
 
       expect(tracker._depSlots?.at(0)?.node).toBe(dep2);
       expect(tracker._depSlots?.at(1)?.node).toBe(dep1);
@@ -63,65 +78,65 @@ describe('ReactiveTracker Dependency Buffer', () => {
     });
 
     it('preserves the subscription displaced by a newly tracked dependency', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
       const first = atom(1);
       const second = atom(2);
       const subscribe = vi.spyOn(first, 'subscribe');
 
-      tracker.startTracking();
+      startTracking(tracker);
       tracker.addDependency(first);
-      tracker.truncateDepsFrom(tracker._trackCount);
+      truncateDepsFrom(tracker, tracker._trackCount);
 
-      tracker.startTracking();
+      startTracking(tracker);
       tracker.addDependency(second);
       tracker.addDependency(first);
-      tracker.truncateDepsFrom(tracker._trackCount);
+      truncateDepsFrom(tracker, tracker._trackCount);
 
       expect(subscribe).toHaveBeenCalledTimes(1);
       expect(first.subscriberCount()).toBe(1);
       expect(second.subscriberCount()).toBe(1);
 
-      tracker.truncateDepsFrom(0);
+      truncateDepsFrom(tracker, 0);
       expect(first.subscriberCount()).toBe(0);
       expect(second.subscriberCount()).toBe(0);
     });
 
     it('handles duplicate dependencies within a single tracking session', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
       const dep0 = createMockDep(0);
 
-      tracker.startTracking();
+      startTracking(tracker);
       tracker.addDependency(dep0);
       tracker.addDependency(dep0);
-      tracker.truncateDepsFrom(tracker._trackCount);
+      truncateDepsFrom(tracker, tracker._trackCount);
 
       expect(tracker._depSlots?.size).toBe(1);
       expect(dep0.subscribe).toHaveBeenCalledTimes(1);
     });
 
     it('does not inflate size when re-tracking after full truncation', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
       const dep0 = createMockDep(0);
       const dep1 = createMockDep(1);
 
-      tracker.startTracking();
+      startTracking(tracker);
       tracker.addDependency(dep0);
-      tracker.truncateDepsFrom(tracker._trackCount);
+      truncateDepsFrom(tracker, tracker._trackCount);
       expect(tracker._depSlots?.size).toBe(1);
 
-      tracker.truncateDepsFrom(0);
+      truncateDepsFrom(tracker, 0);
       expect(tracker._depSlots?.size).toBe(0);
 
-      tracker.startTracking();
+      startTracking(tracker);
       tracker.addDependency(dep1);
-      tracker.truncateDepsFrom(tracker._trackCount);
+      truncateDepsFrom(tracker, tracker._trackCount);
       expect(tracker._depSlots?.size).toBe(1);
     });
   });
 
   describe('truncateDepsFrom()', () => {
     it('triggers unsubscriptions when truncating or disposing', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
       const unsubscribeCallbacks = [vi.fn(), vi.fn(), vi.fn()];
       for (let i = 0; i < unsubscribeCallbacks.length; i++) {
         const u = unsubscribeCallbacks[i];
@@ -130,32 +145,32 @@ describe('ReactiveTracker Dependency Buffer', () => {
         }
       }
 
-      tracker.truncateDepsFrom(1); // Removes index 1, 2
+      truncateDepsFrom(tracker, 1); // Removes index 1, 2
       expect(unsubscribeCallbacks[0]).not.toHaveBeenCalled();
       expect(unsubscribeCallbacks[1]).toHaveBeenCalled();
       expect(unsubscribeCallbacks[2]).toHaveBeenCalled();
 
-      tracker.truncateDepsFrom(0);
+      truncateDepsFrom(tracker, 0);
       expect(unsubscribeCallbacks[0]).toHaveBeenCalled();
       expect(tracker._depSlots?.size).toBe(0);
     });
 
     it('handles unsubscribe callback throwing errors during truncation', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
       const errorThrowingUnsubscribe = () => {
         throw new Error('Unsubscribe failed error');
       };
       tracker.ensureDepSlots().push(createLink(createMockDep(1), 1, errorThrowingUnsubscribe));
 
       expect(() => {
-        tracker.truncateDepsFrom(0);
+        truncateDepsFrom(tracker, 0);
       }).not.toThrow();
     });
   });
 
   describe('isDepsDirty()', () => {
     it('should not swallow system-level exceptions (e.g. RangeError)', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
 
       const systemErrorDep: Partial<Dependency> = {
         id: 998,
@@ -169,11 +184,11 @@ describe('ReactiveTracker Dependency Buffer', () => {
 
       tracker.ensureDepSlots().push(createLink(systemErrorDep as Dependency, 1));
 
-      expect(() => tracker.isDepsDirty(true)).toThrow(RangeError);
+      expect(() => isDepsDirty(tracker, true)).toThrow(RangeError);
     });
 
     it('should mark buffer as dirty on non-system errors thrown during computed dependency evaluation', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
 
       const customErrorDep: Partial<Dependency> = {
         id: 999,
@@ -187,11 +202,11 @@ describe('ReactiveTracker Dependency Buffer', () => {
 
       tracker.ensureDepSlots().push(createLink(customErrorDep as Dependency, 1));
 
-      expect(tracker.isDepsDirty(true)).toBe(true);
+      expect(isDepsDirty(tracker, true)).toBe(true);
     });
 
     it('runs untracked if trackingContext.current is active during dirty check', () => {
-      const tracker = new TestTracker();
+      const tracker = createTestTracker();
       const depValSpy = vi.fn(() => 42);
       const computedDep: Partial<Dependency> = {
         id: 100,
@@ -211,7 +226,7 @@ describe('ReactiveTracker Dependency Buffer', () => {
       const originalTrackingContext = trackingContext.current;
       try {
         trackingContext.current = mockContext;
-        const isDirtyResult = tracker.isDepsDirty(true);
+        const isDirtyResult = isDepsDirty(tracker, true);
         expect(isDirtyResult).toBe(false);
         expect(depValSpy).toHaveBeenCalled();
         expect(mockContext.addDependency).not.toHaveBeenCalled();

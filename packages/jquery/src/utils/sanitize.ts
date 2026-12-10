@@ -125,7 +125,7 @@ const REGEX = {
    * Captures control characters often used to break regex-based filters.
    */
   // biome-ignore lint/suspicious/noControlCharactersInRegex: Intentional security filter stripping control characters
-  CONTROL_CHARS: /[\x00-\x1f\x7f\ufffd\u0000]/g,
+  CONTROL_CHARS: /[\x00-\x1f\x7f\ufffd]/g,
   /** Detects malicious data-URIs with active content types. */
   DATA_URI:
     /data\s*:\s*(?:text\/(?:html|javascript|vbscript|xml)|application\/(?:javascript|xhtml\+xml|xml|x-shockwave-flash)|image\/svg\+xml)/i,
@@ -291,7 +291,6 @@ function _sanitize(html: string): string {
   dom.elInnerHtmlSet.call(parser, html);
   walkTree(dom, content);
 
-  dom.elInnerHtmlSet.call(serializer, '');
   dom.nodeAppendChild.call(serializer, content);
   return dom.elInnerHtmlGet.call(serializer) ?? '';
 }
@@ -401,7 +400,7 @@ function scrubElement(dom: NativeDom, elementToScrub: HTMLElement): void {
  * Logic: Node Processing
  * Analyzes and transforms a node into its safe representation.
  */
-function processNode(dom: NativeDom, node: Node): Node {
+function processNode(dom: NativeDom, node: Node): void {
   // 1. Logic: Text Node Sanitization
   // Detects and neutralizes encoded tags hidden within text content to prevent bypasses.
   if (getNodeType(node) === Node.TEXT_NODE) {
@@ -417,19 +416,16 @@ function processNode(dom: NativeDom, node: Node): Node {
        */
       dom.nodeTextContentSet.call(span, content.replace(/</g, '[').replace(/>/g, ']'));
       const parent = getParentNode(node);
-      if (!parent) return node;
+      if (!parent) return;
       dom.nodeReplaceChild.call(parent, span, node);
-      return span;
     }
-    return node;
+    return;
   }
 
   // 2. Logic: Element Processing
-  if (getNodeType(node) !== Node.ELEMENT_NODE) return node;
+  if (getNodeType(node) !== Node.ELEMENT_NODE) return;
   const element = node as HTMLElement;
   const tag = getLocalName(element);
-
-  scrubElement(dom, element);
 
   // 3. Logic: Blacklist Neutralization
   // Replaces forbidden elements with <span> while preserving attributes and children.
@@ -453,12 +449,15 @@ function processNode(dom: NativeDom, node: Node): Node {
     }
 
     const parent = getParentNode(element);
-    if (!parent) return element;
+    if (!parent) {
+      scrubElement(dom, element);
+      return;
+    }
     dom.nodeReplaceChild.call(parent, span, element);
-    return span;
+    return;
   }
 
-  return element;
+  scrubElement(dom, element);
 }
 
 /**
@@ -520,7 +519,7 @@ export function sanitizeHtml(html: string | null | undefined): string {
   if (cached !== undefined) return cached;
 
   const sanitized = _sanitize(rawHtml);
-  if (defaultPolicyCache.size >= SANITIZE_CACHE_LIMIT && !defaultPolicyCache.has(rawHtml)) {
+  if (defaultPolicyCache.size >= SANITIZE_CACHE_LIMIT) {
     const oldestKey = defaultPolicyCache.keys().next().value;
     if (oldestKey !== undefined) defaultPolicyCache.delete(oldestKey);
   }

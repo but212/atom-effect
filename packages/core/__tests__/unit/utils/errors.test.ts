@@ -69,10 +69,11 @@ describe('Error Handling System', () => {
       const json = serializeError(topError);
 
       expect(json.message).toBe('top');
-      const mid = Reflect.get(json as object, 'cause');
-      expect(mid.code).toBe('C1');
-      expect(mid.cause?.name).toBe('TypeError');
-      expect(mid.cause?.stack).toBeDefined();
+      const mid = (json as { cause?: { code?: string; cause?: { name?: string; stack?: string } } })
+        .cause;
+      expect(mid?.code).toBe('C1');
+      expect(mid?.cause?.name).toBe('TypeError');
+      expect(mid?.cause?.stack).toBeDefined();
     });
 
     it('normalizes circular object graphs nested in an Error cause', () => {
@@ -155,22 +156,15 @@ describe('Error Handling System', () => {
       expect(meta.message).toBe('cross-realm');
     });
 
-    it('handles unexpected inputs (null, undefined, primitives) for getErrorMetadata', () => {
-      const nullMeta = getErrorMetadata(null);
-      expect(nullMeta.name).toBe('Unexpected error');
-      expect(nullMeta.message).toBe('');
-
-      const undefinedMeta = getErrorMetadata(undefined);
-      expect(undefinedMeta.name).toBe('Unexpected error');
-      expect(undefinedMeta.message).toBe('');
-
-      const numberMeta = getErrorMetadata(123);
-      expect(numberMeta.name).toBe('Unexpected error');
-      expect(numberMeta.message).toBe('123');
-
-      const stringMeta = getErrorMetadata('some raw error');
-      expect(stringMeta.name).toBe('Unexpected error');
-      expect(stringMeta.message).toBe('some raw error');
+    it.each([
+      ['null', null, ''],
+      ['undefined', undefined, ''],
+      ['number', 123, '123'],
+      ['string', 'some raw error', 'some raw error'],
+    ])('handles unexpected %s input for getErrorMetadata', (_label, input, expectedMessage) => {
+      const meta = getErrorMetadata(input);
+      expect(meta.name).toBe('Unexpected error');
+      expect(meta.message).toBe(expectedMessage);
     });
 
     it('should handle Object.create(null) as input without throwing', () => {

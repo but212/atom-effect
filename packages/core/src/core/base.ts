@@ -23,26 +23,6 @@ import { AtomError, wrapError } from '@/utils';
 export const trackingContext: { current: DependencySubscriber | null } = { current: null };
 
 /**
- * Logic: Scoped Execution
- * Executes a function within the scope of a specific subscriber (or `null` for untracked).
- * @internal
- */
-export function runInTrackingContext<T>(
-  subscriber: DependencySubscriber | null,
-  callback: () => T
-): T {
-  // Optimization: Skip save/restore if already in the target context.
-  if (trackingContext.current === subscriber) return callback();
-  const previous = trackingContext.current;
-  trackingContext.current = subscriber;
-  try {
-    return callback();
-  } finally {
-    trackingContext.current = previous;
-  }
-}
-
-/**
  * Executes a scope where reactive dependencies are suppressed.
  *
  * When to use:
@@ -66,7 +46,14 @@ export function runInTrackingContext<T>(
  * ```
  */
 export function untracked<T>(callback: () => T): T {
-  return runInTrackingContext(null, callback);
+  const previous = trackingContext.current;
+  if (previous === null) return callback();
+  trackingContext.current = null;
+  try {
+    return callback();
+  } finally {
+    trackingContext.current = previous;
+  }
 }
 
 /**
@@ -108,6 +95,10 @@ export function nodeSubscribe<T>(
     return () => {};
   }
 
+  if (isObjectListener && (listener as unknown as { isComputed?: boolean }).isComputed) {
+    node.flags |= FLAGS.HAS_COMPUTED_SUB;
+  }
+
   slots.push(listener);
   let subscribed = true;
   return () => {
@@ -143,16 +134,21 @@ export function nodeNotifySubscribers<T>(
   slots.lock();
   try {
     const slotsLength = slots.length;
+    let hasComputed = false;
 
     for (let i = 0; i < slotsLength; i++) {
       const subscriber = slots.at(i);
-      if (
-        subscriber &&
-        (!computedOnly || (typeof subscriber !== 'function' && subscriber.isComputed))
-      ) {
+      if (!subscriber) continue;
+
+      const isComputedSub = typeof subscriber !== 'function' && subscriber.isComputed;
+      if (isComputedSub) hasComputed = true;
+
+      if (!computedOnly || isComputedSub) {
         try {
           if (typeof subscriber === 'function') {
             subscriber(newValue, oldValue);
+          } else if (!computedOnly && subscriber.onNotify) {
+            subscriber.onNotify();
           } else {
             subscriber.execute();
           }
@@ -160,6 +156,10 @@ export function nodeNotifySubscribers<T>(
           console.error(`${LOG_PREFIX} Subscriber failed on node ${node.id}:`, error);
         }
       }
+    }
+
+    if (!hasComputed && slots.length === slotsLength) {
+      node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
     }
   } finally {
     trackingContext.current = previousSubscriber;

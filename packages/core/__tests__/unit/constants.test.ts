@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { AsyncState, IS_DEV } from '@/index';
+import { AsyncState } from '@/index';
 
 const DEV_INDICATORS = ['__DEV__'] as const;
 
@@ -36,10 +36,6 @@ describe('Constants Integrity', () => {
   });
 
   describe('IS_DEV', () => {
-    it('should be correctly evaluated as a boolean', () => {
-      expect(typeof IS_DEV).toBe('boolean');
-    });
-
     it.each([
       ['__DEV__ is defined', '__DEV__', true, true],
       ['all dev indicators are missing', null, undefined, false],
