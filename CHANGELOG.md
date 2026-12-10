@@ -13,6 +13,8 @@
 - **BREAKING** **Constants**: `IS_DEV` is evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV` (removed `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups).
 - **Exports**: Exported `Executable`, `Subscriber`, and `SubscriberTarget` types from the public entry point.
 - **Internal**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `ReactiveTracker` (`truncateDepsFrom`, `isDepsDirty`); collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`; replaced `ReactiveNode` with `SubscribableNode`; replaced `SCHEDULER_STATE.BATCHING` with `#batchDepth > 0`; removed obsolete `base.ts` tracking helpers and internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`).
+- **Internal**: Replaced `AtomImpl`, `ComputedAtomImpl`, `EffectImpl`, and `ReactiveTracker` classes with flat data records and modular functions (`tracker.ts`, `base.ts`); unified `Executable.execute()` to `void` with `Subscriber.onNotify()` dispatch and scheduler `try/catch` error logging; un-exported internal `lens-path.ts` helper types and removed `Equal` re-export from `types.ts`.
+- **Lens**: Unified `atomLens` and `mergeLenses` as first-class `DerivedWritable` nodes with pull-tracking registration and early cutoff on unrelated root writes.
 
 #### Removed
 
@@ -36,6 +38,7 @@
 #### Changed
 
 - **Lifecycle**: Folded `AutoCleanup` into `BindingRegistry`, moved `atomEachElement` to `utils`, and merged `bindEvents` into `bindOn`.
+- **Internal**: Simplified `atomList` rendering/placement (`renderItems`, `placeItems`) and `BindingRegistry` cleanup (`clearNodeTasks`); removed unreachable `disposed` guard in `input-binding.ts` and redundant `scrubElement`, `\u0000` regex, and cache checks in `sanitize.ts`.
 
 #### Removed
 
@@ -63,6 +66,7 @@
 ### Documentation
 
 - Synced `context.md` and `docs/conventions/naming_conventions.md` with tracker consolidation, `SubscribableNode`, `composeLens` removal, and `.detach()` lifecycle behavior.
+- Updated `context.md` for flat-record node layout, `Executable.execute()` void contract, and lens pull-tracking granularity; added lens pull early-cutoff results to `packages/core/docs/BENCHMARKS.md` and `scripts/update-benchmarks.js`.
 
 ## [0.35.0]
 
