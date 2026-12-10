@@ -21,9 +21,15 @@ export { atom } from '@/core/atom';
 export { untracked } from '@/core/base';
 export { computed, mergeAtoms } from '@/core/computed';
 export { effect } from '@/core/effect';
-export { atomLens, lensFor, mergeLenses } from '@/core/lens';
-export type { LensCloneable, Paths, PathValue } from '@/core/lens-path';
-export { getPathValue, LENS_CLONE, setDeepValue } from '@/core/lens-path';
+export type { LensCloneable, Paths, PathValue } from '@/core/lens';
+export {
+  atomLens,
+  getPathValue,
+  LENS_CLONE,
+  lensFor,
+  mergeLenses,
+  setDeepValue,
+} from '@/core/lens';
 export { aeNextTick, batch, scheduler as globalScheduler } from '@/core/scheduler';
 export type {
   AsyncStateType,
