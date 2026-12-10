@@ -607,10 +607,16 @@ export function onCleanup(
     tasks.splice(index, 1);
     const current = nodeStates.get(element);
     if (current?.tasks !== tasks || tasks.length !== 0) return;
-    if (current.shadowRoot) current.tasks = undefined;
-    else nodeStates.delete(element);
-    if (element.classList.contains(MARK_BOUND)) element.classList.remove(MARK_BOUND);
+    clearNodeTasks(element, current);
   };
+}
+
+function clearNodeTasks(element: Element, state: NodeState | undefined): void {
+  if (state) {
+    if (state.shadowRoot) state.tasks = undefined;
+    else nodeStates.delete(element);
+  }
+  if (element.classList.contains(MARK_BOUND)) element.classList.remove(MARK_BOUND);
 }
 
 /** Determines if an element has any active bindings. */
@@ -643,13 +649,7 @@ export function cleanup(node: Node): void {
 
   const tasks = state?.tasks;
 
-  if (state && !state.shadowRoot) {
-    nodeStates.delete(node);
-  } else if (state) {
-    state.tasks = undefined;
-  }
-
-  if (element.classList.contains(MARK_BOUND)) element.classList.remove(MARK_BOUND);
+  clearNodeTasks(element, state);
 
   if (tasks) {
     for (let i = 0; i < tasks.length; i++) {

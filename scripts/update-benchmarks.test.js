@@ -163,6 +163,40 @@ test('parses Vitest 5 benchmark when case name contains "ops/sec"', async (t) =>
   assert.ok(detailed.length > 0);
 });
 
+test('updates core lens overview and detailed rows from Vitest 5 output', async (t) => {
+  const lensVitest5Output = `
+    name                                                                       hz     min     max    mean     p75     p99    p995    p999     rme  samples
+    composition & scaling (100 active lenses, x100)                     61,576.03  0.0153  0.3706  0.0164  0.0163  0.0177  0.0299  0.0614  ±0.18%    91387
+    pull: lens.value (early cutoff on sibling write, x100)              41,001.86  0.0235  0.2982  0.0246  0.0244  0.0285  0.0403  0.0936  ±0.17%    60964   fastest
+    pull: direct root.value.target (recomputes on sibling write, x100)  26,682.41  0.0363  0.3114  0.0378  0.0373  0.0532  0.0718  0.1514  ±0.18%    39652
+  `;
+  const { temporaryRoot, temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-lens-',
+    { 'core-micro.txt': lensVitest5Output }
+  );
+
+  main(['node', 'update-benchmarks.js', temporaryResultsDirectory]);
+
+  const coreDoc = await readFile(
+    path.join(temporaryRoot, 'packages/core/docs/BENCHMARKS.md'),
+    'utf8'
+  );
+  assert.match(coreDoc, /\| \*\*Lens\*\* \| Pull \(early cutoff\) \| 41\.0K ops\/sec \|/);
+  assert.match(
+    coreDoc,
+    /\| composition & scaling \(100 active lenses\) \| 61,576\.03 \| 0\.0164 \| 0\.0177 \|/
+  );
+  assert.match(
+    coreDoc,
+    /\| pull: lens\.value \(early cutoff on sibling write\) \| 41,001\.86 \| 0\.0246 \| 0\.0285 \|/
+  );
+  assert.match(
+    coreDoc,
+    /\| pull: direct root\.value\.target \(recomputes on sibling write\) \| 26,682\.41 \| 0\.0378 \| 0\.0532 \|/
+  );
+});
+
 test('fails when no benchmark results parse', async (t) => {
   const { temporaryResultsDirectory, main } = await setupTestWorkspace(
     t,

@@ -2,13 +2,13 @@
  * @module Atom
  *
  * Responsibility:
- * Orchestrates the primary stateful primitive (`Atom`) for the reactive system.
- * Manages synchronous state updates and coordinates notification scheduling.
+ * Orchestrates the primary stateful primitive (`Atom`) for the reactive system
+ * as a flat data record and modular state-transition functions.
  *
  * Design Intent:
  * Atoms act as leaf source nodes in the reactive graph. They are optimized for
  * low-overhead propagation, avoiding self-tracking to maximize performance
- * as data sources for Computeds and Effects.
+ * as data sources for Computeds, DerivedWritables, and Effects.
  */
 
 import type { SlotBuffer } from '@but212/atom-effect-utils';
@@ -34,223 +34,153 @@ import type {
 import { AtomError, debug, generateId, nextSmi, SchedulerError } from '@/utils';
 import { scheduler } from './scheduler';
 
-/**
- * Role: Internal implementation of a {@link WritableAtom}.
- *
- * Logic: Dependency Graph Source
- * As a source node, atoms do not track upstream dependencies. They persist
- * state and notify downstream subscribers (Computeds/Effects) upon mutation.
- *
- * @internal
- */
-class AtomImpl<T> implements WritableAtom<T>, SchedulerJobObject, SubscribableNode<T> {
-  flags: number = 0;
-  version: number = 0;
-  _lastSeenEpoch: number = UNINITIALIZED_EPOCH;
-  _nextEpoch: number | undefined = undefined;
-  readonly id: DependencyId = generateId();
-  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null = null;
+interface AtomRecord<T> extends WritableAtom<T>, SchedulerJobObject, SubscribableNode<T> {
+  flags: number;
+  version: number;
+  _lastSeenEpoch: number;
+  _nextEpoch: number | undefined;
+  readonly id: DependencyId;
+  _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
+  readonly [BRAND]: number;
+  _value: T;
+  _pendingPreviousValue: T | typeof UNSET;
+  _isEqual: (a: T, b: T) => boolean;
+}
 
-  #value: T;
-  #pendingPreviousValue: T | typeof UNSET = UNSET;
-  #isEqual: (a: T, b: T) => boolean;
+function scheduleAtomNotification<T>(node: AtomRecord<T>, oldValue: T): void {
+  const SCHED = FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+  const slots = node._subscriberSlots;
 
-  /** @internal */
-  readonly [BRAND] = BrandFlags.Atom | BrandFlags.Writable;
+  if (!slots || slots.length === 0) return;
 
-  constructor(initialValue: T, options?: AtomOptions<T>) {
-    this.#value = initialValue;
-    this.#isEqual = options?.equal ?? Object.is;
+  // Computed/Derived nodes must become dirty on every write, not only the first
+  // of a pending notification, so pull reads observe the latest source value even
+  // while ordinary notifications remain batched.
+  if ((node.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
+    nodeNotifySubscribers(node, undefined, undefined, true);
+  }
 
-    if (options?.sync) {
-      this.flags |= FLAGS.ATOM_SYNC;
+  if ((node.flags & SCHED) !== 0) return;
+
+  node._pendingPreviousValue = oldValue;
+  node.flags |= SCHED;
+
+  if ((node.flags & FLAGS.ATOM_SYNC) !== 0 && !scheduler.isBatching) {
+    if (!slots.isLocked) flushAtomNotifications(node);
+  } else {
+    scheduler.schedule(node);
+  }
+}
+
+function flushAtomNotifications<T>(node: AtomRecord<T>): void {
+  const SCHED = FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+  const MASK = SCHED | FLAGS.DISPOSED;
+  const isSyncActive = (node.flags & FLAGS.ATOM_SYNC) !== 0 && !scheduler.isBatching;
+
+  // SAFETY: never re-enters itself. `nodeNotifySubscribers` holds `slots.lock()`, so a
+  // write-back from inside a subscriber takes `scheduler.schedule` instead of recursing.
+  const maxRounds = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+  let flushRounds = 0;
+
+  while ((node.flags & MASK) === SCHED) {
+    if (flushRounds >= maxRounds) {
+      console.error(new SchedulerError(ERROR_MESSAGES.SCHEDULER_FLUSH_OVERFLOW(maxRounds, 0)));
+      node.flags &= ~SCHED;
+      node._pendingPreviousValue = UNSET;
+      break;
+    }
+    flushRounds++;
+
+    const prev = node._pendingPreviousValue as T;
+    const next = node._value;
+
+    node._pendingPreviousValue = UNSET;
+    node.flags &= ~SCHED;
+
+    if (!node._isEqual(next, prev)) {
+      nodeNotifySubscribers(node, next, prev);
     }
 
-    if (IS_DEV) debug.attachDebugInfo(this, 'atom', this.id, options?.name);
+    if (!isSyncActive) break;
   }
+}
+
+function disposeAtom<T>(node: AtomRecord<T>): void {
+  const DISP = FLAGS.DISPOSED;
+  if ((node.flags & DISP) !== 0) return;
+
+  node.flags |= DISP;
+  node._subscriberSlots?.clear();
+
+  node._value = undefined as T;
+  node._pendingPreviousValue = UNSET;
+  node._isEqual = Object.is;
+}
+
+const atomPrototype = {
+  isComputed: false,
+  isRejected: false,
+  hasError: false,
 
   get isDisposed(): boolean {
-    return (this.flags & FLAGS.DISPOSED) !== 0;
-  }
-
-  // ReactiveNode Personality Traits (Prototype getters to avoid per-instance slots)
-  get isComputed(): boolean {
-    return false;
-  }
-  get isRejected(): boolean {
-    return false;
-  }
-  get hasError(): boolean {
-    return false;
-  }
-
-  subscriberCount(): number {
+    return ((this as unknown as AtomRecord<unknown>).flags & FLAGS.DISPOSED) !== 0;
+  },
+  subscriberCount(this: AtomRecord<unknown>): number {
     return this._subscriberSlots?.size ?? 0;
-  }
-
-  subscribe(listener: SubscriberTarget<T>): () => void {
+  },
+  subscribe<T>(this: AtomRecord<T>, listener: SubscriberTarget<T>): () => void {
     return nodeSubscribe(this, listener);
-  }
-
-  /**
-   * Logic: Reactive Tracking
-   * Accessing this property registers the current active effect/computed as
-   * a dependent of this atom.
-   */
-  get value(): T {
-    if (this.isDisposed) return undefined as T;
+  },
+  get value(): unknown {
+    const node = this as unknown as AtomRecord<unknown>;
+    if ((node.flags & FLAGS.DISPOSED) !== 0) return undefined;
     const ctx = trackingContext.current;
-    if (ctx) ctx.addDependency(this);
-    return this.#value;
-  }
+    if (ctx) ctx.addDependency(node);
+    return node._value;
+  },
+  set value(newValue: unknown) {
+    const node = this as unknown as AtomRecord<unknown>;
+    if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+    if (node._isEqual(node._value, newValue)) return;
 
-  /**
-   * Logic: State Mutation & Propagation
-   * Updates the internal value and increments the version if the new value
-   * fails the equality check. Triggers downstream notifications.
-   */
-  set value(newValue: T) {
-    if (this.isDisposed) return;
-    if (this.#isEqual(this.#value, newValue)) return;
+    const oldValue = node._value;
+    node._value = newValue;
+    node.version = nextSmi(node.version);
 
-    const oldValue = this.#value;
-    this.#value = newValue;
+    if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
 
-    // Logic: Versioning
-    // Incremented to signal to dependents that the source has changed.
-    this.version = nextSmi(this.version);
-
-    if (IS_DEV) debug.trackUpdate(this.id, debug.getDebugName(this));
-
-    this.#scheduleNotification(oldValue);
-  }
-
-  /**
-   * Logic: Notification Scheduling
-   * Determines whether to flush notifications immediately (synchronous mode)
-   * or defer to the global scheduler (batched mode).
-   */
-  #scheduleNotification(oldValue: T): void {
-    const SCHED = FLAGS.ATOM_NOTIFICATION_SCHEDULED;
-    const slots = this._subscriberSlots;
-
-    if (!slots || slots.length === 0) return;
-
-    // Computed nodes must become dirty on every write, not only the first of a
-    // pending notification, so pull reads observe the latest source value even
-    // while ordinary notifications remain batched.
-    if ((this.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
-      nodeNotifySubscribers(this, undefined, undefined, true);
-    }
-
-    // Optimization: Avoid redundant scheduling if already queued.
-    if ((this.flags & SCHED) !== 0) return;
-
-    this.#pendingPreviousValue = oldValue;
-    this.flags |= SCHED;
-
-    if ((this.flags & FLAGS.ATOM_SYNC) !== 0 && !scheduler.isBatching) {
-      if (!slots.isLocked) this.#flushNotifications();
-    } else {
-      scheduler.schedule(this);
-    }
-  }
-
-  /** @internal - Entry point for the global scheduler. */
-  execute(): void {
-    this.#flushNotifications();
-  }
-
-  /** @internal - The scheduler discarded this atom's queued notification; allow re-arming. */
-  _onDrop(): void {
+    scheduleAtomNotification(node, oldValue);
+  },
+  peek<T>(this: AtomRecord<T>): T {
+    return this._value;
+  },
+  execute(this: AtomRecord<unknown>): void {
+    flushAtomNotifications(this);
+  },
+  _onDrop(this: AtomRecord<unknown>): void {
     this.flags &= ~FLAGS.ATOM_NOTIFICATION_SCHEDULED;
-    this.#pendingPreviousValue = UNSET;
-  }
+    this._pendingPreviousValue = UNSET;
+  },
+  dispose(this: AtomRecord<unknown>): void {
+    disposeAtom(this);
+  },
+};
 
-  /**
-   * Logic: Notification Batching
-   * Synchronizes state with all subscribers. Ensures that 'oldValue' is
-   * cleared after the cycle to prevent memory leaks.
-   *
-   * Constraint:
-   * Must not proceed if the atom has been disposed between scheduling and flushing.
-   */
-  #flushNotifications(): void {
-    const SCHED = FLAGS.ATOM_NOTIFICATION_SCHEDULED;
-    const MASK = SCHED | FLAGS.DISPOSED;
-    const isSyncActive = (this.flags & FLAGS.ATOM_SYNC) !== 0 && !scheduler.isBatching;
+function createAtomRecord<T>(initialValue: T, options?: AtomOptions<T>): AtomRecord<T> {
+  const node = Object.create(atomPrototype) as AtomRecord<T>;
+  node.flags = options?.sync ? FLAGS.ATOM_SYNC : 0;
+  node.version = 0;
+  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
+  node._nextEpoch = undefined;
+  (node as { id: DependencyId }).id = generateId();
+  node._subscriberSlots = null;
+  (node as { [BRAND]: number })[BRAND] = BrandFlags.Atom | BrandFlags.Writable;
+  node._value = initialValue;
+  node._pendingPreviousValue = UNSET;
+  node._isEqual = options?.equal ?? Object.is;
 
-    // SAFETY: this method never re-enters itself. {@link nodeNotifySubscribers} holds
-    // `slots.lock()`, so a write-back from inside a subscriber finds `slots.isLocked === true` and
-    // takes the `scheduler.schedule` branch in {@link #scheduleNotification} instead of recursing.
-    // A self-writing sync subscriber therefore re-arms SCHED and re-loops *here*, within one frame,
-    // so a frame-local round counter bounds the cascade correctly and needs no per-atom state.
-    //
-    // The bound matches the batched scheduler's iteration limit; on overflow the pending
-    // notification is dropped, mirroring the scheduler's overflow semantics.
-    const maxRounds = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
-    let flushRounds = 0;
-
-    while ((this.flags & MASK) === SCHED) {
-      if (flushRounds >= maxRounds) {
-        console.error(new SchedulerError(ERROR_MESSAGES.SCHEDULER_FLUSH_OVERFLOW(maxRounds, 0)));
-        this.flags &= ~SCHED;
-        this.#pendingPreviousValue = UNSET;
-        break;
-      }
-      flushRounds++;
-
-      const prev = this.#pendingPreviousValue as T;
-      const next = this.#value;
-
-      this.#pendingPreviousValue = UNSET;
-      this.flags &= ~SCHED;
-
-      if (!this.#isEqual(next, prev)) {
-        nodeNotifySubscribers(this, next, prev);
-      }
-
-      // Logic: Batching Control
-      // In batched mode, we only process one notification cycle per flush.
-      if (!isSyncActive) break;
-    }
-  }
-
-  /**
-   * Retrieves the current value without registering a reactive dependency.
-   *
-   * When to use:
-   * - Inside logic that needs the current state but should not trigger re-runs
-   *   (e.g., event handlers, one-time checks).
-   * - During initialization to avoid premature tracking.
-   */
-  peek(): T {
-    return this.#value;
-  }
-
-  /**
-   * Logic: Resource Disposal
-   * Permanently disables the atom, clearing all subscribers and releasing
-   * the stored value for garbage collection.
-   *
-   * Caution:
-   * Accessing or updating a disposed atom is an invalid operation and
-   * will not trigger further notifications.
-   */
-  dispose(): void {
-    const flags = this.flags;
-    const DISP = FLAGS.DISPOSED;
-    if ((flags & DISP) !== 0) return;
-
-    this.flags |= DISP;
-    const slots = this._subscriberSlots;
-    if (slots) slots.clear();
-
-    // Reason: Release references immediately to facilitate efficient GC.
-    this.#value = undefined as T;
-    this.#pendingPreviousValue = UNSET;
-    this.#isEqual = Object.is;
-  }
+  if (IS_DEV) debug.attachDebugInfo(node, 'atom', node.id, options?.name);
+  return node;
 }
 
 /**
@@ -262,19 +192,6 @@ class AtomImpl<T> implements WritableAtom<T>, SchedulerJobObject, SubscribableNo
  *
  * @param initialValue The starting value of the atom.
  * @param options Configuration for custom equality logic or delivery strategy.
- *
- * @example
- * ```typescript
- * import { atom } from '@but212/atom-effect';
- *
- * const count = atom(0);
- *
- * // Subscribing to changes
- * count.subscribe((next, prev) => console.log(`${prev} -> ${next}`));
- *
- * // Updating value
- * count.value += 1; // Logs: "0 -> 1"
- * ```
  */
 export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom<T> {
   if (
@@ -285,5 +202,5 @@ export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom
   ) {
     throw new AtomError('options.equal must be a function');
   }
-  return new AtomImpl(initialValue, options);
+  return createAtomRecord(initialValue, options);
 }

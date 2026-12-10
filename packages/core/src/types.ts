@@ -6,7 +6,7 @@
  * Consolidates all base, reactive, API, internal, error, debug, and scheduler types.
  */
 
-import type { Equal, Merge, SlotBuffer } from '@but212/atom-effect-utils';
+import type { Merge, SlotBuffer } from '@but212/atom-effect-utils';
 import type { AsyncState, BRAND } from '@/constants';
 import type { AtomError } from '@/utils/errors';
 
@@ -171,8 +171,10 @@ export interface Executable {
  * Represents a target that can react to dependency changes.
  */
 export interface Subscriber extends Executable {
-  /** @internal Identifies computed nodes for synchronous dirty propagation. */
+  /** @internal Identifies computed/derived nodes for synchronous dirty propagation. */
   readonly isComputed?: boolean;
+  /** @internal Optional notification hook; falls back to `execute()` when omitted. */
+  onNotify?(): void;
 }
 
 /**
@@ -212,6 +214,20 @@ export interface SubscribableNode<T = unknown> {
   readonly id: DependencyId;
   flags: number;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
+}
+
+/**
+ * Flat state contract for reactive consumers managed by `tracker.ts` functions.
+ * @internal
+ */
+export interface TrackerNode extends DependencySubscriber {
+  readonly id: DependencyId;
+  flags: number;
+  _depSlots: SlotBuffer<DependencyLink> | null;
+  _hasComputedDeps: boolean;
+  _trackEpoch: number;
+  _trackCount: number;
+  _sessionId: number;
 }
 
 /**
@@ -351,5 +367,3 @@ export type UnboxDependency<D> = D extends Dependency<infer V> ? V : never;
  * Aggregates and merges the value types from an array of dependencies into a single object type.
  */
 export type MergedDependencyValue<T extends readonly unknown[]> = Merge<UnboxDependency<T[number]>>;
-
-export type { Equal };

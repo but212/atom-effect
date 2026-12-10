@@ -98,7 +98,7 @@ describe('Lenses: Structural Access', () => {
     let value = 0;
 
     await bench(
-      'composition & scaling (100 active lenses)',
+      `composition & scaling (100 active lenses, x${repeats})`,
       {
         beforeAll: () => {
           manyLensesUnsub = Array.from({ length: 100 }, () => {
@@ -112,9 +112,51 @@ describe('Lenses: Structural Access', () => {
         },
       },
       () => {
-        sharedSource.value = { x: { y: ++value } };
-        _keep(composed.value);
+        for (let i = 0; i < repeats; i++) {
+          sharedSource.value = { x: { y: ++value } };
+          _keep(composed.value);
+        }
       }
     ).run(microBenchOptions);
+  });
+
+  test('pull early-cutoff on unrelated sibling write', async ({ bench }) => {
+    const state = _atom({ target: 1, sibling: 0 });
+    const targetLens = _atomLens(state, 'target');
+    let siblingCounter = 0;
+
+    const directComputed = _computed(() => {
+      let acc = 0;
+      const v = state.value.target;
+      for (let i = 0; i < 100; i++) acc += v;
+      return acc;
+    });
+
+    const lensComputed = _computed(() => {
+      let acc = 0;
+      const v = targetLens.value;
+      for (let i = 0; i < 100; i++) acc += v;
+      return acc;
+    });
+
+    // Warm up both computed graphs
+    _keep(directComputed.value);
+    _keep(lensComputed.value);
+
+    await bench.compare(
+      bench(`pull: direct root.value.target (recomputes on sibling write, x${repeats})`, () => {
+        for (let i = 0; i < repeats; i++) {
+          state.value = { ...state.value, sibling: ++siblingCounter };
+          _keep(directComputed.value);
+        }
+      }),
+      bench(`pull: lens.value (early cutoff on sibling write, x${repeats})`, () => {
+        for (let i = 0; i < repeats; i++) {
+          state.value = { ...state.value, sibling: ++siblingCounter };
+          _keep(lensComputed.value);
+        }
+      }),
+      microBenchOptions
+    );
   });
 });

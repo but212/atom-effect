@@ -11,6 +11,7 @@ This document outlines the benchmarking suite for `@but212/atom-effect`. The sui
 | **Effect** | Propagation | 383.3K ops/sec | Full atom → computed → effect cycle (x100) |
 | **Workflow** | Todo App | 201.4K ops/sec | Comprehensive workflow performance |
 | **Latency** | 100 Atom updates | 0.0129 ms | Mean execution time for batched updates |
+| **Lens** | Pull (early cutoff) | 41.0K ops/sec | Unrelated sibling write skipped in computed (x100) |
 
 ---
 
@@ -208,7 +209,9 @@ This document provides raw data and detailed breakdowns for the `@but212/atom-ef
 | baseline: raw nested object write | 2,408,920.76 | 0.0004 | 0.0004 |
 | write: lens | 105,149.95 | 0.0100 | 0.0162 |
 | write: manual spread | 365,458.08 | 0.0029 | 0.0039 |
-| composition & scaling (100 active lenses) | 1,822,156.56 | 0.0006 | 0.0009 |
+| composition & scaling (100 active lenses) | 61,576.03 | 0.0164 | 0.0177 |
+| pull: lens.value (early cutoff on sibling write) | 41,001.86 | 0.0246 | 0.0285 |
+| pull: direct root.value.target (recomputes on sibling write) | 26,682.41 | 0.0378 | 0.0532 |
 
 ---
 
@@ -326,22 +329,22 @@ Measurements for internal scheduling and execution context management.
 
 ---
 
-### 6. Cold / Warm State Operations
+### 6. Cold / Warm State Operations (x100)
 
 | Scenario | ops/sec (Hz) | Mean (ms) | p99 (ms) |
-| :--------------------------------------------------- | :----------- | :-------- | :------- |
-| [Vanilla] object allocation (baseline) | 225,024.03 | 0.0048 | 0.0108 |
-| [Atom] creation + first .value read | 228,427.27 | 0.0049 | 0.0239 |
-| [Vanilla] function call (computed baseline) | 251,426.10 | 0.0041 | 0.0063 |
-| [Atom] lazy computed creation + first eval | 73,543.56 | 0.0234 | 0.2411 |
-| [Atom] eager computed creation + first eval | 68,411.33 | 0.0165 | 0.0777 |
-| [Atom] effect creation + first run + dispose | 38,857.68 | 0.0380 | 0.2954 |
-| [Vanilla] variable write + read | 252,438.01 | 0.0040 | 0.0056 |
-| [Atom] atom write + computed propagation | 53,003.73 | 0.0191 | 0.0296 |
-| [Atom] atom read only — warm cache | 244,356.64 | 0.0041 | 0.0054 |
-| [Atom] computed read only — warm cache hit | 252,734.72 | 0.0040 | 0.0044 |
-| [Cold] new computed each iteration | 60,402.16 | 0.0175 | 0.0303 |
-| [Warm] reuse computed — cache hit (source unchanged) | 251,921.03 | 0.0040 | 0.0053 |
-| [Warm] reuse computed — cache miss (source changed) | 64,579.39 | 0.0157 | 0.0245 |
-| [Cold] effect create + first run + dispose | 47,383.09 | 0.0243 | 0.0409 |
+| :-------------------------------------------------------- | :----------- | :-------- | :------- |
+| [Vanilla] object allocation (baseline) (x100) | 225,024.03 | 0.0048 | 0.0108 |
+| [Atom] creation + first .value read (x100) | 228,427.27 | 0.0049 | 0.0239 |
+| [Vanilla] function call (computed baseline) (x100) | 251,426.10 | 0.0041 | 0.0063 |
+| [Atom] lazy computed creation + first eval (x100) | 73,543.56 | 0.0234 | 0.2411 |
+| [Atom] eager computed creation + first eval (x100) | 68,411.33 | 0.0165 | 0.0777 |
+| [Atom] effect creation + first run + dispose (x100) | 38,857.68 | 0.0380 | 0.2954 |
+| [Vanilla] variable write + read (x100) | 252,438.01 | 0.0040 | 0.0056 |
+| [Atom] atom write + computed propagation (x100) | 53,003.73 | 0.0191 | 0.0296 |
+| [Atom] atom read only — warm cache (x100) | 244,356.64 | 0.0041 | 0.0054 |
+| [Atom] computed read only — warm cache hit (x100) | 252,734.72 | 0.0040 | 0.0044 |
+| [Cold] new computed each iteration (x100) | 60,402.16 | 0.0175 | 0.0303 |
+| [Warm] reuse computed — cache hit (source unchanged) (x100) | 251,921.03 | 0.0040 | 0.0053 |
+| [Warm] reuse computed — cache miss (source changed) (x100) | 64,579.39 | 0.0157 | 0.0245 |
+| [Cold] effect create + first run + dispose (x100) | 47,383.09 | 0.0243 | 0.0409 |
 | [Warm] effect repeated trigger (x100) | 355,969.29 | 0.0029 | 0.0051 |

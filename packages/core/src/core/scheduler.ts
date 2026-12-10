@@ -148,33 +148,10 @@ class ReactiveScheduler {
         if (typeof job === 'function') {
           job();
         } else {
-          const executionResult = job.execute() as Result<void, Error> | void;
-          if (executionResult !== undefined && !executionResult.ok) {
-            const executionError = executionResult.error;
-            if (
-              !(
-                executionError instanceof SchedulerError &&
-                executionError.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT
-              )
-            ) {
-              console.error(
-                new SchedulerError(
-                  `Error occurred during scheduler execution: ${executionError?.message || String(executionError)}`,
-                  {
-                    cause: executionError,
-                  }
-                )
-              );
-            }
-          }
+          job.execute();
         }
       } catch (unknownError) {
-        console.error(
-          new SchedulerError(
-            `Error occurred during scheduler execution: ${unknownError instanceof Error ? unknownError.message : String(unknownError)}`,
-            { cause: unknownError }
-          )
-        );
+        this.#logExecutionError(unknownError);
       }
 
       if (this.#abortCurrentQueue) break;
@@ -182,6 +159,15 @@ class ReactiveScheduler {
 
     this.#processingJobs = null;
     this.#processingIndex = -1;
+  }
+
+  #logExecutionError(error: unknown): void {
+    const message = error instanceof Error ? error.message : String(error);
+    console.error(
+      new SchedulerError(`Error occurred during scheduler execution: ${message}`, {
+        cause: error,
+      })
+    );
   }
 
   /**

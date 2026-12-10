@@ -147,6 +147,8 @@ export function nodeNotifySubscribers<T>(
         try {
           if (typeof subscriber === 'function') {
             subscriber(newValue, oldValue);
+          } else if (!computedOnly && subscriber.onNotify) {
+            subscriber.onNotify();
           } else {
             subscriber.execute();
           }

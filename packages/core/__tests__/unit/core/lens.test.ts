@@ -5,6 +5,8 @@ import {
   atomLens,
   BRAND,
   BrandFlags,
+  computed,
+  effect,
   getPathValue,
   LENS_CLONE,
   lensFor,
@@ -518,6 +520,121 @@ describe('Lens System', () => {
       expect(l.value).toBe('updated');
       expect(root.value.key).toBe('updated');
       expect(Object.getPrototypeOf(root.value)).toBeNull();
+    });
+
+    it('should filter unrelated root updates during pull tracking in computed and effect', async () => {
+      const store = atom({ a: 1, b: 2 });
+      const aLens = atomLens(store, 'a');
+
+      let computedRuns = 0;
+      const doubledA = computed(() => {
+        computedRuns++;
+        return aLens.value * 2;
+      });
+
+      let effectRuns = 0;
+      const stop = effect(() => {
+        effectRuns++;
+        void doubledA.value;
+      });
+
+      expect(doubledA.value).toBe(2);
+      expect(computedRuns).toBe(1);
+      expect(effectRuns).toBe(1);
+
+      // Unrelated sibling field update should not re-run downstream computed or effect
+      store.value = { ...store.value, b: 3 };
+      await aeNextTick();
+      expect(doubledA.value).toBe(2);
+      expect(computedRuns).toBe(1);
+      expect(effectRuns).toBe(1);
+
+      // Relevant field update should propagate through pull tracking
+      store.value = { ...store.value, a: 5 };
+      await aeNextTick();
+      expect(doubledA.value).toBe(10);
+      expect(computedRuns).toBe(2);
+      expect(effectRuns).toBe(2);
+
+      stop.dispose();
+    });
+
+    it('should read fresh value when promoted from push-only to pull during pending upstream write', () => {
+      const root = atom({ a: 1 });
+      const l = atomLens(root, 'a');
+      const unsub = l.subscribe(() => {});
+
+      root.value = { a: 2 };
+      const c = computed(() => l.value);
+      expect(c.value).toBe(2);
+
+      c.dispose();
+      unsub();
+    });
+
+    it('should promote nested lens upstream when mergeLenses transitions from push to pull', () => {
+      const root = atom({ obj: { x: 1 }, b: 2 });
+      const l = atomLens(root, 'obj');
+      const m = mergeLenses(l);
+      const unsub = m.subscribe(() => {});
+
+      const c = computed(() => m.value.x);
+      expect(c.value).toBe(1);
+
+      root.value = { obj: { x: 2 }, b: 2 };
+      expect(c.value).toBe(2);
+
+      c.dispose();
+      unsub();
+    });
+
+    it('should detach upstream subscription when dropped inside nested computed evaluation', () => {
+      const root = atom({ a: 1, flag: true });
+      const l = atomLens(root, 'a');
+      const inner = computed(() => (root.value.flag ? l.value : 0));
+      const outer = computed(() => inner.value + 1);
+
+      expect(outer.value).toBe(2);
+      expect(root.subscriberCount()).toBe(2);
+
+      root.value = { a: 1, flag: false };
+      expect(outer.value).toBe(1);
+      expect(l.subscriberCount()).toBe(0);
+      expect(root.subscriberCount()).toBe(1);
+
+      outer.dispose();
+      inner.dispose();
+    });
+
+    it('should return fresh value on untracked read when only a push subscriber is attached', () => {
+      const root = atom({ x: 1 });
+      const l = atomLens(root, 'x');
+      const unsub = l.subscribe(() => {});
+
+      root.value = { x: 2 };
+      expect(l.value).toBe(2);
+
+      unsub();
+    });
+
+    it('should promote merged root upstream when atomLens(mergeLenses(...)) transitions from push to pull', () => {
+      const a = atom({ x: 1 });
+      const b = atom({ y: 2 });
+      const m = mergeLenses(a, b);
+      const l = atomLens(m, 'x');
+
+      const unsubM = m.subscribe(() => {});
+      const unsubL = l.subscribe(() => {});
+
+      const c = computed(() => l.value);
+      expect(c.value).toBe(1);
+
+      a.value = { x: 10 };
+      expect(c.value).toBe(10);
+
+      c.dispose();
+      unsubL();
+      unsubM();
     });
   });
 });

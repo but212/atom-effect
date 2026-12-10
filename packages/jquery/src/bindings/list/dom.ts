@@ -10,7 +10,7 @@
  * injection with a multi-pass reconciliation algorithm for updates.
  */
 
-import type { EffectObject } from '@but212/atom-effect';
+import { type EffectObject, isPromise } from '@but212/atom-effect';
 import $ from 'jquery';
 import { cleanupTree } from '@/core/registry';
 import type { ListKey, ListOptions } from '@/types';
@@ -63,7 +63,7 @@ export function removeNode<T>(listContext: ListContext<T>, nodes: Node[]): void 
   const $element = $(nodes as HTMLElement[]);
   const removalResult = listContext.onRemove?.($element);
 
-  if (removalResult instanceof Promise) {
+  if (isPromise(removalResult)) {
     const commit = () => commitRemoval(listContext, nodes);
     removalResult.then(commit, commit);
   } else {
@@ -184,7 +184,7 @@ export function handleEmpty<T>(
     $container.empty();
   }
 
-  if (empty && !ctx.$emptyElement) {
+  if (empty) {
     const source = typeof empty === 'string' ? sanitizeHtml(empty) : empty;
     const nodes = getElements(source, true);
     if (nodes.length > 0 || typeof empty !== 'string') {
@@ -209,45 +209,27 @@ export function renderItems<T>(
   const renderCount = toRender.length;
   if (renderCount === 0) return;
 
-  const results: unknown[] = new Array(renderCount);
-  let hasStrings = false;
-  for (let i = 0; i < renderCount; i++) {
-    const entry = toRender[i];
-    if (!entry) continue;
-    const res = options.render(entry.item, entry.targetIndex);
-    results[i] = res;
-    if (!hasStrings && typeof res === 'string') hasStrings = true;
-  }
-
+  const rendered: unknown[] = new Array(renderCount);
   let allStrings = true;
   let allInjected = true;
-  const sanitized: unknown[] = hasStrings ? new Array(renderCount) : results;
-  if (hasStrings) {
-    for (let i = 0; i < renderCount; i++) {
-      const result = results[i];
-      if (typeof result === 'string') {
-        const sanitizedResult = sanitizeHtml(result);
-        const slot = toRender[i];
-        if (slot) {
-          const injected = injectKeyToHtml(sanitizedResult, String(slot.key));
-          if (injected === sanitizedResult) allInjected = false;
-          sanitized[i] = injected;
-        } else {
-          sanitized[i] = sanitizedResult;
-          allInjected = false;
-        }
-      } else {
-        allStrings = false;
-        sanitized[i] = result;
-      }
+  for (let i = 0; i < renderCount; i++) {
+    const slot = toRender[i];
+    if (!slot) continue;
+    const res = options.render(slot.item, slot.targetIndex);
+    if (typeof res === 'string') {
+      const sanitizedResult = sanitizeHtml(res);
+      const injected = injectKeyToHtml(sanitizedResult, String(slot.key));
+      if (injected === sanitizedResult) allInjected = false;
+      rendered[i] = injected;
+    } else {
+      allStrings = false;
+      rendered[i] = res;
     }
-  } else {
-    allStrings = false;
   }
 
   if (isInitial && allStrings && allInjected && !options.events) {
     const template = document.createElement('template');
-    template.innerHTML = (sanitized as string[]).join('');
+    template.innerHTML = (rendered as string[]).join('');
     const children = template.content.children;
     if (children.length === renderCount && template.content.childNodes.length === renderCount) {
       for (let i = 0; i < renderCount; i++) {
@@ -261,7 +243,7 @@ export function renderItems<T>(
 
   for (let i = 0; i < renderCount; i++) {
     const slot = toRender[i];
-    const elementSource = sanitized[i];
+    const elementSource = rendered[i];
     if (!slot || elementSource === undefined) continue;
 
     const nodes = getElements(elementSource);
@@ -289,7 +271,8 @@ export function renderItems<T>(
 export function placeItems<T>(
   ctx: ListContext<T>,
   diff: PreparedDiff<T>,
-  options: ListOptions<T>
+  options: ListOptions<T>,
+  isInitial: boolean
 ): void {
   const container = ctx.$container[0];
   if (!container) return;
@@ -303,7 +286,7 @@ export function placeItems<T>(
     }
   }
 
-  if (ctx.snapshots.length === 0 && ctx.removingNodes.size === 0) {
+  if (isInitial) {
     const documentFragment = document.createDocumentFragment();
     for (const slot of slots) {
       if (slot?.nodes) {

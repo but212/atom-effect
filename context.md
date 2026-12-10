@@ -27,7 +27,7 @@ Deterministic push-pull graph of three node roles:
 | **Drift** | Subscriber's cached version differs from its dependency's current version. |
 | **Glitch** | Inconsistent intermediate or stale state during propagation; prevented by the push-pull engine. |
 | **Dynamic graph** | Only branches executed in the current pass are tracked (e.g. `show ? a : b` with `show` true tracks `a` only). |
-| **Monomorphism** | Public graph-traversal fields use hidden-class-stable layout; behavioral state uses `#private` fields. |
+| **Monomorphism** | Reactive nodes are flat data records with fixed field layouts; behavioral transitions live in pure/modular functions (`base.ts`, `tracker.ts`). |
 
 ### 1.2 Async Computations & Effect Sessions
 
@@ -58,7 +58,7 @@ Async computeds operate as session-scoped state machines:
 
 Hybrid model avoiding `try-catch` overhead in hot paths:
 
-1. **Internal monadic propagation**: Effect budget checks and `execute()` return `Result<void, Error>`. Argument validation at boundaries (`.subscribe()`, `scheduler.schedule()` in `IS_DEV`) throws `AtomError` / `SchedulerError` directly.
+1. **Internal monadic propagation**: Effect budget checks and `executeEffectResult()` return `Result<void, Error>`, while `Executable.execute()` is uniformly `void` across all nodes and scheduler jobs. Argument validation at boundaries (`.subscribe()`, `scheduler.schedule()` in `IS_DEV`) throws `AtomError` / `SchedulerError` directly.
 2. **Synchronous boundary unwrapping**: Effect execution boundaries (`effect()`, `run()`) call `Result.unwrap`, throwing `EffectError` or `SchedulerError`.
 3. **Asynchronous scheduler isolation**: Failed flush jobs are wrapped in `SchedulerError` and logged — never unhandled rejections.
 4. **`defaultValue` fallback**: Ordinary computation and circular-reference failures are caught internally, returning `defaultValue` and recording the error on `errors`/`hasError` until a later successful recomputation. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
@@ -73,8 +73,8 @@ Hybrid model avoiding `try-catch` overhead in hot paths:
 - **Structural sharing**: Clones only objects along the modified path; unrelated branches retain reference identity, suppressing redundant recomputes.
 - **Paths**: Dot-notation, array indices (`users.0.name`), and `Map` keys. `Set` is terminal (no nested traversal).
 - **Prototype preservation**: Class instance updates preserve prototype and methods (`instanceof` intact). The `LENS_CLONE` symbol protocol lets classes with private fields/internal slots provide a fresh clone; returning a non-fresh object or mismatched prototype throws `TypeError`. Without `LENS_CLONE`, fallback uses `Object.create`/`Object.assign` (cannot preserve private state/internal slots).
-- **Notification granularity**: `.subscribe()` notifies only when the sub-path value changes. Reading `lens.value` in a tracked scope registers the **root atom**, so any root write re-runs the scope even if this path is unchanged.
-- **Lens disposal**: Post-`dispose()`, lens and merged-lens writes are no-ops; reads retain existing behavior. One shared upstream subscription serves all distinct downstream listeners; duplicate listeners do not allocate extra upstream links.
+- **Notification & pull granularity**: Both `.subscribe()` and pull reads (`lens.value` inside `computed`/`effect`) register the lens itself as a first-class derived node with its own `version`, so unrelated root field writes do not re-run downstream computations or effects.
+- **Lens disposal**: Post-`dispose()`, lens and merged-lens writes are no-ops; reads retain existing behavior. One shared upstream subscription serves all distinct downstream listeners; duplicate listeners do not allocate extra upstream links. When all subscribers detach, upstream subscriptions are released.
 
 ### 1.7 State Composition
 

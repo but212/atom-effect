@@ -737,6 +737,7 @@ describe('Effect', () => {
       await aeNextTick();
 
       expect(effectInstance.isDisposed).toBe(true);
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
       expect(consoleSpy).toHaveBeenCalledWith(expect.any(EffectError));
       expect(() => effectInstance.run()).toThrow(EffectError);
     });
@@ -934,7 +935,21 @@ describe('Effect', () => {
       someAtom.value = 1;
 
       expect(effectInstance.isDisposed).toBe(true);
+      expect(consoleSpy).toHaveBeenCalledTimes(1);
       expect(consoleSpy).toHaveBeenCalledWith(expect.any(EffectError));
+    });
+
+    it('throws EffectError immediately on run() when executions per second limit is exceeded', () => {
+      const someAtom = atom(0);
+      const effectInstance = effect(
+        () => {
+          someAtom.value;
+        },
+        { maxExecutionsPerSecond: 1 }
+      );
+
+      expect(() => effectInstance.run()).toThrow(EffectError);
+      expect(effectInstance.isDisposed).toBe(true);
     });
   });
 });

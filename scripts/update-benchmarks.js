@@ -173,6 +173,10 @@ const OVERVIEW_SCHEMAS = [
         format: 'hz',
       },
       '**Latency** | 100 Atom updates': { key: 'batch update 100 atoms: active', format: 'ms' },
+      '**Lens** | Pull (early cutoff)': {
+        key: 'pull: lens.value (early cutoff on sibling write)',
+        format: 'hz',
+      },
     },
   },
   {
@@ -236,6 +240,7 @@ const OVERVIEW_SCHEMAS = [
 function processTableLines(lines, schema, benchmarkDb) {
   let headerIndexes = null;
   return lines.map((line) => {
+    if (!line.trim().startsWith('|')) headerIndexes = null;
     if (line.trim().startsWith('|') && line.includes('|')) {
       const lowerLine = line.toLowerCase();
       // Detect if this line matches all the required headers for this schema
@@ -327,31 +332,19 @@ function updateMarkdownFile(workspaceRoot, relativePath, transformLines) {
   console.log(`Updated: ${filePath}`);
 }
 
-function updateOverviewDocs(workspaceRoot, benchmarkDb) {
+function updateBenchmarkDocs(workspaceRoot, rawResultsRoot) {
+  const benchmarkDb = loadBenchmarkResults(rawResultsRoot);
   const filePaths = new Set(OVERVIEW_SCHEMAS.map((schema) => schema.filePath));
   for (const filePath of filePaths) {
     const schemas = OVERVIEW_SCHEMAS.filter((schema) => schema.filePath === filePath);
-    updateMarkdownFile(workspaceRoot, filePath, (lines) =>
-      schemas.reduce(
+    updateMarkdownFile(workspaceRoot, filePath, (lines) => {
+      const withOverview = schemas.reduce(
         (currentLines, schema) => processTableLines(currentLines, schema, benchmarkDb),
         lines
-      )
-    );
+      );
+      return processDetailedTableLines(withOverview, benchmarkDb);
+    });
   }
-}
-
-function updateDetailedDocs(workspaceRoot, benchmarkDb) {
-  for (const filePath of new Set(OVERVIEW_SCHEMAS.map((schema) => schema.filePath))) {
-    updateMarkdownFile(workspaceRoot, filePath, (lines) =>
-      processDetailedTableLines(lines, benchmarkDb)
-    );
-  }
-}
-
-function updateBenchmarkDocs(workspaceRoot, rawResultsRoot) {
-  const benchmarkDb = loadBenchmarkResults(rawResultsRoot);
-  updateOverviewDocs(workspaceRoot, benchmarkDb);
-  updateDetailedDocs(workspaceRoot, benchmarkDb);
 }
 
 export function main(argv = process.argv) {
