@@ -197,6 +197,30 @@ test('updates core lens overview and detailed rows from Vitest 5 output', async 
   );
 });
 
+test('updates jquery list reconciliation overview rows from Vitest 5 output', async (t) => {
+  const jqueryVitest5Output = `
+    name                                                                   hz     min     max    mean     p75     p99    p995    p999     rme  samples
+    reconciliation: reverse 100 items (deterministic LIS worst-case)   2,345.67  0.3800  1.2000  0.4263  0.4500  0.9000  1.0000  1.1000  ±1.10%     1000
+  `;
+  const { temporaryRoot, temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-jquery-list-',
+    { 'jquery-micro.txt': jqueryVitest5Output }
+  );
+
+  main(['node', 'update-benchmarks.js', temporaryResultsDirectory]);
+
+  const jqueryDoc = await readFile(
+    path.join(temporaryRoot, 'packages/jquery/docs/BENCHMARKS.md'),
+    'utf8'
+  );
+  assert.match(
+    jqueryDoc,
+    /\| \*\*List Render\*\* \| Reconciliation \(100 items\) \| 2\.3K ops\/sec \|/
+  );
+  assert.match(jqueryDoc, /\| atomList reconciliation \(100 items\) \| 2\.3K ops\/sec \|/);
+});
+
 test('fails when no benchmark results parse', async (t) => {
   const { temporaryResultsDirectory, main } = await setupTestWorkspace(
     t,

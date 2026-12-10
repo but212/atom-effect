@@ -1,36 +1,16 @@
 # atom-effect
 
-> High-performance reactive state management monorepo for ES2022+. See [README](README.md) and [Project Context](context.md) for full details.
+> High-performance reactive state management monorepo for ES2022+.
 
-## Overview
+## Entry Points
 
-- [Project Overview & Packages](README.md#packages)
-- [Monorepo Development & Commands](README.md#development)
-- [Agent Operating Guide](AGENTS.md)
+- [README](README.md) — Packages, development scripts, contributing, changelog
+- [Project Context](context.md) — Architecture & runtime invariants (Core, jQuery, Utils)
+- [Agent Operating Guide](AGENTS.md) — Commands, validation, constraints, and `docs/conventions/`
 
-## Core (`@but212/atom-effect`)
+## Reference & Benchmarks
 
-- [Core Package README](packages/core/README.md)
-- [Core Engine Architecture & Internals](context.md#1-core-engine--but212atom-effect)
-- [Core Benchmarks](packages/core/docs/BENCHMARKS.md)
-
-## jQuery Bindings (`@but212/atom-effect-jquery`)
-
-- [jQuery Package README](packages/jquery/README.md)
-- [jQuery Bindings & Security Architecture](context.md#2-jquery-bindings--but212atom-effect-jquery)
-- [jQuery Benchmarks](packages/jquery/docs/BENCHMARKS.md)
-
-## Utilities (`@but212/atom-effect-utils`)
-
-- [Utilities Context & Primitives](context.md#3-utilities--but212atom-effect-utils)
-- [Utilities Benchmarks](packages/utils/docs/BENCHMARKS.md)
-
-## Conventions & Project Docs
-
-- [Contributing Guide](CONTRIBUTING.md)
 - [Migration Guide](MIGRATION.md)
-- [Changelog](CHANGELOG.md)
-- [Code Documentation Conventions](docs/conventions/code_documentation_conventions.md)
-- [Git Conventions](docs/conventions/git_conventions.md)
-- [Markdown Conventions](docs/conventions/markdown_conventions.md)
-- [Naming Conventions](docs/conventions/naming_conventions.md)
+- [Core Benchmarks](packages/core/docs/BENCHMARKS.md)
+- [jQuery Benchmarks](packages/jquery/docs/BENCHMARKS.md)
+- [Utilities Benchmarks](packages/utils/docs/BENCHMARKS.md)

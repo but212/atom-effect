@@ -6,8 +6,8 @@ Benchmarking suite for `@but212/atom-effect-utils` to quantify the performance o
 
 | Category       | Key Metric   | Value          | Technical Context                       |
 | :------------- | :----------- | :------------- | :-------------------------------------- |
-| **SlotBuffer** | push (small) | 221.1K ops/sec | Internal high-performance buffer (x100) |
-| **Result**     | ok creation  | 214.1K ops/sec | Error handling primitive (x100)         |
+| **SlotBuffer** | push (small) | 221.2K ops/sec | Internal high-performance buffer (x100) |
+| **Result**     | ok creation  | 215.2K ops/sec | Error handling primitive (x100)         |
 
 ---
 
@@ -48,26 +48,26 @@ This document provides raw data and detailed breakdowns for the `@but212/atom-ef
 
 ---
 
-### 1. Result Primitives (x100)
+### 1. Result Primitives
 
 #### Result Operations (x100)
 
 | Test Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | :---------------------- | :----------- | :-------- | :------- |
-| Result.ok creation | 214,060.47 | 0.0049 | 0.0080 |
-| Result.err creation | 211,226.75 | 0.0049 | 0.0067 |
-| Result.tryCatch (mixed) | 54,544.83 | 0.0185 | 0.0249 |
+| Result.ok creation | 215,187.66 | 0.0048 | 0.0085 |
+| Result.err creation | 213,038.24 | 0.0048 | 0.0073 |
+| Result.tryCatch (mixed) | 53,932.58 | 0.0187 | 0.0252 |
 
 ---
 
-### 2. Data Structures: SlotBuffer (x100)
+### 2. Data Structures: SlotBuffer
 
 | Test Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | :---------------------- | :----------- | :-------- | :------- |
-| push (small, x100) | 221,060.76 | 0.0046 | 0.0075 |
-| push (large, x10) | 22,235.00 | 0.0456 | 0.0591 |
-| has (x100) | 137,662.33 | 0.0073 | 0.0124 |
-| forEach (x100) | 31,673.87 | 0.0316 | 0.0388 |
+| push (small, x100) | 221,219.00 | 0.0046 | 0.0076 |
+| push (large, x10) | 22,271.52 | 0.0456 | 0.0633 |
+| has (x100) | 136,990.33 | 0.0074 | 0.0153 |
+| forEach (x100) | 31,588.54 | 0.0318 | 0.0431 |
 | compact (x100) | 26,794.87 | 0.0380 | 0.0526 |
-| some (early exit, x100) | 232,338.25 | 0.0044 | 0.0085 |
-| some (full scan, x100) | 84,815.07 | 0.0119 | 0.0186 |
+| some (early exit, x100) | 233,211.81 | 0.0043 | 0.0064 |
+| some (full scan, x100) | 85,212.46 | 0.0118 | 0.0169 |
