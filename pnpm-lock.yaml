@@ -203,8 +203,8 @@ catalogs:
       specifier: 2.6.10
       version: 2.6.10
     '@types/node':
-      specifier: 26.6.11
-      version: 26.6.11
+      specifier: 26.6.12
+      version: 26.6.12
     rimraf:
       specifier: ^6.1.4
       version: 6.1.4
@@ -239,16 +239,16 @@ importers:
         version: 2.6.10
       '@types/node':
         specifier: 'catalog:'
-        version: 26.6.11
+        version: 26.6.12
       '@typescript/typescript6':
         specifier: catalog:build
         version: 6.0.2
       '@vitest/browser':
         specifier: catalog:test
-        version: 5.1.2(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+        version: 5.1.2(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
       '@vitest/browser-playwright':
         specifier: catalog:test
-        version: 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
       '@vitest/coverage-v8':
         specifier: catalog:test
         version: 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
@@ -269,25 +269,25 @@ importers:
         version: 7.0.2
       unplugin-dts:
         specifier: catalog:build
-        version: 1.1.2(rolldown@1.4.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.11))
+        version: 1.1.2(rolldown@1.4.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.12))
       vite:
         specifier: catalog:build
-        version: 8.4.2(@types/node@26.6.11)
+        version: 8.4.2(@types/node@26.6.12)
       vitest:
         specifier: catalog:test
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
 
   packages/configs:
     dependencies:
       unplugin-dts:
         specifier: catalog:build
-        version: 1.1.2(rolldown@1.4.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.11))
+        version: 1.1.2(rolldown@1.4.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.12))
       vite:
         specifier: catalog:build
-        version: 8.4.2(@types/node@26.6.11)
+        version: 8.4.2(@types/node@26.6.12)
       vitest:
         specifier: catalog:test
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
 
   packages/core:
     dependencies:
@@ -300,13 +300,13 @@ importers:
         version: link:../configs
       '@types/node':
         specifier: 'catalog:'
-        version: 26.6.11
+        version: 26.6.12
       '@vitest/browser':
         specifier: catalog:test
-        version: 5.1.2(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+        version: 5.1.2(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
       '@vitest/browser-playwright':
         specifier: catalog:test
-        version: 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
       '@vitest/coverage-v8':
         specifier: catalog:test
         version: 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
@@ -324,10 +324,10 @@ importers:
         version: 7.0.2
       vite:
         specifier: catalog:build
-        version: 8.4.2(@types/node@26.6.11)
+        version: 8.4.2(@types/node@26.6.12)
       vitest:
         specifier: catalog:test
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
 
   packages/jquery:
     dependencies:
@@ -346,10 +346,10 @@ importers:
         version: 4.0.1
       '@vitest/browser':
         specifier: catalog:test
-        version: 5.1.2(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+        version: 5.1.2(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
       '@vitest/browser-playwright':
         specifier: catalog:test
-        version: 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+        version: 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
       '@vitest/coverage-v8':
         specifier: catalog:test
         version: 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
@@ -367,10 +367,10 @@ importers:
         version: 7.0.2
       vite:
         specifier: catalog:build
-        version: 8.4.2(@types/node@26.6.11)
+        version: 8.4.2(@types/node@26.6.12)
       vitest:
         specifier: catalog:test
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
 
   packages/utils:
     devDependencies:
@@ -388,10 +388,10 @@ importers:
         version: 7.0.2
       vite:
         specifier: catalog:build
-        version: 8.4.2(@types/node@26.6.11)
+        version: 8.4.2(@types/node@26.6.12)
       vitest:
         specifier: catalog:test
-        version: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
 
 packages:
 
@@ -671,8 +671,8 @@ packages:
   '@types/jquery@4.0.1':
     resolution: {integrity: sha512-9a59A/tycXgYuPABcp6/3spSShn0NT2UOM4EfHvMumjYi4lJWTsK5SZWjhx3yRm9IHGCeWXdV2YfNsrWrft/CA==}
 
-  '@types/node@26.6.11':
-    resolution: {integrity: sha512-uUyQ2XLEz+EXh34lmS3GhKrkqn/8FU7KUiKRpk347At2bmnMVWss45yz8b4FG/tUtmV1tV/+TVkITItPROyeeQ==}
+  '@types/node@26.6.12':
+    resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
 
   '@typescript/typescript-aix-ppc64@7.0.2':
     resolution: {integrity: sha512-MTKKkWB7p/0E9xi1d1tHtZ5PiLkGEMIq88pK2CubZjOsLtYTLqhgIgi6zepFa+9GHZ6h05NMCkQxGKiPXMxXtQ==}
@@ -1565,7 +1565,7 @@ snapshots:
 
   '@types/jquery@4.0.1': {}
 
-  '@types/node@26.6.11':
+  '@types/node@26.6.12':
     dependencies:
       undici-types: 8.9.0
 
@@ -1633,30 +1633,30 @@ snapshots:
     dependencies:
       '@typescript/old': typescript@6.0.3
 
-  '@vitest/browser-playwright@5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)':
+  '@vitest/browser-playwright@5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)':
     dependencies:
-      '@vitest/browser': 5.1.2(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
-      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.11))
+      '@vitest/browser': 5.1.2(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.12))
       playwright: 1.65.2
       tinyrainbow: 3.2.1
-      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
     transitivePeerDependencies:
       - bufferutil
       - msw
       - utf-8-validate
       - vite
 
-  '@vitest/browser@5.1.2(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)':
+  '@vitest/browser@5.1.2(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)':
     dependencies:
       '@blazediff/core': 1.10.0
-      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.11))
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.12))
       '@vitest/ui': 5.1.2(vitest@5.1.2)
       '@vitest/utils': 5.1.2
       magic-string: 1.4.5
       pngjs: 7.0.0
       sirv: 3.0.2
       tinyrainbow: 3.2.1
-      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
       ws: 8.23.1
     transitivePeerDependencies:
       - bufferutil
@@ -1674,9 +1674,9 @@ snapshots:
       obug: 3.0.0
       std-env: 4.3.0
       tinyrainbow: 3.2.1
-      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
     optionalDependencies:
-      '@vitest/browser': 5.1.2(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+      '@vitest/browser': 5.1.2(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
 
   '@vitest/istanbul-lib-coverage@2.1.1': {}
 
@@ -1684,14 +1684,14 @@ snapshots:
     dependencies:
       '@vitest/istanbul-lib-coverage': 2.1.1
 
-  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.11))':
+  '@vitest/mocker@5.1.2(vite@8.4.2(@types/node@26.6.12))':
     dependencies:
       '@jridgewell/trace-mapping': 0.3.31
       '@vitest/spy': 5.1.2
       estree-walker: 3.0.3
       magic-string: 1.4.5
     optionalDependencies:
-      vite: 8.4.2(@types/node@26.6.11)
+      vite: 8.4.2(@types/node@26.6.12)
 
   '@vitest/pretty-format@5.1.2':
     dependencies:
@@ -1707,7 +1707,7 @@ snapshots:
       pathe: 2.0.3
       sirv: 3.0.2
       tinyrainbow: 3.2.1
-      vitest: 5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11))
+      vitest: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12))
 
   '@vitest/utils@5.1.2':
     dependencies:
@@ -2056,7 +2056,7 @@ snapshots:
 
   undici-types@8.9.0: {}
 
-  unplugin-dts@1.1.2(rolldown@1.4.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.11)):
+  unplugin-dts@1.1.2(rolldown@1.4.0)(typescript@7.0.2)(vite@8.4.2(@types/node@26.6.12)):
     dependencies:
       '@rollup/pluginutils': 5.6.0
       '@volar/typescript': 2.4.33(typescript@7.0.2)
@@ -2070,7 +2070,7 @@ snapshots:
       unplugin: 2.3.11
     optionalDependencies:
       rolldown: 1.4.0
-      vite: 8.4.2(@types/node@26.6.11)
+      vite: 8.4.2(@types/node@26.6.12)
     transitivePeerDependencies:
       - supports-color
 
@@ -2081,7 +2081,7 @@ snapshots:
       picomatch: 4.0.7
       webpack-virtual-modules: 0.6.2
 
-  vite@8.4.2(@types/node@26.6.11):
+  vite@8.4.2(@types/node@26.6.12):
     dependencies:
       lightningcss: 1.33.0
       picomatch: 4.0.7
@@ -2089,14 +2089,14 @@ snapshots:
       rolldown: 1.4.0
       tinyglobby: 0.2.17
     optionalDependencies:
-      '@types/node': 26.6.11
+      '@types/node': 26.6.12
       fsevents: 2.3.3
       napi-windows-process-start-time: 0.1.0
 
-  vitest@5.1.2(@types/node@26.6.11)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.11)):
+  vitest@5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.2(@types/node@26.6.12)):
     dependencies:
       '@types/chai': 5.2.3
-      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.11))
+      '@vitest/mocker': 5.1.2(vite@8.4.2(@types/node@26.6.12))
       chai: 6.3.0
       es-module-lexer: 2.3.2
       expect-type: 1.4.0
@@ -2107,11 +2107,11 @@ snapshots:
       tinybench: 6.2.5
       tinyexec: 1.5.1
       tinyglobby: 0.2.17
-      vite: 8.4.2(@types/node@26.6.11)
+      vite: 8.4.2(@types/node@26.6.12)
       why-is-node-running: 3.2.1
     optionalDependencies:
-      '@types/node': 26.6.11
-      '@vitest/browser-playwright': 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.11))(vitest@5.1.2)
+      '@types/node': 26.6.12
+      '@vitest/browser-playwright': 5.1.2(playwright@1.65.2)(vite@8.4.2(@types/node@26.6.12))(vitest@5.1.2)
       '@vitest/coverage-v8': 5.1.2(@vitest/browser@5.1.2)(vitest@5.1.2)
       '@vitest/ui': 5.1.2(vitest@5.1.2)
     transitivePeerDependencies:
