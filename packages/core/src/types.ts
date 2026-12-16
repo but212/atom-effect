@@ -8,7 +8,6 @@
 
 import type { Merge, SlotBuffer } from '@but212/atom-effect-utils';
 import type { AsyncState, BRAND } from '@/constants';
-import type { AtomError } from '@/utils/errors';
 
 /**
  * A process-local numeric identifier for reactive nodes.
@@ -37,48 +36,6 @@ export interface Disposable {
  * The union of all valid asynchronous lifecycle states.
  */
 export type AsyncStateType = (typeof AsyncState)[keyof typeof AsyncState];
-
-/**
- * Provides a structured JSON representation of an `AtomError` for cross-context
- * transport or persistence.
- */
-export interface AtomErrorJSON {
-  /** The specific name of the error class. */
-  name: string;
-  /** The human-readable error message. */
-  message: string;
-  /** Machine-readable error identifier for programmatic filtering. */
-  code?: string | undefined;
-  /**
-   * When true, the reactive engine interprets the error as transient and may
-   * attempt to re-execute the failed node during the next flush.
-   */
-  recoverable: boolean;
-  /** Trace information. */
-  stack?: string | undefined;
-  /** The underlying cause resolved into a serializable plain object. */
-  cause?: unknown | undefined;
-}
-
-/**
- * Configuration for Error Instantiation
- */
-export interface AtomErrorOptions {
-  /** The underlying cause of the error. */
-  cause?: unknown;
-  /**
-   * If true, signals to the scheduler that the error is not terminal.
-   */
-  recoverable?: boolean | undefined;
-  /** Unique category identifier for programmatic handling. */
-  code?: string | undefined;
-}
-
-/**
- * Constructor signature for system-branded error classes.
- * @internal
- */
-export type AtomErrorConstructor = new (message: string, options?: AtomErrorOptions) => AtomError;
 
 /**
  * Represents any source of state that can be observed by subscribers.
@@ -211,9 +168,17 @@ export interface DependencyLink {
  * @internal
  */
 export interface SubscribableNode<T = unknown> {
-  readonly id: DependencyId;
   flags: number;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
+}
+
+/**
+ * Minimal contract required by `isSessionStale`.
+ * @internal
+ */
+export interface SessionNode {
+  flags: number;
+  _sessionId: number;
 }
 
 /**
@@ -221,13 +186,9 @@ export interface SubscribableNode<T = unknown> {
  * @internal
  */
 export interface TrackerNode extends DependencySubscriber {
-  readonly id: DependencyId;
-  flags: number;
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _hasComputedDeps: boolean;
   _trackEpoch: number;
   _trackCount: number;
-  _sessionId: number;
 }
 
 /**
@@ -286,34 +247,6 @@ export interface JobBuffer {
   items: (SchedulerJob | undefined)[];
   /** Current number of active jobs in the buffer. */
   size: number;
-}
-
-/**
- * Internal metadata container for reactive nodes.
- * @internal
- */
-export interface NodeMetadata {
-  name: string;
-  type: string;
-  ref?: WeakRef<object>;
-  custom?: boolean;
-}
-
-/**
- * Internal interface for engine instrumentation and diagnostic hooks.
- * @internal
- */
-export interface DebugConfig {
-  isEnabled: boolean;
-  shouldWarnInfiniteLoop: boolean;
-  shouldTrackGraph: boolean;
-  attachDebugInfo(obj: IdentifiableNode, type: string, id: DependencyId, customName?: string): void;
-  getDebugName(obj: object | null | undefined): string | undefined;
-  getDebugType(obj: object | null | undefined): string | undefined;
-  trackUpdate(id: DependencyId, name?: string): void;
-  registerNode(node: IdentifiableNode): void;
-  trackEvaluationFailure(id: DependencyId): void;
-  dumpGraph(): Record<string, unknown>[];
 }
 
 /**

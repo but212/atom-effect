@@ -2,6 +2,7 @@
  * @fileoverview Symbol Branding Tests
  */
 
+import { mergeValues } from '@but212/atom-effect-utils';
 import { describe, expect, it } from 'vitest';
 import {
   atom,
@@ -12,10 +13,9 @@ import {
   isAtom,
   isComputed,
   isEffect,
-  isPromise,
   isWritable,
 } from '@/index';
-import { mergeAtomValues, nextSmi } from '@/utils';
+import { nextSmi } from '@/utils';
 
 describe('Core Symbols & Branding', () => {
   describe('BRAND & BrandFlags', () => {
@@ -112,14 +112,6 @@ describe('Core Symbols & Branding', () => {
       expect(isEffect(undefined)).toBe(false);
     });
 
-    it.each([
-      [Promise.resolve(), true, 'native promise'],
-      [{ then: () => {} }, true, 'thenable'],
-      [{}, false, 'plain object'],
-    ])('isPromise returns %s for %s', (input, expected, _desc) => {
-      expect(isPromise(input)).toBe(expected);
-    });
-
     it('accepts branded functions', () => {
       const branded = Object.assign(() => {}, { [BRAND]: BrandFlags.Atom });
       expect(isAtom(branded)).toBe(true);
@@ -133,30 +125,28 @@ describe('Core Symbols & Branding', () => {
         expect(nextSmi(1)).toBe(2);
       });
 
-      it('should wrap around to 1 when next reaches 0 (overflow SMI_MAX)', () => {
+      it('should wrap around to 0 when next overflows SMI_MAX', () => {
         // SMI_MAX is 0x3fffffff
-        expect(nextSmi(0x3fffffff)).toBe(1);
+        expect(nextSmi(0x3fffffff)).toBe(0);
       });
     });
 
-    describe('mergeAtomValues', () => {
-      it('should correctly merge object-based atoms', () => {
+    describe('mergeValues', () => {
+      it('should correctly merge object-based sources', () => {
         const firstAtom = atom({ x: 1 });
         const secondAtom = atom({ y: 2 });
-        const mergedResult = mergeAtomValues([firstAtom, secondAtom]);
+        const mergedResult = mergeValues([firstAtom, secondAtom], (a) => a.value);
         expect(mergedResult).toEqual({ x: 1, y: 2 });
       });
 
       it('should fall back to indexed properties when merging primitive values', () => {
-        const firstAtom = atom(42);
-        const secondAtom = atom('hello');
-        const mergedResult = mergeAtomValues([firstAtom, secondAtom]);
+        const mergedResult = mergeValues([42, 'hello'], (v) => v);
         expect(mergedResult).toEqual({ '0': 42, '1': 'hello' });
       });
 
-      it('should use peek when peek parameter is true', () => {
+      it('should support custom reader strategies such as peek', () => {
         const someAtom = atom({ value: 1 });
-        const mergedResult = mergeAtomValues([someAtom], true);
+        const mergedResult = mergeValues([someAtom], (a) => a.peek());
         expect(mergedResult).toEqual({ value: 1 });
       });
     });

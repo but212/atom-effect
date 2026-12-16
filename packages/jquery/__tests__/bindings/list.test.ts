@@ -3,22 +3,7 @@ import { injectKeyToHtml, type ListContext } from '@/bindings/list/dom';
 import { resolveEventTarget } from '@/bindings/list/index';
 import * as registry from '@/core/registry';
 import $ from '@/index';
-import { castTo, createDeferred, setupDOMCleanup } from '../utils/test-helpers';
-
-function createListContext<T>(
-  $container: JQuery,
-  onRemove: (($element: JQuery) => Promise<void> | void) | undefined
-): ListContext<T> {
-  return {
-    snapshots: [],
-    removingNodes: new Set(),
-    keyToIndex: new Map(),
-    $emptyElement: null,
-    reactiveEffect: undefined,
-    $container,
-    onRemove,
-  };
-}
+import { createDeferred, setupDOMCleanup } from '../utils/test-helpers';
 
 describe('$.atomList (Integration)', () => {
   const EXPANDO = 'data-test-expando';
@@ -28,11 +13,6 @@ describe('$.atomList (Integration)', () => {
   beforeEach(() => {
     $container = appendToBody('<div>');
   });
-
-  /** Simulate a click on `element`, bubbling up through jQuery's event system. */
-  function click(element: HTMLElement): void {
-    $(element).trigger('click');
-  }
 
   function getTexts($root: JQuery, selector = 'span'): string[] {
     return $root
@@ -143,7 +123,7 @@ describe('$.atomList (Integration)', () => {
     it('should safely ignore non-element nodes in collection when calling atomList', () => {
       const textNode = document.createTextNode('text');
       const elementNode = document.createElement('div');
-      const mixed = $(castTo<HTMLElement[]>([textNode, elementNode]));
+      const mixed = $([textNode, elementNode] as unknown as HTMLElement[]);
 
       const items = $.atom(['hello']);
       expect(() => {
@@ -562,7 +542,7 @@ describe('$.atomList (Integration)', () => {
       const $btn = $container.find('.btn').eq(1);
       const btnEl = $btn[0];
       if (!btnEl) throw new Error('Expected button element to be defined');
-      click(btnEl);
+      $(btnEl).trigger('click');
       expect(handler).toHaveBeenCalledTimes(2); // btn click + row bubble
       const call = handler.mock.calls[0];
       if (!call) throw new Error('Expected call to be defined');
@@ -577,7 +557,7 @@ describe('$.atomList (Integration)', () => {
       handler.mockClear();
       const btnEl2 = $container.find('.btn').eq(0)[0];
       if (!btnEl2) throw new Error('Expected button element to be defined');
-      click(btnEl2); // Item 2 is now at index 0
+      $(btnEl2).trigger('click'); // Item 2 is now at index 0
       expect(handler.mock.calls[0]?.[1]).toBe(0);
 
       // 3. Child selector scoping (must not escape item root)
@@ -591,14 +571,14 @@ describe('$.atomList (Integration)', () => {
       await $.nextTick();
       const rowEl = $container.find('.row')[0];
       if (!rowEl) throw new Error('Expected row element to be defined');
-      click(rowEl);
+      $(rowEl).trigger('click');
       expect(handler2).not.toHaveBeenCalled();
 
       // 4. Unbind cleanup
       $container.atomUnbind();
       handler.mockClear();
       const btnEl3 = $container.find('.btn').eq(0)[0];
-      if (btnEl3) click(btnEl3);
+      if (btnEl3) $(btnEl3).trigger('click');
       expect(handler).not.toHaveBeenCalled();
     });
 
@@ -623,7 +603,7 @@ describe('$.atomList (Integration)', () => {
 
       const btnEl4 = $btn1[0];
       if (!btnEl4) throw new Error('Expected button element to be defined');
-      click(btnEl4);
+      $(btnEl4).trigger('click');
       expect(handler).not.toHaveBeenCalled();
 
       resolveRemove();
@@ -658,7 +638,7 @@ describe('$.atomList (Integration)', () => {
       const $btn = $container.find('.child-btn').eq(0);
       const btnEl5 = $btn[0];
       if (!btnEl5) throw new Error('Expected button element to be defined');
-      click(btnEl5);
+      $(btnEl5).trigger('click');
 
       expect(childHandler).toHaveBeenCalledTimes(1);
       expect(parentHandler).toHaveBeenCalledTimes(1);
@@ -819,7 +799,7 @@ describe('$.atomList (Integration)', () => {
         { id: 2 },
       ]);
       $nullishContainer.atomList(nullishList, {
-        key: castTo<keyof ({ id: number } | null | undefined)>('id'),
+        key: 'id' as keyof ({ id: number } | null | undefined),
         render: (item) => `<span>${item ? item.id : 'nullish'}</span>`,
       });
       await $.nextTick();
@@ -843,8 +823,8 @@ describe('$.atomList (Integration)', () => {
       const secondBtn = buttons[1];
       if (!firstBtn || !secondBtn) throw new Error('Expected both buttons to exist');
 
-      click(firstBtn);
-      click(secondBtn);
+      $(firstBtn).trigger('click');
+      $(secondBtn).trigger('click');
 
       expect(handler).toHaveBeenCalledTimes(2);
       expect(handler.mock.calls[0]?.[0]).toEqual({ id: 1 });
@@ -944,7 +924,7 @@ describe('$.atomList (Integration)', () => {
       const firstBtn = $buttons[0];
       if (!firstBtn) throw new Error('Expected first button to exist');
 
-      click(firstBtn);
+      $(firstBtn).trigger('click');
 
       expect(handler).toHaveBeenCalledTimes(1);
       // Handler signature: (item, index, event)
@@ -1007,9 +987,15 @@ describe('$.atomList (Integration)', () => {
   describe('Internal Reconciliation Utilities', () => {
     it('ListContext resolveEventTarget out of bounds', () => {
       const $container = $('<div>');
-      const ctx = createListContext($container, undefined);
-      // snapshots is empty, keyToIndex has key '1' pointing to index 0
-      ctx.keyToIndex.set('1', 0);
+      const ctx: ListContext<unknown> = {
+        snapshots: [],
+        removingNodes: new Set(),
+        keyToIndex: new Map([['1', 0]]),
+        $emptyElement: null,
+        reactiveEffect: undefined,
+        $container,
+        onRemove: undefined,
+      };
 
       const element = document.createElement('div');
       element.setAttribute('data-atom-key', '1');
@@ -1020,12 +1006,18 @@ describe('$.atomList (Integration)', () => {
     });
 
     it('ListContext resolveEventTarget should work with SVGElement', () => {
-      const $container = castTo<JQuery<HTMLElement>>(
-        $(document.createElementNS('http://www.w3.org/2000/svg', 'svg'))
-      );
-      const ctx = createListContext<string>($container, undefined);
-      ctx.keyToIndex.set('key1', 0);
-      ctx.snapshots = [{ key: 'key1', item: 'item1', node: [] }];
+      const $container = $(
+        document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      ) as unknown as JQuery<HTMLElement>;
+      const ctx: ListContext<string> = {
+        snapshots: [{ key: 'key1', item: 'item1', node: [] }],
+        removingNodes: new Set(),
+        keyToIndex: new Map([['key1', 0]]),
+        $emptyElement: null,
+        reactiveEffect: undefined,
+        $container,
+        onRemove: undefined,
+      };
 
       const element = document.createElementNS('http://www.w3.org/2000/svg', 'g');
       element.setAttribute('data-atom-key', 'key1');

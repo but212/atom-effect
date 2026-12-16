@@ -11,7 +11,7 @@
  * transitions, version-aware resolution, and shared `tracker.ts` primitives.
  */
 
-import type { SlotBuffer } from '@but212/atom-effect-utils';
+import { isPromise, mergeValues, type SlotBuffer } from '@but212/atom-effect-utils';
 import {
   AsyncState,
   BRAND,
@@ -23,7 +23,13 @@ import {
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
-import { nodeNotifySubscribers, nodeSubscribe, trackingContext, untracked } from '@/core/base';
+import {
+  isSessionStale,
+  nodeNotifySubscribers,
+  nodeSubscribe,
+  trackingContext,
+  untracked,
+} from '@/core/base';
 import type {
   AsyncStateType,
   ComputedAtom,
@@ -43,14 +49,12 @@ import {
   generateId,
   invokeErrorHandler,
   isSystemError,
-  mergeAtomValues,
   nextSmi,
   wrapError,
 } from '@/utils';
-import { isPromise } from '@/utils/type-guards';
 import {
+  collectTrackedErrors,
   isDepsDirty,
-  isSessionStale,
   runTracked,
   trackDependency,
   truncateDepsFrom,
@@ -76,7 +80,6 @@ interface ComputedRecord<T>
   _error: Error | null;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _hasComputedDeps: boolean;
   _trackEpoch: number;
   _trackCount: number;
   _sessionId: number;
@@ -177,6 +180,7 @@ function handleComputedAsync<T>(node: ComputedRecord<T>, promise: Promise<T>): v
       if (isSessionStale(node, flushSessionId)) return;
 
       if ((node.flags & FLAGS.DIRTY) !== 0 || isDepsDirty(node, true)) {
+        node.flags |= FLAGS.FORCE_COMPUTE;
         return markComputedDirty(node);
       }
 
@@ -186,6 +190,7 @@ function handleComputedAsync<T>(node: ComputedRecord<T>, promise: Promise<T>): v
     (error) => {
       if (isSessionStale(node, flushSessionId)) return;
       if ((node.flags & FLAGS.DIRTY) !== 0 || isDepsDirty(node, true)) {
+        node.flags |= FLAGS.FORCE_COMPUTE;
         return markComputedDirty(node);
       }
       handleComputedError(node, error, ERROR_MESSAGES.COMPUTED_ASYNC_COMPUTATION_FAILED);
@@ -220,14 +225,14 @@ function markComputedDirty<T>(node: ComputedRecord<T>): void {
   const flags = node.flags;
 
   if (
-    (flags & (FLAGS.RECOMPUTING | FLAGS.DIRTY)) !== 0 ||
+    (flags & (FLAGS.DISPOSED | FLAGS.RECOMPUTING | FLAGS.DIRTY)) !== 0 ||
     (!(flags & FLAGS.FORCE_COMPUTE) && !isDepsDirty(node, false))
   ) {
     return;
   }
 
   node.flags = flags | FLAGS.DIRTY;
-  if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
+  if (IS_DEV) debug.trackUpdate(node.id);
   nodeNotifySubscribers(node, undefined, undefined);
 }
 
@@ -244,44 +249,6 @@ function disposeComputed<T>(node: ComputedRecord<T>): void {
 
   node.flags = FLAGS.DISPOSED | FLAGS.DIRTY | FLAGS.IDLE;
   node._error = null;
-}
-
-/**
- * Crawls the computed/derived sub-graph to collect errors, tracking visited nodes
- * to handle diamonds.
- * @internal
- */
-function collectErrorsRecursive(
-  startNode: TrackerNode & { _error?: Error | null },
-  stopOnFirst: boolean
-) {
-  const collected: Error[] = [];
-  const seen = new Set<number>();
-
-  const walk = (node: TrackerNode & { _error?: Error | null }): boolean => {
-    if (seen.has(node.id)) return false;
-    seen.add(node.id);
-
-    if (node._error) {
-      collected.push(node._error);
-      if (stopOnFirst) return true;
-    }
-
-    if (node._hasComputedDeps) {
-      const slots = node._depSlots;
-      if (slots) {
-        const slotsLength = slots.length;
-        for (let i = 0; i < slotsLength; i++) {
-          const dependency = slots.at(i)?.node;
-          if (dependency?.isComputed && walk(dependency as unknown as TrackerNode)) return true;
-        }
-      }
-    }
-    return false;
-  };
-
-  walk(startNode);
-  return collected;
 }
 
 const computedPrototype = {
@@ -320,8 +287,8 @@ const computedPrototype = {
     const node = this as unknown as ComputedRecord<unknown>;
     trackingContext.current?.addDependency(node);
     if (node._error) return true;
-    if (!node._hasComputedDeps) return false;
-    return untracked(() => collectErrorsRecursive(node, true).length > 0);
+    if (!node._depSlots?.length) return false;
+    return untracked(() => collectTrackedErrors(node, true).length > 0);
   },
   get isValid(): boolean {
     return !(this as unknown as ComputedRecord<unknown>).hasError;
@@ -329,10 +296,10 @@ const computedPrototype = {
   get errors(): readonly Error[] {
     const node = this as unknown as ComputedRecord<unknown>;
     trackingContext.current?.addDependency(node);
-    if (!node._hasComputedDeps) {
+    if (!node._depSlots?.length) {
       return node._error ? Object.freeze([node._error]) : EMPTY_ERROR_ARRAY;
     }
-    return untracked(() => Object.freeze(collectErrorsRecursive(node, false)));
+    return untracked(() => Object.freeze(collectTrackedErrors(node, false)));
   },
   get lastError(): Error | null {
     const node = this as unknown as ComputedRecord<unknown>;
@@ -356,6 +323,7 @@ const computedPrototype = {
     return this._subscriberSlots?.size ?? 0;
   },
   invalidate(this: ComputedRecord<unknown>): void {
+    if ((this.flags & FLAGS.DISPOSED) !== 0) return;
     this.flags |= FLAGS.FORCE_COMPUTE;
     markComputedDirty(this);
   },
@@ -383,7 +351,6 @@ function createComputedRecord<T>(
   node._error = null;
   node._subscriberSlots = null;
   node._depSlots = null;
-  node._hasComputedDeps = false;
   node._trackEpoch = 0;
   node._trackCount = 0;
   node._sessionId = 0;
@@ -435,5 +402,7 @@ export function computed<T>(
 export function mergeAtoms<T extends Dependency<unknown>[]>(
   ...atoms: T
 ): ComputedAtom<MergedDependencyValue<T>> {
-  return computed(() => mergeAtomValues(atoms));
+  return computed(() =>
+    mergeValues<Dependency<unknown>, MergedDependencyValue<T>>(atoms, (d) => d.value)
+  );
 }

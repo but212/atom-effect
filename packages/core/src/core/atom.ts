@@ -47,11 +47,16 @@ interface AtomRecord<T> extends WritableAtom<T>, SchedulerJobObject, Subscribabl
   _isEqual: (a: T, b: T) => boolean;
 }
 
+function clearScheduledNotification<T>(node: AtomRecord<T>): void {
+  node.flags &= ~FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+  node._pendingPreviousValue = UNSET;
+}
+
 function scheduleAtomNotification<T>(node: AtomRecord<T>, oldValue: T): void {
   const SCHED = FLAGS.ATOM_NOTIFICATION_SCHEDULED;
   const slots = node._subscriberSlots;
 
-  if (!slots || slots.length === 0) return;
+  if (!slots || slots.size === 0) return;
 
   // Computed/Derived nodes must become dirty on every write, not only the first
   // of a pending notification, so pull reads observe the latest source value even
@@ -85,8 +90,7 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
   while ((node.flags & MASK) === SCHED) {
     if (flushRounds >= maxRounds) {
       console.error(new SchedulerError(ERROR_MESSAGES.SCHEDULER_FLUSH_OVERFLOW(maxRounds, 0)));
-      node.flags &= ~SCHED;
-      node._pendingPreviousValue = UNSET;
+      clearScheduledNotification(node);
       break;
     }
     flushRounds++;
@@ -94,8 +98,7 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
     const prev = node._pendingPreviousValue as T;
     const next = node._value;
 
-    node._pendingPreviousValue = UNSET;
-    node.flags &= ~SCHED;
+    clearScheduledNotification(node);
 
     if (!node._isEqual(next, prev)) {
       nodeNotifySubscribers(node, next, prev);
@@ -133,9 +136,9 @@ const atomPrototype = {
   },
   get value(): unknown {
     const node = this as unknown as AtomRecord<unknown>;
-    if ((node.flags & FLAGS.DISPOSED) !== 0) return undefined;
-    const ctx = trackingContext.current;
-    if (ctx) ctx.addDependency(node);
+    if ((node.flags & FLAGS.DISPOSED) === 0) {
+      trackingContext.current?.addDependency(node);
+    }
     return node._value;
   },
   set value(newValue: unknown) {
@@ -147,7 +150,7 @@ const atomPrototype = {
     node._value = newValue;
     node.version = nextSmi(node.version);
 
-    if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
+    if (IS_DEV) debug.trackUpdate(node.id);
 
     scheduleAtomNotification(node, oldValue);
   },
@@ -158,15 +161,28 @@ const atomPrototype = {
     flushAtomNotifications(this);
   },
   _onDrop(this: AtomRecord<unknown>): void {
-    this.flags &= ~FLAGS.ATOM_NOTIFICATION_SCHEDULED;
-    this._pendingPreviousValue = UNSET;
+    clearScheduledNotification(this);
   },
   dispose(this: AtomRecord<unknown>): void {
     disposeAtom(this);
   },
 };
 
-function createAtomRecord<T>(initialValue: T, options?: AtomOptions<T>): AtomRecord<T> {
+/**
+ * Creates a reactive atom to manage mutable state.
+ *
+ * When to use:
+ * - As the primary source of truth for local or shared application state.
+ * - When data needs to be manually updated via the `.value` property.
+ *
+ * @param initialValue The starting value of the atom.
+ * @param options Configuration for custom equality logic or delivery strategy.
+ */
+export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom<T> {
+  if (options?.equal !== undefined && typeof options.equal !== 'function') {
+    throw new AtomError('options.equal must be a function');
+  }
+
   const node = Object.create(atomPrototype) as AtomRecord<T>;
   node.flags = options?.sync ? FLAGS.ATOM_SYNC : 0;
   node.version = 0;
@@ -181,26 +197,4 @@ function createAtomRecord<T>(initialValue: T, options?: AtomOptions<T>): AtomRec
 
   if (IS_DEV) debug.attachDebugInfo(node, 'atom', node.id, options?.name);
   return node;
-}
-
-/**
- * Creates a reactive atom to manage mutable state.
- *
- * When to use:
- * - As the primary source of truth for local or shared application state.
- * - When data needs to be manually updated via the `.value` property.
- *
- * @param initialValue The starting value of the atom.
- * @param options Configuration for custom equality logic or delivery strategy.
- */
-export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom<T> {
-  if (
-    options != null &&
-    typeof options === 'object' &&
-    options.equal !== undefined &&
-    typeof options.equal !== 'function'
-  ) {
-    throw new AtomError('options.equal must be a function');
-  }
-  return createAtomRecord(initialValue, options);
 }

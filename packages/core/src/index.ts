@@ -10,6 +10,7 @@
  * including Atoms, Computeds, Effects, Lenses, and utility type guards.
  */
 
+export { isPromise } from '@but212/atom-effect-utils';
 export {
   AsyncState,
   BRAND,
@@ -21,19 +22,10 @@ export { atom } from '@/core/atom';
 export { untracked } from '@/core/base';
 export { computed, mergeAtoms } from '@/core/computed';
 export { effect } from '@/core/effect';
-export type { LensCloneable, Paths, PathValue } from '@/core/lens';
-export {
-  atomLens,
-  getPathValue,
-  LENS_CLONE,
-  lensFor,
-  mergeLenses,
-  setDeepValue,
-} from '@/core/lens';
+export { atomLens, lensFor, mergeLenses } from '@/core/lens';
 export { aeNextTick, batch, scheduler as globalScheduler } from '@/core/scheduler';
 export type {
   AsyncStateType,
-  AtomErrorJSON,
   AtomOptions,
   ComputedAtom,
   ComputedOptions,
@@ -50,17 +42,20 @@ export type {
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
+export type { AtomErrorJSON, LensCloneable, Paths, PathValue } from '@/utils';
 export {
   AtomError,
   ComputedError,
   debug as runtimeDebug,
   EffectError,
   getErrorChain,
+  getPathValue,
   isAtom,
   isComputed,
   isEffect,
-  isPromise,
   isWritable,
+  LENS_CLONE,
   SchedulerError,
   serializeError,
+  setDeepValue,
 } from '@/utils';

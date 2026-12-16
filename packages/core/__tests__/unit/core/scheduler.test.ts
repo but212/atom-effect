@@ -61,6 +61,18 @@ describe('Scheduler Engine', () => {
       await aeNextTick();
       expect(job).toHaveBeenCalledTimes(1);
     });
+    it('does not queue a redundant microtask when scheduling during flushSync', () => {
+      const queueMicrotaskSpy = vi.spyOn(globalThis, 'queueMicrotask');
+      const nested = vi.fn();
+
+      scheduler.startBatch();
+      scheduler.schedule(() => scheduler.schedule(nested));
+      scheduler.endBatch();
+
+      expect(nested).toHaveBeenCalledTimes(1);
+      expect(queueMicrotaskSpy).not.toHaveBeenCalled();
+      queueMicrotaskSpy.mockRestore();
+    });
   });
 
   describe('batch()', () => {
@@ -172,6 +184,23 @@ describe('Scheduler Engine', () => {
           throw error;
         })
       ).rejects.toThrow('tick-fail');
+    });
+    it('should settle and reset sharedNextTickPromise when dropped by terminal overflow', async () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      scheduler.maxFlushIterations = 10;
+
+      const loop = () => scheduler.schedule(loop);
+      scheduler.schedule(loop);
+      // Exhaust one-shot recovery first
+      await aeNextTick();
+
+      // Queue another loop and a shared nextTick in the same cycle that will terminal-overflow
+      scheduler.schedule(loop);
+      const pendingTick = aeNextTick();
+      await expect(pendingTick).resolves.toBeUndefined();
+
+      // Subsequent aeNextTick() must still create a fresh promise and resolve normally
+      await expect(aeNextTick()).resolves.toBeUndefined();
     });
   });
 

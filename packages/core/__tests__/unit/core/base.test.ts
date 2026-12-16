@@ -33,10 +33,8 @@ describe('BaseEngine (base.ts)', () => {
     });
 
     describe('trackingContext.current restoration', () => {
-      const makeSubscriber = (): DependencySubscriber => ({ addDependency: () => {} });
-
       it('suppresses tracking inside untracked and restores it afterwards, including on throw', () => {
-        const outer = makeSubscriber();
+        const outer: DependencySubscriber = { addDependency: () => {} };
 
         trackingContext.current = outer;
         try {

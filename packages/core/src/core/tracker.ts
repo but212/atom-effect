@@ -13,7 +13,13 @@
 
 import { SlotBuffer } from '@but212/atom-effect-utils';
 import { FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type { Dependency, DependencyLink, SubscriberTarget, TrackerNode } from '@/types';
+import type {
+  Dependency,
+  DependencyId,
+  DependencyLink,
+  SubscriberTarget,
+  TrackerNode,
+} from '@/types';
 import { debug, isSystemError, nextSmi } from '@/utils';
 import { trackingContext } from './base';
 
@@ -97,10 +103,6 @@ export function trackDependency(
     });
     if (occupant !== null) slots.push(occupant);
   }
-
-  if (!node._hasComputedDeps && dependency.isComputed) {
-    node._hasComputedDeps = true;
-  }
 }
 
 /**
@@ -108,10 +110,7 @@ export function trackDependency(
  */
 export function truncateDepsFrom(node: TrackerNode, index: number): void {
   const slots = node._depSlots;
-  if (!slots) {
-    node._hasComputedDeps = false;
-    return;
-  }
+  if (!slots) return;
   const slotsLength = slots.length;
   if (index >= slotsLength) return;
 
@@ -126,18 +125,6 @@ export function truncateDepsFrom(node: TrackerNode, index: number): void {
     }
   }
   slots.truncateFrom(index);
-
-  if (!node._hasComputedDeps) return;
-
-  let hasComputed = false;
-  const remainingLength = slots.length;
-  for (let i = 0; i < remainingLength; i++) {
-    if (slots.at(i)?.node.isComputed) {
-      hasComputed = true;
-      break;
-    }
-  }
-  node._hasComputedDeps = hasComputed;
 }
 
 /**
@@ -199,8 +186,38 @@ export function runTracked<R>(node: TrackerNode, fn: () => R): R {
 }
 
 /**
- * Returns true if an async session token has been superseded or the node was disposed.
+ * Crawls the tracked dependency sub-graph to collect upstream errors,
+ * tracking visited nodes to handle diamond dependencies.
+ * @internal
  */
-export function isSessionStale(node: TrackerNode, sessionId: number): boolean {
-  return node._sessionId !== sessionId || (node.flags & FLAGS.DISPOSED) !== 0;
+export function collectTrackedErrors(
+  startNode: TrackerNode & { readonly id: DependencyId; _error?: Error | null },
+  stopOnFirst: boolean
+): Error[] {
+  type ErrorWalkNode = TrackerNode & { readonly id: DependencyId; _error?: Error | null };
+  const collected: Error[] = [];
+  const seen = new Set<number>();
+
+  const walk = (node: ErrorWalkNode): boolean => {
+    if (seen.has(node.id)) return false;
+    seen.add(node.id);
+
+    if (node._error) {
+      collected.push(node._error);
+      if (stopOnFirst) return true;
+    }
+
+    const slots = node._depSlots;
+    if (slots) {
+      const slotsLength = slots.length;
+      for (let i = 0; i < slotsLength; i++) {
+        const dependency = slots.at(i)?.node;
+        if (dependency?.isComputed && walk(dependency as unknown as ErrorWalkNode)) return true;
+      }
+    }
+    return false;
+  };
+
+  walk(startNode);
+  return collected;
 }

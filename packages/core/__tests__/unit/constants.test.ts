@@ -3,26 +3,6 @@ import { AsyncState } from '@/index';
 
 const DEV_INDICATORS = ['__DEV__'] as const;
 
-type GlobalValues = Record<string, unknown>;
-
-function isolateDevIndicators(): () => void {
-  const target = globalThis as GlobalValues;
-  const snapshots = DEV_INDICATORS.map((key) => ({
-    key,
-    hadValue: Object.hasOwn(target, key),
-    value: target[key],
-  }));
-
-  for (const key of DEV_INDICATORS) Reflect.deleteProperty(target, key);
-
-  return () => {
-    for (const snapshot of snapshots) {
-      if (snapshot.hadValue) target[snapshot.key] = snapshot.value;
-      else Reflect.deleteProperty(target, snapshot.key);
-    }
-  };
-}
-
 describe('Constants Integrity', () => {
   describe('AsyncState', () => {
     it('should expose exactly the four lifecycle states with distinct values', () => {
@@ -43,7 +23,13 @@ describe('Constants Integrity', () => {
       'should evaluate IS_DEV when %s',
       async (_desc, globalKey, globalValue, expectedIsDev) => {
         const originalDevFlag = import.meta.env?.DEV;
-        const restoreDevIndicators = isolateDevIndicators();
+        const target = globalThis as Record<string, unknown>;
+        const snapshots = DEV_INDICATORS.map((key) => ({
+          key,
+          hadValue: Object.hasOwn(target, key),
+          value: target[key],
+        }));
+        for (const key of DEV_INDICATORS) Reflect.deleteProperty(target, key);
         try {
           vi.resetModules();
           vi.stubEnv('NODE_ENV', 'production');
@@ -64,7 +50,10 @@ describe('Constants Integrity', () => {
             // @ts-expect-error - restoring readonly property
             import.meta.env.DEV = originalDevFlag;
           }
-          restoreDevIndicators();
+          for (const snapshot of snapshots) {
+            if (snapshot.hadValue) target[snapshot.key] = snapshot.value;
+            else Reflect.deleteProperty(target, snapshot.key);
+          }
         }
       }
     );

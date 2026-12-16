@@ -12,7 +12,7 @@ import {
   SchedulerError,
   serializeError,
 } from '@/index';
-import { getErrorMetadata } from '@/utils';
+import { getErrorMetadata, isSystemError, wrapError } from '@/utils';
 
 describe('Error Handling System', () => {
   describe('Error classes (AtomError, ComputedError, etc.)', () => {
@@ -98,16 +98,27 @@ describe('Error Handling System', () => {
       expect(serialized.cause.first).toEqual({ value: 1 });
       expect(serialized.cause.first).not.toBe(shared);
       expect(serialized.cause.self.message).toBe('[Circular Reference]');
-      expect(serialized.cause.second.message).toBe('[Circular Reference]');
+      expect(serialized.cause.second).toEqual({ value: 1 });
+      expect(serialized.cause.second).not.toBe(shared);
       expect(serialized.cause.items[0]?.message).toBe('[Circular Reference]');
       expect(() => JSON.stringify(serialized)).not.toThrow();
     });
 
-    it('serializeError returns non-Error objects as is', () => {
+    it('serializeError normalizes non-Error values and guards circular plain objects', () => {
       const testObject = { x: 1 };
-      expect(serializeError(testObject)).toBe(testObject);
+      expect(serializeError(testObject)).toEqual(testObject);
       expect(serializeError(123)).toBe(123);
       expect(serializeError('hello')).toBe('hello');
+
+      const circularPlain: Record<string, unknown> = { a: 1 };
+      circularPlain.self = circularPlain;
+      const serialized = serializeError(circularPlain) as {
+        a: number;
+        self: { message: string };
+      };
+      expect(serialized.a).toBe(1);
+      expect(serialized.self.message).toBe('[Circular Reference]');
+      expect(() => JSON.stringify(serialized)).not.toThrow();
     });
 
     it('serializeError handles circular reference metadata correctly', () => {
@@ -146,6 +157,12 @@ describe('Error Handling System', () => {
       expect(meta.recoverable).toBe(false);
     });
 
+    it('wrapError preserves EffectError default recoverable: false for standard errors', () => {
+      const wrapped = wrapError(new TypeError('boom'), EffectError, 'Effect: run');
+      expect(wrapped).toBeInstanceOf(EffectError);
+      expect(wrapped.recoverable).toBe(false);
+    });
+
     it('identifies cross-realm error objects correctly', () => {
       const context = vm.createContext();
       const crossRealmError = vm.runInContext('new Error("cross-realm")', context);
@@ -154,6 +171,16 @@ describe('Error Handling System', () => {
       const meta = getErrorMetadata(crossRealmError);
       expect(meta.name).toBe('Error');
       expect(meta.message).toBe('cross-realm');
+    });
+
+    it('identifies cross-realm system errors (RangeError, ReferenceError, SyntaxError)', () => {
+      const context = vm.createContext();
+      const crossRangeError = vm.runInContext('new RangeError("oob")', context);
+      const crossTypeError = vm.runInContext('new TypeError("type")', context);
+
+      expect(crossRangeError instanceof RangeError).toBe(false);
+      expect(isSystemError(crossRangeError)).toBe(true);
+      expect(isSystemError(crossTypeError)).toBe(false);
     });
 
     it.each([

@@ -24,7 +24,7 @@ import {
 import type { JobBuffer, SchedulerJob } from '@/types';
 import { nextSmi, SchedulerError } from '@/utils';
 
-import { trackingContext } from './base';
+import { resetTrackingContext } from './base';
 
 const RESULT_OK: Result<void, Error> = Result.ok(undefined);
 
@@ -53,7 +53,7 @@ class ReactiveScheduler {
   #aggregateOverflow: Set<SchedulerJob> | null = null;
   #processingJobs: (SchedulerJob | undefined)[] | null = null;
   #processingIndex = -1;
-  #abortCurrentQueue = false;
+  #isDraining = false;
 
   // Standard Getters/Setters for SchedulerState compliance
   get epoch() {
@@ -105,19 +105,25 @@ class ReactiveScheduler {
     let flushIterationCount = 0;
     const maxFlushIterationsLimit = this.#maxFlushIterations;
 
-    while (this.#activeJobBuffer.size > 0) {
-      if (++flushIterationCount > maxFlushIterationsLimit) {
-        this.#handleFlushOverflow();
-        return;
+    this.#isDraining = true;
+    try {
+      while (this.#activeJobBuffer.size > 0) {
+        if (++flushIterationCount > maxFlushIterationsLimit) {
+          this.#isDraining = false;
+          this.#handleFlushOverflow();
+          return;
+        }
+
+        this.#processQueue();
+        if (this.#aggregateOverflow !== null) return;
       }
 
-      this.#processQueue();
-      if (this.#abortCurrentQueue) return;
+      // Logic: Recovery Rearm
+      // A clean drain re-enables the one-shot overflow recovery for future cycles.
+      this.#overflowRetryUsed = false;
+    } finally {
+      this.#isDraining = false;
     }
-
-    // Logic: Recovery Rearm
-    // A clean drain re-enables the one-shot overflow recovery for future cycles.
-    this.#overflowRetryUsed = false;
   }
 
   /**
@@ -154,7 +160,7 @@ class ReactiveScheduler {
         this.#logExecutionError(unknownError);
       }
 
-      if (this.#abortCurrentQueue) break;
+      if (this.#aggregateOverflow !== null) break;
     }
 
     this.#processingJobs = null;
@@ -178,14 +184,20 @@ class ReactiveScheduler {
    * are picked up by the re-arm in the microtask's finally block.
    */
   #armFlush(): void {
-    if ((this.#state & SCHEDULER_STATE.PROCESSING) !== 0 || this.#batchDepth > 0) return;
+    if (
+      (this.#state & SCHEDULER_STATE.PROCESSING) !== 0 ||
+      this.#batchDepth > 0 ||
+      this.#isDraining
+    ) {
+      return;
+    }
     this.#state |= SCHEDULER_STATE.PROCESSING;
     queueMicrotask(() => {
       try {
         if (this.#activeJobBuffer.size === 0) return;
         this.flushQueues();
       } catch (microtaskError) {
-        trackingContext.current = null;
+        resetTrackingContext();
         throw microtaskError;
       } finally {
         this.#state &= ~SCHEDULER_STATE.PROCESSING;
@@ -290,8 +302,8 @@ class ReactiveScheduler {
         const pendingJob = processingJobs[i];
         if (pendingJob !== undefined) droppedJobs.add(pendingJob);
       }
-      this.#abortCurrentQueue = true;
     }
+    this.#isDraining = false;
 
     const activeJobs = this.#activeJobBuffer.items;
     for (let i = 0; i < this.#activeJobBuffer.size; i++) {
@@ -318,13 +330,13 @@ class ReactiveScheduler {
     this.#sessionEpoch = nextSmi(this.#sessionEpoch);
     this.#sessionExecutionCount = 0;
     this.#aggregateOverflow = null;
-    this.#abortCurrentQueue = false;
     return true;
   }
 
   /** @internal - Ends the current flush session. */
   endFlush(): void {
     this.#isSessionActive = false;
+    this.#aggregateOverflow = null;
   }
 
   /** @internal - Tracks the number of jobs executed in the current cycle. */
@@ -471,13 +483,18 @@ let sharedNextTickPromise: Promise<void> | null = null;
 export function aeNextTick(nextTickCallback?: () => void): Promise<void> {
   if (nextTickCallback) {
     return new Promise<void>((resolve, reject) => {
-      scheduler.schedule(() => {
-        try {
-          nextTickCallback();
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
+      scheduler.schedule({
+        execute() {
+          try {
+            nextTickCallback();
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        },
+        _onDrop() {
+          reject(new SchedulerError('Scheduled nextTick callback was dropped due to overflow.'));
+        },
       });
     });
   }
@@ -485,9 +502,13 @@ export function aeNextTick(nextTickCallback?: () => void): Promise<void> {
   if (sharedNextTickPromise) return sharedNextTickPromise;
 
   sharedNextTickPromise = new Promise<void>((resolve) => {
-    scheduler.schedule(() => {
+    const settle = () => {
       sharedNextTickPromise = null;
       resolve();
+    };
+    scheduler.schedule({
+      execute: settle,
+      _onDrop: settle,
     });
   });
 

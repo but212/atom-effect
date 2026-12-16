@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import $ from '@/index';
 import { getSelector } from '@/utils';
-import { castTo, setupDOMCleanup } from './test-helpers';
+import { setupDOMCleanup } from './test-helpers';
 
 describe('Debug Module (Black-box)', () => {
   const { appendToBody } = setupDOMCleanup();
@@ -86,7 +86,7 @@ describe('Debug Module (Black-box)', () => {
       const textNode = document.createTextNode('text node');
 
       $.debug.domUpdated('[SKIP]', disconnected, 'text', 'v1');
-      $.debug.domUpdated('[SKIP]', castTo<Element>(textNode), 'text', 'v2');
+      $.debug.domUpdated('[SKIP]', textNode as unknown as Element, 'text', 'v2');
 
       expect(logSpy).not.toHaveBeenCalled();
       expect(disconnected.hasAttribute('data-atom-debug')).toBe(false);
@@ -99,9 +99,11 @@ describe('Debug Module (Black-box)', () => {
 
       // Passing invalid types should not throw ReferenceErrors or crash the system
       expect(() =>
-        $.debug.domUpdated('[UI]', castTo<Element>(null), 'test', 'value')
+        $.debug.domUpdated('[UI]', null as unknown as Element, 'test', 'value')
       ).not.toThrow();
-      expect(() => $.debug.domUpdated('[UI]', castTo<Element>({}), 'test', 'value')).not.toThrow();
+      expect(() =>
+        $.debug.domUpdated('[UI]', {} as unknown as Element, 'test', 'value')
+      ).not.toThrow();
       expect(logSpy).not.toHaveBeenCalled();
     });
   });

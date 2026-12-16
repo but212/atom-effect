@@ -11,13 +11,9 @@ import type { DependencyLink, TrackerNode } from '@/types';
 
 function createTestTracker(): TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } {
   const tracker: TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } = {
-    id: 1,
-    flags: 0,
     _depSlots: null,
-    _hasComputedDeps: false,
     _trackEpoch: 0,
     _trackCount: 0,
-    _sessionId: 0,
     addDependency(dependency: Dependency): void {
       trackDependency(tracker, dependency, () => {});
     },

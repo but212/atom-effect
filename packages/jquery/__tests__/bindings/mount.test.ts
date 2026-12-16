@@ -1,21 +1,13 @@
 import $ from 'jquery';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import '@/index';
-import * as registry from '@/core/registry';
+import { setupDOMCleanup } from '../utils/test-helpers';
 
 describe('Atom Mount (Component Lifecycle)', () => {
-  beforeEach(() => {
-    document.body.innerHTML = '';
-  });
-
-  afterEach(() => {
-    // registry.cleanupTree handles all remaining bindings,
-    // so individual $element.remove() calls in tests are mostly redundant.
-    registry.cleanupTree(document.body);
-  });
+  const { appendToBody } = setupDOMCleanup();
 
   it('should handle full lifecycle: mount, remount, and unmount', () => {
-    const $element = $('<div>').appendTo(document.body);
+    const $element = appendToBody('<div>');
     const cleanup1 = vi.fn();
     const cleanup2 = vi.fn();
 
@@ -40,7 +32,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
   });
 
   it('should support mounting components that return a teardown object ({ unmount })', () => {
-    const $element = $('<div>').appendTo(document.body);
+    const $element = appendToBody('<div>');
     const cleanup = vi.fn();
 
     $element.atomMount(() => {
@@ -52,7 +44,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
   });
 
   it('should recursively cleanup descendants', () => {
-    const $parent = $('<div>').appendTo(document.body);
+    const $parent = appendToBody('<div>');
     const $child = $('<div>').appendTo($parent);
     const cleanup = vi.fn();
 
@@ -67,14 +59,12 @@ describe('Atom Mount (Component Lifecycle)', () => {
     const cleanup2 = vi.fn();
 
     // Test remove()
-    const $el1 = $('<div>')
-      .appendTo(document.body)
-      .atomMount(() => cleanup1);
+    const $el1 = appendToBody('<div>').atomMount(() => cleanup1);
     $el1.remove();
     expect(cleanup1).toHaveBeenCalled();
 
     // Test empty()
-    const $parent = $('<div>').appendTo(document.body);
+    const $parent = appendToBody('<div>');
     $('<div>')
       .appendTo($parent)
       .atomMount(() => cleanup2);
@@ -83,7 +73,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
   });
 
   it('should throw error during mount', () => {
-    const $element = $('<div>').appendTo(document.body);
+    const $element = appendToBody('<div>');
     expect(() => {
       $element.atomMount(() => {
         throw new Error('mount fail');
@@ -92,7 +82,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
   });
 
   it('should log cleanup errors during unmount', () => {
-    const $element = $('<div>').appendTo(document.body);
+    const $element = appendToBody('<div>');
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     // Cleanup errors are logged to ensure all resources are disposed
@@ -110,7 +100,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
   });
 
   it('should batch updates and be idempotent', () => {
-    const $element = $('<div>').appendTo(document.body);
+    const $element = appendToBody('<div>');
     const count = $.atom(0);
     const cleanup = vi.fn().mockReturnValue(undefined);
     let effectCount = 0;
@@ -146,7 +136,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
   });
 
   it('isolates default props across collections and runs teardown before host bindings dispose', () => {
-    const $items = $('<div class="m"></div><div class="m"></div>').appendTo(document.body);
+    const $items = appendToBody('<div class="m"></div><div class="m"></div>');
     const receivedProps: unknown[] = [];
     $items.atomMount((_$el, props: Record<string, unknown>) => {
       receivedProps.push(props);
@@ -154,7 +144,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
     });
     expect(receivedProps).toHaveLength(2);
 
-    const $host = $('<div>').appendTo(document.body);
+    const $host = appendToBody('<div>');
     const order: string[] = [];
     $host.atomMount(($el) => {
       $el.atomOn('custom:unmount', () => {
@@ -170,7 +160,7 @@ describe('Atom Mount (Component Lifecycle)', () => {
   });
 
   it('supports atomUnmount as an alias for atomUnbind', () => {
-    const $host = $('<div>').appendTo(document.body);
+    const $host = appendToBody('<div>');
     const cleanup = vi.fn();
     $host.atomMount(() => cleanup);
     $host.atomUnmount();

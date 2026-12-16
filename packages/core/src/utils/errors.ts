@@ -12,8 +12,60 @@
  */
 
 import { ERROR_MESSAGES } from '@/constants';
-import type { AtomErrorConstructor, AtomErrorJSON, AtomErrorOptions } from '@/types';
-import { isError } from './type-guards';
+
+/**
+ * Provides a structured JSON representation of an `AtomError` for cross-context
+ * transport or persistence.
+ */
+export interface AtomErrorJSON {
+  /** The specific name of the error class. */
+  name: string;
+  /** The human-readable error message. */
+  message: string;
+  /** Machine-readable error identifier for programmatic filtering. */
+  code?: string | undefined;
+  /**
+   * When true, the reactive engine interprets the error as transient and may
+   * attempt to re-execute the failed node during the next flush.
+   */
+  recoverable: boolean;
+  /** Trace information. */
+  stack?: string | undefined;
+  /** The underlying cause resolved into a serializable plain object. */
+  cause?: unknown | undefined;
+}
+
+/**
+ * Configuration for Error Instantiation
+ */
+export interface AtomErrorOptions {
+  /** The underlying cause of the error. */
+  cause?: unknown;
+  /**
+   * If true, signals to the scheduler that the error is not terminal.
+   */
+  recoverable?: boolean | undefined;
+  /** Unique category identifier for programmatic handling. */
+  code?: string | undefined;
+}
+
+/**
+ * Constructor signature for system-branded error classes.
+ * @internal
+ */
+export type AtomErrorConstructor = new (message: string, options?: AtomErrorOptions) => AtomError;
+
+/**
+ * Determines whether a value is a standard Error object, including cross-realm instances.
+ */
+export function isError(error: unknown): error is Error {
+  return (
+    error instanceof Error ||
+    (typeof error === 'object' &&
+      error !== null &&
+      Object.prototype.toString.call(error) === '[object Error]')
+  );
+}
 
 /**
  * Role: Base Reactive Error
@@ -82,7 +134,7 @@ export class EffectError extends AtomError {
   override readonly name = 'EffectError';
 
   constructor(message: string, options: AtomErrorOptions = {}) {
-    super(message, { recoverable: false, ...options });
+    super(message, { ...options, recoverable: options.recoverable ?? false });
   }
 }
 
@@ -94,7 +146,7 @@ export class SchedulerError extends AtomError {
   override readonly name = 'SchedulerError';
 
   constructor(message: string, options: AtomErrorOptions = {}) {
-    super(message, { recoverable: false, ...options });
+    super(message, { ...options, recoverable: options.recoverable ?? false });
   }
 }
 
@@ -144,19 +196,29 @@ export function serializeError(
   error: unknown,
   seen: Set<unknown> = new Set()
 ): AtomErrorJSON | unknown {
-  if (!isError(error)) return error;
-  return serializeCause(error, seen) as AtomErrorJSON;
+  return serializeCause(error, seen);
+}
+
+function extractOptionalErrorFlags(target: object): {
+  recoverable: boolean | undefined;
+  code: string | undefined;
+} {
+  const recoverable = 'recoverable' in target ? Reflect.get(target, 'recoverable') : undefined;
+  const code = 'code' in target ? Reflect.get(target, 'code') : undefined;
+  return {
+    recoverable: typeof recoverable === 'boolean' ? recoverable : undefined,
+    code: typeof code === 'string' ? code : undefined,
+  };
 }
 
 function extractErrorFlags(target: object): {
   recoverable: boolean;
   code: string | undefined;
 } {
-  const recoverable = 'recoverable' in target ? Reflect.get(target, 'recoverable') : undefined;
-  const code = 'code' in target ? Reflect.get(target, 'code') : undefined;
+  const { recoverable, code } = extractOptionalErrorFlags(target);
   return {
-    recoverable: typeof recoverable === 'boolean' ? recoverable : true,
-    code: typeof code === 'string' ? code : undefined,
+    recoverable: recoverable ?? true,
+    code,
   };
 }
 
@@ -172,25 +234,28 @@ function serializeCause(value: unknown, seen: Set<unknown>): unknown {
   }
 
   seen.add(value);
+  try {
+    if (isError(value)) {
+      const cause = 'cause' in value ? Reflect.get(value, 'cause') : undefined;
+      return {
+        name: value.name,
+        message: value.message,
+        stack: value.stack,
+        cause: serializeCause(cause, seen),
+        ...extractErrorFlags(value),
+      };
+    }
 
-  if (isError(value)) {
-    const cause = 'cause' in value ? Reflect.get(value, 'cause') : undefined;
-    return {
-      name: value.name,
-      message: value.message,
-      stack: value.stack,
-      cause: serializeCause(cause, seen),
-      ...extractErrorFlags(value),
-    };
+    if (Array.isArray(value)) return value.map((item) => serializeCause(item, seen));
+
+    const serialized: Record<string, unknown> = {};
+    for (const key of Object.keys(value)) {
+      serialized[key] = serializeCause(Reflect.get(value, key), seen);
+    }
+    return serialized;
+  } finally {
+    seen.delete(value);
   }
-
-  if (Array.isArray(value)) return value.map((item) => serializeCause(item, seen));
-
-  const serialized: Record<string, unknown> = {};
-  for (const key of Object.keys(value)) {
-    serialized[key] = serializeCause(Reflect.get(value, key), seen);
-  }
-  return serialized;
 }
 
 /**
@@ -211,10 +276,13 @@ export function wrapError(
   context: string
 ): AtomError {
   const meta = getErrorMetadata(error);
+  const explicitRecoverable = isError(error)
+    ? extractOptionalErrorFlags(error).recoverable
+    : undefined;
 
   return new errorConstructor(`${meta.name} (${context}): ${meta.message}`, {
     cause: error,
-    recoverable: meta.recoverable,
+    ...(explicitRecoverable === undefined ? {} : { recoverable: explicitRecoverable }),
     code: meta.code,
   });
 }
@@ -226,7 +294,8 @@ export function wrapError(
  */
 export function isSystemError(error: unknown): boolean {
   return (
-    error instanceof RangeError || error instanceof ReferenceError || error instanceof SyntaxError
+    isError(error) &&
+    (error.name === 'RangeError' || error.name === 'ReferenceError' || error.name === 'SyntaxError')
   );
 }
 

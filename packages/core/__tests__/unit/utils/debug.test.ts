@@ -4,10 +4,6 @@ import type { DependencyId } from '@/types';
 
 type DebugNode = Parameters<typeof debug.registerNode>[0];
 
-const createMockNode = (id: number): DebugNode => ({
-  id: id,
-});
-
 describe('Debug System', () => {
   const originalState = {
     isEnabled: debug.isEnabled,
@@ -59,6 +55,11 @@ describe('Debug System', () => {
       const computedInstance = track(computed(() => 0));
       expect(debug.getDebugName(computedInstance)).toMatch(/^calc_\d+$/);
       expect(debug.getDebugType(computedInstance)).toBe('computed');
+
+      debug.shouldTrackGraph = true;
+      const trackedComputed = track(computed(() => 1));
+      expect(debug.getDebugName(trackedComputed)).toMatch(/^calc_\d+$/);
+      expect(debug.getDebugType(trackedComputed)).toBe('computed');
     });
 
     it('should remain inert when debugging is disabled or input is invalid', () => {
@@ -72,7 +73,7 @@ describe('Debug System', () => {
     });
 
     it('should update fallback name when attachDebugInfo updates type without customName', () => {
-      const mockNode = createMockNode(999);
+      const mockNode: DebugNode = { id: 999 };
       debug.registerNode(mockNode);
       expect(debug.getDebugName(mockNode)).toBe('unknown_999');
 
@@ -104,6 +105,21 @@ describe('Debug System', () => {
       spy.mockClear();
       source.value = 3;
       expect(spy).toHaveBeenCalled();
+    });
+
+    it('should resolve registered name lazily when loop threshold is exceeded', async () => {
+      const warnSpy = vi.mocked(console.warn);
+      warnSpy.mockClear();
+      const namedAtom = track(atom(0, { name: 'Loop_Atom' }));
+
+      for (let i = 0; i <= 101; i++) {
+        debug.trackUpdate(namedAtom.id);
+      }
+
+      expect(warnSpy).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls[0]?.[0]).toContain('Loop_Atom');
+
+      await Promise.resolve();
     });
   });
 
@@ -176,8 +192,8 @@ describe('Debug System', () => {
     it('registerNode and attachDebugInfo edge cases', () => {
       // Disabled mode
       debug.isEnabled = false;
-      expect(debug.registerNode(createMockNode(1))).toBeUndefined();
-      expect(debug.attachDebugInfo(createMockNode(1), 'atom', 1)).toBeUndefined();
+      expect(debug.registerNode({ id: 1 })).toBeUndefined();
+      expect(debug.attachDebugInfo({ id: 1 }, 'atom', 1)).toBeUndefined();
 
       debug.isEnabled = true;
       // Null / non-objects / undefined id
@@ -186,20 +202,20 @@ describe('Debug System', () => {
       expect(debug.registerNode(123 as unknown as DebugNode)).toBeUndefined();
       expect(debug.attachDebugInfo(null as unknown as DebugNode, 'atom', 1)).toBeUndefined();
       expect(
-        debug.attachDebugInfo(createMockNode(1), 'atom', undefined as unknown as DependencyId)
+        debug.attachDebugInfo({ id: 1 }, 'atom', undefined as unknown as DependencyId)
       ).toBeUndefined();
       expect(debug.attachDebugInfo(123 as unknown as DebugNode, 'atom', 1)).toBeUndefined();
 
       // customName === undefined && !this.trackGraph
       debug.shouldTrackGraph = false;
-      const node = createMockNode(1001);
+      const node: DebugNode = { id: 1001 };
       expect(debug.attachDebugInfo(node, 'atom', 1001, undefined)).toBeUndefined();
 
       // resolveIdentity with non-object primitive
       expect(debug.getDebugName('hello' as unknown as object)).toBeUndefined();
 
       // attachDebugInfo customName update on existing entry (lines 137-138)
-      const node2 = createMockNode(1002);
+      const node2: DebugNode = { id: 1002 };
       debug.attachDebugInfo(node2, 'atom', 1002);
       debug.attachDebugInfo(node2, 'atom', 1002, 'custom-name');
       expect(debug.getDebugName(node2)).toBe('custom-name');

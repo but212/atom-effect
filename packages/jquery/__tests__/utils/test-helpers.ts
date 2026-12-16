@@ -2,16 +2,6 @@ import $ from 'jquery';
 import { afterEach, vi } from 'vitest';
 
 /**
- * Casts a value to a target type to bypass typescript compiler checks in tests.
- * This avoids inline `as unknown as TargetType` patterns.
- *
- * @param value The value to cast.
- */
-export function castTo<T>(value: unknown): T {
-  return value as T;
-}
-
-/**
  * Creates a deferred promise with an exposed `resolve` callback.
  */
 export function createDeferred<T = void>(): {

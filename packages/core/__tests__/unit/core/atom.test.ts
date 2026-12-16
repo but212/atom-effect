@@ -2,10 +2,10 @@
  * @fileoverview Atom Behavior Tests
  */
 
-import { getNodeVersion } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
+import type { Dependency } from '@/types';
 
 describe('Atom', () => {
   describe('atom() constructor', () => {
@@ -241,14 +241,15 @@ describe('Atom', () => {
   describe('version', () => {
     it('increments on change and stays unchanged on same-value assignment', () => {
       const someAtom = atom(0);
-      const initialVersion = getNodeVersion(someAtom);
+      const node = someAtom as unknown as Dependency;
+      const initialVersion = node.version;
 
       someAtom.value = 1;
-      expect(getNodeVersion(someAtom)).toBe(initialVersion + 1);
+      expect(node.version).toBe(initialVersion + 1);
 
-      const firstVersion = getNodeVersion(someAtom);
+      const firstVersion = node.version;
       someAtom.value = 1;
-      expect(getNodeVersion(someAtom)).toBe(firstVersion);
+      expect(node.version).toBe(firstVersion);
     });
   });
 

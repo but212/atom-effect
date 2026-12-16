@@ -15,15 +15,60 @@
  */
 
 import { BRAND, BrandFlags, DEBUG_CONFIG, IS_DEV, LOG_PREFIX } from '@/constants';
-import type { DebugConfig, DependencyId, IdentifiableNode, NodeMetadata } from '@/types';
+import type { DependencyId, IdentifiableNode } from '@/types';
 
-const BRAND_MASK = BrandFlags.Atom | BrandFlags.Computed | BrandFlags.Effect;
+/**
+ * Internal metadata container for reactive nodes.
+ * @internal
+ */
+export interface NodeMetadata {
+  name: string;
+  type: string;
+  ref?: WeakRef<object>;
+  custom?: boolean;
+}
 
-const BRAND_IDENTITY_MAP = {
-  [BrandFlags.Atom]: { type: 'atom', prefix: 'atom_' },
-  [BrandFlags.Atom | BrandFlags.Computed]: { type: 'computed', prefix: 'calc_' },
-  [BrandFlags.Effect]: { type: 'effect', prefix: 'fx_' },
-} as const;
+/**
+ * Internal interface for engine instrumentation and diagnostic hooks.
+ * @internal
+ */
+export interface DebugConfig {
+  isEnabled: boolean;
+  shouldWarnInfiniteLoop: boolean;
+  shouldTrackGraph: boolean;
+  attachDebugInfo(obj: IdentifiableNode, type: string, id: DependencyId, customName?: string): void;
+  getDebugName(obj: object | null | undefined): string | undefined;
+  getDebugType(obj: object | null | undefined): string | undefined;
+  trackUpdate(id: DependencyId, name?: string): void;
+  registerNode(node: IdentifiableNode): void;
+  trackEvaluationFailure(id: DependencyId): void;
+  dumpGraph(): Record<string, unknown>[];
+}
+
+const BRAND_MASK =
+  BrandFlags.Atom | BrandFlags.Computed | BrandFlags.Effect | BrandFlags.Lens | BrandFlags.Merged;
+
+const BRAND_TYPE_MAP: Record<number, string> = {
+  [BrandFlags.Atom]: 'atom',
+  [BrandFlags.Atom | BrandFlags.Computed]: 'computed',
+  [BrandFlags.Effect]: 'effect',
+  [BrandFlags.Atom | BrandFlags.Lens]: 'lens',
+  [BrandFlags.Atom | BrandFlags.Merged]: 'merged-lens',
+};
+
+const TYPE_PREFIX_MAP: Record<string, string> = {
+  atom: 'atom_',
+  computed: 'calc_',
+  effect: 'fx_',
+  lens: 'lens_',
+  'merged-lens': 'merged-lens_',
+};
+
+const formatDefaultName = (type: string, id: DependencyId): string =>
+  `${TYPE_PREFIX_MAP[type] ?? `${type}_`}${id}`;
+
+const isValidIdentifiable = (obj: unknown): obj is IdentifiableNode =>
+  obj !== null && typeof obj === 'object' && (obj as Partial<IdentifiableNode>).id !== undefined;
 
 /** Shared no-op function to reduce memory pressure in production. @internal */
 const noopCallback = () => {};
@@ -33,10 +78,8 @@ const getFallbackIdentity = (
   id: DependencyId
 ): NodeMetadata => {
   const brand = targetObject[BRAND];
-  const brandMetadata = brand === undefined ? undefined : BRAND_IDENTITY_MAP[brand & BRAND_MASK];
-  const type = brandMetadata?.type ?? 'unknown';
-  const prefix = brandMetadata?.prefix ?? `${type}_`;
-  return { name: `${prefix}${id}`, type };
+  const type = brand === undefined ? 'unknown' : (BRAND_TYPE_MAP[brand & BRAND_MASK] ?? 'unknown');
+  return { name: formatDefaultName(type, id), type };
 };
 
 /**
@@ -54,6 +97,7 @@ class DevDebugEngine implements DebugConfig {
   #pruneNode(id: DependencyId): void {
     this.#registry.delete(id);
     this.#updateCounts.delete(id);
+    this.#failedEvaluations.delete(id);
   }
 
   /**
@@ -61,7 +105,11 @@ class DevDebugEngine implements DebugConfig {
    * Monitors node lifecycle to prune internal registries when reactive nodes
    * are garbage collected, preventing memory leaks in long-running dev sessions.
    */
-  #finalizer = new FinalizationRegistry((id: DependencyId) => this.#pruneNode(id));
+  #finalizer = new FinalizationRegistry((held: { id: DependencyId; meta: NodeMetadata }) => {
+    if (this.#registry.get(held.id) === held.meta) {
+      this.#pruneNode(held.id);
+    }
+  });
 
   isEnabled = true;
   shouldWarnInfiniteLoop = DEBUG_CONFIG.WARN_INFINITE_LOOP;
@@ -73,19 +121,14 @@ class DevDebugEngine implements DebugConfig {
    * BRAND discriminator. Falls back to structural probing if the node is not
    * yet registered.
    */
-  #resolveIdentity(
-    targetObject: Partial<IdentifiableNode>
-  ): { name: string; type: string } | undefined {
-    if (targetObject === null || typeof targetObject !== 'object') {
+  #resolveIdentity(targetObject: unknown): { name: string; type: string } | undefined {
+    if (!isValidIdentifiable(targetObject)) {
       return undefined;
     }
 
-    const id = targetObject.id;
-    if (id === undefined) {
-      return undefined;
-    }
-
-    return this.#registry.get(id) ?? getFallbackIdentity(targetObject, id);
+    return (
+      this.#registry.get(targetObject.id) ?? getFallbackIdentity(targetObject, targetObject.id)
+    );
   }
 
   #getOrCreateMetadata(targetObject: Partial<IdentifiableNode>, id: DependencyId): NodeMetadata {
@@ -111,14 +154,16 @@ class DevDebugEngine implements DebugConfig {
   }
 
   registerNode(node: IdentifiableNode): void {
-    if (!this.isEnabled || node === null || typeof node !== 'object' || node.id === undefined) {
+    if (!this.isEnabled || !isValidIdentifiable(node)) {
       return;
     }
     const id = node.id;
     const entry = this.#getOrCreateMetadata(node, id);
 
-    entry.ref = new WeakRef(node);
-    this.#finalizer.register(node, id);
+    if (entry.ref?.deref() !== node) {
+      entry.ref = new WeakRef(node);
+      this.#finalizer.register(node, { id, meta: entry }, node);
+    }
   }
 
   attachDebugInfo(
@@ -129,21 +174,20 @@ class DevDebugEngine implements DebugConfig {
   ): void {
     if (!this.isEnabled) return;
     let nodeMetadata = this.#registry.get(id);
-    const hasEntry = nodeMetadata !== undefined;
-    if (!hasEntry && customName === undefined && !this.shouldTrackGraph) return;
-    if (targetObject === null || typeof targetObject !== 'object' || id === undefined) return;
+    if (!nodeMetadata && customName === undefined && !this.shouldTrackGraph) return;
+    if (!isValidIdentifiable(targetObject) || id === undefined) return;
 
     if (nodeMetadata) {
       if (customName !== undefined) {
         nodeMetadata.name = customName;
         nodeMetadata.custom = true;
       } else if (!nodeMetadata.custom) {
-        nodeMetadata.name = `${type}_${id}`;
+        nodeMetadata.name = formatDefaultName(type, id);
       }
       nodeMetadata.type = type;
     } else {
       nodeMetadata = {
-        name: customName ?? `${type}_${id}`,
+        name: customName ?? formatDefaultName(type, id),
         type,
         custom: customName !== undefined,
       };
@@ -169,13 +213,12 @@ class DevDebugEngine implements DebugConfig {
     this.#updateCounts.set(id, updateCount);
 
     const threshold = DEBUG_CONFIG.LOOP_THRESHOLD;
-    if (updateCount > threshold) {
-      if (updateCount === threshold + 1) {
-        console.warn(
-          `${LOG_PREFIX} Infinite loop detected for ${name ?? `dependency ${id}`}. ` +
-            `Detected ${updateCount} updates within a single execution scope, exceeding the threshold of ${threshold}.`
-        );
-      }
+    if (updateCount === threshold + 1) {
+      const resolvedName = name ?? this.#registry.get(id)?.name ?? `dependency ${id}`;
+      console.warn(
+        `${LOG_PREFIX} Infinite loop detected for ${resolvedName}. ` +
+          `Detected ${updateCount} updates within a single execution scope, exceeding the threshold of ${threshold}.`
+      );
     }
 
     this.#scheduleMicrotaskReset();

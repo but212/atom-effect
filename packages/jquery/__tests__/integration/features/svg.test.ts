@@ -3,12 +3,25 @@ import $ from '@/index';
 import { setupDOMCleanup } from '../../utils/test-helpers';
 
 describe('SVG Support', () => {
+  const SVG_NS = 'http://www.w3.org/2000/svg';
   const { appendToBody } = setupDOMCleanup();
 
+  function createSvgElement<K extends keyof SVGElementTagNameMap>(tag: K): SVGElementTagNameMap[K] {
+    return document.createElementNS(SVG_NS, tag);
+  }
+
+  function mountSvgChild<K extends keyof SVGElementTagNameMap>(
+    tag: K
+  ): { element: SVGElementTagNameMap[K]; $element: JQuery<SVGElementTagNameMap[K]> } {
+    const svg = createSvgElement('svg');
+    const element = createSvgElement(tag);
+    svg.appendChild(element);
+    appendToBody(svg);
+    return { element, $element: $(element) };
+  }
+
   it('should handle SVG attributes correctly', async () => {
-    // SVG namespaces
-    const SVG_NS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(SVG_NS, 'svg');
+    const svg = createSvgElement('svg');
     const $svg = appendToBody(svg);
 
     const viewBox = $.atom('0 0 100 100');
@@ -26,12 +39,7 @@ describe('SVG Support', () => {
   });
 
   it('should handle namespaced attributes (xlink:href)', async () => {
-    const SVG_NS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    const use = document.createElementNS(SVG_NS, 'use');
-    svg.appendChild(use);
-    const $use = $(use);
-    appendToBody(svg);
+    const { element: use, $element: $use } = mountSvgChild('use');
 
     const href = $.atom('#icon-1');
 
@@ -52,12 +60,7 @@ describe('SVG Support', () => {
   });
 
   it('should toggle classes on SVG elements', async () => {
-    const SVG_NS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    const circle = document.createElementNS(SVG_NS, 'circle');
-    svg.appendChild(circle);
-    const $circle = $(circle);
-    appendToBody(svg);
+    const { element: circle, $element: $circle } = mountSvgChild('circle');
 
     const isActive = $.atom(false);
     $circle.atomClass('active', isActive);
@@ -75,19 +78,14 @@ describe('SVG Support', () => {
   });
 
   it('should render SVG lists correctly', async () => {
-    const SVG_NS = 'http://www.w3.org/2000/svg';
-    const svg = document.createElementNS(SVG_NS, 'svg');
-    const g = document.createElementNS(SVG_NS, 'g');
-    svg.appendChild(g);
-    const $g = $(g);
-    appendToBody(svg);
+    const { $element: $g } = mountSvgChild('g');
 
     const items = $.atom([1, 2, 3]);
 
     $g.atomList(items, {
       key: (item: number) => item,
       render: (item) => {
-        const element = document.createElementNS(SVG_NS, 'circle');
+        const element = createSvgElement('circle');
         element.setAttribute('cx', String(item * 10));
         element.setAttribute('cy', '10');
         element.setAttribute('r', '5');

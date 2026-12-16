@@ -21,31 +21,6 @@ function unsafeAtomLens<T extends object, V = unknown>(
   return atomLens(atom, path as never) as WritableAtom<V>;
 }
 
-function setupReentrantSubscription<T, U>(source: WritableAtom<T>, subscribeTo: WritableAtom<U>) {
-  const originalSubscribe = source.subscribe.bind(source);
-  let nestedUnsub: (() => void) | null = null;
-  let reentered = false;
-
-  source.subscribe = (listener) => {
-    const unsubscribeCallback = originalSubscribe(listener);
-    return () => {
-      if (!reentered) {
-        reentered = true;
-        nestedUnsub = subscribeTo.subscribe(() => {});
-      }
-      unsubscribeCallback();
-    };
-  };
-
-  return {
-    cleanup: () => {
-      if (nestedUnsub) {
-        nestedUnsub();
-      }
-    },
-  };
-}
-
 describe('Lens System', () => {
   describe('mergeLenses()', () => {
     it('should unify multiple object-based lenses into a single intersected lens', () => {
@@ -218,7 +193,7 @@ describe('Lens System', () => {
         const store = atom({
           registry: new Map([['user_1', { name: 'Alice' }]]),
         });
-        const nameLens = unsafeAtomLens(store, 'registry.user_1.name');
+        const nameLens = atomLens(store, 'registry.user_1.name');
 
         expect(nameLens.value).toBe('Alice');
         nameLens.value = 'Bob';
@@ -376,10 +351,20 @@ describe('Lens System', () => {
       },
     ])('should handle re-entrant subscription safely in $name', ({ create }) => {
       const { target, hookSource, sources } = create();
-      const tracker = setupReentrantSubscription(
-        hookSource as WritableAtom<unknown>,
-        target as WritableAtom<unknown>
-      );
+      const typedSource = hookSource as WritableAtom<unknown>;
+      const originalSubscribe = typedSource.subscribe.bind(typedSource);
+      let nestedUnsub = null as (() => void) | null;
+      let reentered = false;
+      typedSource.subscribe = (listener) => {
+        const unsubscribeCallback = originalSubscribe(listener);
+        return () => {
+          if (!reentered) {
+            reentered = true;
+            nestedUnsub = (target as WritableAtom<unknown>).subscribe(() => {});
+          }
+          unsubscribeCallback();
+        };
+      };
 
       const unsub = target.subscribe(() => {});
       expect(hookSource.subscriberCount()).toBe(1);
@@ -387,7 +372,7 @@ describe('Lens System', () => {
       unsub();
       expect(target.subscriberCount()).toBe(1);
 
-      tracker.cleanup();
+      nestedUnsub?.();
       for (const source of sources) {
         expect(source.subscriberCount()).toBe(0);
       }
@@ -635,6 +620,50 @@ describe('Lens System', () => {
       c.dispose();
       unsubL();
       unsubM();
+    });
+
+    it('should allow constructor and prototype keys on Map instances while blocking them on plain objects', () => {
+      const map = new Map<string, string>([
+        ['constructor', 'map-ctor'],
+        ['prototype', 'map-proto'],
+      ]);
+      expect(getPathValue(map, ['constructor'])).toBe('map-ctor');
+      expect(getPathValue(map, ['prototype'])).toBe('map-proto');
+
+      const store = atom({ dict: map });
+      const ctorLens = atomLens(store, 'dict.constructor');
+      expect(ctorLens.value).toBe('map-ctor');
+      ctorLens.value = 'updated-ctor';
+      expect(store.value.dict.get('constructor')).toBe('updated-ctor');
+    });
+
+    it('should flatten nested mergeLenses compositions', () => {
+      const a = atom({ x: 1 });
+      const b = atom({ y: 2 });
+      const c = atom({ z: 3 });
+
+      const merged = mergeLenses(mergeLenses(a, b), c);
+      const unsub = merged.subscribe(() => {});
+
+      expect(merged.value).toEqual({ x: 1, y: 2, z: 3 });
+      expect(a.subscriberCount()).toBe(1);
+      expect(b.subscriberCount()).toBe(1);
+      expect(c.subscriberCount()).toBe(1);
+
+      unsub();
+      expect(a.subscriberCount()).toBe(0);
+      expect(b.subscriberCount()).toBe(0);
+      expect(c.subscriberCount()).toBe(0);
+    });
+
+    it('should support static path inference beyond depth 8', () => {
+      const deep = atom({
+        l1: { l2: { l3: { l4: { l5: { l6: { l7: { l8: { l9: { l10: 'ok' } } } } } } } } },
+      });
+      const leafLens = atomLens(deep, 'l1.l2.l3.l4.l5.l6.l7.l8.l9.l10');
+      expect(leafLens.value).toBe('ok');
+      leafLens.value = 'updated';
+      expect(deep.value.l1.l2.l3.l4.l5.l6.l7.l8.l9.l10).toBe('updated');
     });
   });
 });

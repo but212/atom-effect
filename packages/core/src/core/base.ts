@@ -13,7 +13,12 @@
 
 import { SlotBuffer } from '@but212/atom-effect-utils';
 import { ERROR_MESSAGES, FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type { DependencySubscriber, SubscribableNode, SubscriberTarget } from '@/types';
+import type {
+  DependencySubscriber,
+  SessionNode,
+  SubscribableNode,
+  SubscriberTarget,
+} from '@/types';
 import { AtomError, wrapError } from '@/utils';
 
 /**
@@ -21,6 +26,22 @@ import { AtomError, wrapError } from '@/utils';
  * @internal
  */
 export const trackingContext: { current: DependencySubscriber | null } = { current: null };
+
+/**
+ * Clears the active tracking context after an uncaught scheduler failure.
+ * @internal
+ */
+export function resetTrackingContext(): void {
+  trackingContext.current = null;
+}
+
+/**
+ * Marks a subscribable node as having at least one pull/computed downstream subscriber.
+ * @internal
+ */
+export function promoteComputedSubscriber(node: SubscribableNode<unknown>): void {
+  node.flags |= FLAGS.HAS_COMPUTED_SUB;
+}
 
 /**
  * Executes a scope where reactive dependencies are suppressed.
@@ -56,6 +77,8 @@ export function untracked<T>(callback: () => T): T {
   }
 }
 
+const NOOP = (): void => {};
+
 /**
  * Logic: Listener Registration
  * Attaches a subscriber to a reactive node, supporting both functional
@@ -72,10 +95,7 @@ export function nodeSubscribe<T>(
   listener: SubscriberTarget<T>
 ): () => void {
   const isFunctionListener = typeof listener === 'function';
-  const isObjectListener =
-    !isFunctionListener && listener != null && typeof listener.execute === 'function';
-
-  if (!isFunctionListener && !isObjectListener) {
+  if (!isFunctionListener && (listener == null || typeof listener.execute !== 'function')) {
     throw wrapError(
       new TypeError('Invalid subscriber'),
       AtomError,
@@ -84,18 +104,18 @@ export function nodeSubscribe<T>(
   }
 
   if ((node.flags & FLAGS.DISPOSED) !== 0) {
-    return () => {};
+    return NOOP;
   }
 
   node._subscriberSlots ??= new SlotBuffer<SubscriberTarget<T>>();
   const slots = node._subscriberSlots;
 
   if (slots.has(listener)) {
-    if (IS_DEV) console.warn(`${LOG_PREFIX} Duplicate subscription ignored on node ${node.id}`);
-    return () => {};
+    if (IS_DEV) console.warn(`${LOG_PREFIX} Duplicate subscription ignored`);
+    return NOOP;
   }
 
-  if (isObjectListener && (listener as unknown as { isComputed?: boolean }).isComputed) {
+  if (!isFunctionListener && listener.isComputed) {
     node.flags |= FLAGS.HAS_COMPUTED_SUB;
   }
 
@@ -106,6 +126,25 @@ export function nodeSubscribe<T>(
     subscribed = false;
     slots.remove(listener);
   };
+}
+
+function dispatchSubscriber<T>(
+  subscriber: SubscriberTarget<T>,
+  newValue: T | undefined,
+  oldValue: T | undefined,
+  computedOnly: boolean
+): void {
+  try {
+    if (typeof subscriber === 'function') {
+      subscriber(newValue, oldValue);
+    } else if (!computedOnly && subscriber.onNotify) {
+      subscriber.onNotify();
+    } else {
+      subscriber.execute();
+    }
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Subscriber failed:`, error);
+  }
 }
 
 /**
@@ -128,41 +167,36 @@ export function nodeNotifySubscribers<T>(
   const slots = node._subscriberSlots;
   if (slots == null || slots.size === 0) return;
 
-  const previousSubscriber = trackingContext.current;
-  trackingContext.current = null;
+  untracked(() => {
+    slots.lock();
+    try {
+      const slotsLength = slots.length;
+      let hasComputed = false;
 
-  slots.lock();
-  try {
-    const slotsLength = slots.length;
-    let hasComputed = false;
+      for (let i = 0; i < slotsLength; i++) {
+        const subscriber = slots.at(i);
+        if (!subscriber) continue;
 
-    for (let i = 0; i < slotsLength; i++) {
-      const subscriber = slots.at(i);
-      if (!subscriber) continue;
+        const isComputedSub = typeof subscriber !== 'function' && subscriber.isComputed;
+        if (isComputedSub) hasComputed = true;
 
-      const isComputedSub = typeof subscriber !== 'function' && subscriber.isComputed;
-      if (isComputedSub) hasComputed = true;
-
-      if (!computedOnly || isComputedSub) {
-        try {
-          if (typeof subscriber === 'function') {
-            subscriber(newValue, oldValue);
-          } else if (!computedOnly && subscriber.onNotify) {
-            subscriber.onNotify();
-          } else {
-            subscriber.execute();
-          }
-        } catch (error) {
-          console.error(`${LOG_PREFIX} Subscriber failed on node ${node.id}:`, error);
+        if (!computedOnly || isComputedSub) {
+          dispatchSubscriber(subscriber, newValue, oldValue, computedOnly);
         }
       }
-    }
 
-    if (!hasComputed && slots.length === slotsLength) {
-      node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+      if (!hasComputed && slots.length === slotsLength) {
+        node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+      }
+    } finally {
+      slots.unlock();
     }
-  } finally {
-    trackingContext.current = previousSubscriber;
-    slots.unlock();
-  }
+  });
+}
+
+/**
+ * Returns true if an async session token has been superseded or the node was disposed.
+ */
+export function isSessionStale(node: SessionNode, sessionId: number): boolean {
+  return node._sessionId !== sessionId || (node.flags & FLAGS.DISPOSED) !== 0;
 }
