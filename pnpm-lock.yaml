@@ -290,10 +290,6 @@ importers:
         version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.5(@types/node@26.6.12))
 
   packages/core:
-    dependencies:
-      '@but212/atom-effect-utils':
-        specifier: workspace:*
-        version: link:../utils
     devDependencies:
       '@but212/atom-effect-configs':
         specifier: workspace:*
@@ -334,9 +330,6 @@ importers:
       '@but212/atom-effect':
         specifier: workspace:*
         version: link:../core
-      '@but212/atom-effect-utils':
-        specifier: workspace:*
-        version: link:../utils
     devDependencies:
       '@but212/atom-effect-configs':
         specifier: workspace:*
@@ -359,27 +352,6 @@ importers:
       jquery:
         specifier: ^4.1.0
         version: 4.1.0
-      rimraf:
-        specifier: 'catalog:'
-        version: 6.1.6
-      typescript:
-        specifier: catalog:build
-        version: 7.1.2
-      vite:
-        specifier: catalog:build
-        version: 8.4.5(@types/node@26.6.12)
-      vitest:
-        specifier: catalog:test
-        version: 5.1.2(@types/node@26.6.12)(@vitest/browser-playwright@5.1.2)(@vitest/coverage-v8@5.1.2)(@vitest/ui@5.1.2)(vite@8.4.5(@types/node@26.6.12))
-
-  packages/utils:
-    devDependencies:
-      '@but212/atom-effect-configs':
-        specifier: workspace:*
-        version: link:../configs
-      cross-env:
-        specifier: catalog:build
-        version: 10.1.0
       rimraf:
         specifier: 'catalog:'
         version: 6.1.6

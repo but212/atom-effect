@@ -3,23 +3,30 @@
 > [!NOTE]
 > Releases 0.1.0 – 0.29.0 are archived in [docs/archive/changelog](./docs/archive/changelog/).
 
-## [Unreleased]
+## [0.36.0]
 
 ### Core
 
+#### Added
+
+- **Exports**: `shallowEqual` (moved from removed `@but212/atom-effect-utils`); `isPromise` implemented directly in `@but212/atom-effect`.
+
 #### Changed
 
-- **BREAKING** **Scheduler**: `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (was `Result<void, Error>`); aggregate execution overflow is reported as `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` (was `AggregateExecutionLimitError`). See [MIGRATION.md](./MIGRATION.md#core-scheduler-is_dev-composelens-and-error-_tag-changes) for when it throws.
+- **BREAKING** **Scheduler**: `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (was `Result<void, Error>`); aggregate execution overflow is reported as `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` (was `AggregateExecutionLimitError`). See [MIGRATION.md](./MIGRATION.md#11-core-scheduler-is_dev-composelens-and-error-_tag-changes) for when it throws.
 - **BREAKING** **Constants**: `IS_DEV` is evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV` (removed `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups).
-- **Exports**: Exported `Executable`, `Subscriber`, and `SubscriberTarget` types from the public entry point.
-- **Internal**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `ReactiveTracker` (`truncateDepsFrom`, `isDepsDirty`); collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`; replaced `ReactiveNode` with `SubscribableNode`; replaced `SCHEDULER_STATE.BATCHING` with `#batchDepth > 0`; removed obsolete `base.ts` tracking helpers and internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`).
-- **Internal**: Replaced `AtomImpl`, `ComputedAtomImpl`, `EffectImpl`, and `ReactiveTracker` classes with flat data records and modular functions (`tracker.ts`, `base.ts`); unified `Executable.execute()` to `void` with `Subscriber.onNotify()` dispatch and scheduler `try/catch` error logging; un-exported internal `lens-path.ts` helper types and removed `Equal` re-export from `types.ts`.
+- **Exports**: `Executable`, `Subscriber`, and `SubscriberTarget` types.
 - **Lens**: Unified `atomLens` and `mergeLenses` as first-class `DerivedWritable` nodes with pull-tracking registration and early cutoff on unrelated root writes.
+- **Internal**: Replaced `AtomImpl`, `ComputedAtomImpl`, `EffectImpl`, and `ReactiveTracker` classes with flat data records and modular functions (`internal/tracking.ts`, `internal/subscription.ts`).
+- **Internal**: Unified `Executable.execute()` to `void` with `Subscriber.onNotify()` dispatch and scheduler `try/catch` error logging.
+- **Internal**: Consolidated `buffers.ts` (`BUFFER_FLAGS`, `claimExisting`, `depBufferTruncateFrom`, `isBufferDirty`, `isBufferShallowDirty`) into `internal/tracking.ts` (`truncateDepsFrom`, `isDepsDirty`).
+- **Internal**: Collapsed `STATE_FLAGS`, `EFFECT_STATE_FLAGS`, `COMPUTED_STATE_FLAGS`, and `ATOM_STATE_FLAGS` into `FLAGS`; replaced `ReactiveNode` with `SubscribableNode` and `SCHEDULER_STATE.BATCHING` with `#batchDepth > 0`.
+- **Internal**: Removed obsolete `base.ts` tracking helpers, internal wrappers (`nodeGetSubscriberCount`, `isAggregateExecutionLimitError`, `ReactiveDependencyTracker`, `SchedulerConfig`), un-exported `lens-path.ts` helper types, and the `Equal` re-export from `types.ts`.
 
 #### Removed
 
-- **BREAKING** `composeLens` from public exports; use `atomLens(lens, path)` directly.
-- **BREAKING** `_tag` property from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`.
+- **BREAKING** **Lens**: `composeLens` removed from public exports; use `atomLens(lens, path)`.
+- **BREAKING** **Errors**: `_tag` removed from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`.
 
 #### Fixed
 
@@ -38,17 +45,22 @@
 #### Changed
 
 - **Lifecycle**: Folded `AutoCleanup` into `BindingRegistry`, moved `atomEachElement` to `utils`, and merged `bindEvents` into `bindOn`.
-- **Internal**: Simplified `atomList` rendering/placement (`renderItems`, `placeItems`) and `BindingRegistry` cleanup (`clearNodeTasks`); removed unreachable `disposed` guard in `input-binding.ts` and redundant `scrubElement`, `\u0000` regex, and cache checks in `sanitize.ts`.
+- **Internal**: Simplified `atomList` rendering/placement (`renderItems`, `placeItems`) and `BindingRegistry` cleanup (`clearNodeTasks`).
+- **Internal**: Removed unreachable `disposed` guard in `input-binding.ts` and redundant `scrubElement`, `\u0000` regex, and cache checks in `sanitize.ts`.
 
 #### Removed
 
-- **BREAKING** `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()`, and internal form-binding modules (`form.ts`, `form-field-atoms.ts`); use `.atomVal()` and `.atomChecked()` for two-way form control bindings.
-- Deprecated `DisposableWritableAtom` type alias; use `WritableAtom`.
+- **BREAKING** **Forms**: `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()`, `form.ts`, and `form-field-atoms.ts`; use `.atomVal()` and `.atomChecked()` for two-way bindings.
+- **Types**: `DisposableWritableAtom` (deprecated); use `WritableAtom`.
 
 #### Fixed
 
-- **atomList**: Reset `isKept` on sparing/reconnect to prevent detached node leaks; guarded head indices on duplicate keys during keyed reconciliation; cloned `DocumentFragment` empty placeholders on insertion while ignoring non-element nodes; removed owned child nodes from detached list containers in `commitRemoval`.
-- **Lifecycle**: Scoped `.detach()` and `.remove()` suppression to `MutationRecord` deliveries so subsequent native removals clean up and replacement bindings persist; extended auto-cleanup to non-HTML `Element` nodes (e.g., SVG).
+- **atomList**: Reset `isKept` on sparing/reconnect to prevent detached node leaks.
+- **atomList**: Guarded head indices on duplicate keys during keyed reconciliation.
+- **atomList**: Cloned `DocumentFragment` empty placeholders on insertion while ignoring non-element nodes.
+- **atomList**: Removed owned child nodes from detached list containers in `commitRemoval`.
+- **Lifecycle**: Scoped `.detach()` and `.remove()` suppression to `MutationRecord` deliveries so subsequent native removals clean up and replacement bindings persist.
+- **Lifecycle**: Extended auto-cleanup to non-HTML `Element` nodes (e.g., SVG).
 - **Security**: `sanitizeHtml` detects spaced `expression(...)` patterns, blocks multi-URL CSS declarations, and normalizes SVG `attributeName` casing.
 - **Unified**: Removed redundant `change` event listener registration in `bindChecked`.
 
@@ -56,17 +68,13 @@
 
 #### Removed
 
-- **BREAKING** **Result**: Removed `Result.isErr()`; check `!result.ok` instead.
-- **BREAKING** **SlotBuffer**: Removed `dispose()` alias; use `clear()` directly.
-
-#### Fixed
-
-- **SlotBuffer**: Clamped negative indices in `at()`, `setAt()`, and `truncateFrom()` to `0`.
+- **BREAKING** **Package**: `@but212/atom-effect-utils` removed; import `isPromise` and `shallowEqual` from `@but212/atom-effect`. `Equal`, `Merge`, `Prettify`, `UnionToIntersection`, and `mergeValues` are no longer exported.
 
 ### Documentation
 
-- Synced `context.md` and `docs/conventions/naming_conventions.md` with tracker consolidation, `SubscribableNode`, `composeLens` removal, and `.detach()` lifecycle behavior.
-- Updated `context.md` for flat-record node layout, `Executable.execute()` void contract, and lens pull-tracking granularity; added lens pull early-cutoff results to `packages/core/docs/BENCHMARKS.md` and `scripts/update-benchmarks.js`.
+- Synced `context.md` and `docs/convention.md` with tracker consolidation, `SubscribableNode`, `composeLens` removal, and `.detach()` lifecycle behavior.
+- Updated `context.md` for flat-record node layout, `Executable.execute()` void contract, and lens pull-tracking granularity.
+- Added lens pull early-cutoff results to `packages/core/docs/BENCHMARKS.md` and `scripts/update-benchmarks.js`.
 
 ## [0.35.0]
 

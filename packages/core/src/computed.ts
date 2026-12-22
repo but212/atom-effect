@@ -11,8 +11,8 @@
  * transitions, version-aware resolution, and shared `subscription.ts` / `tracking.ts` primitives.
  */
 
-import { isPromise } from '@but212/atom-effect-utils';
 import { ComputedError, invokeErrorHandler, isSystemError, wrapError } from '@/errors';
+import { isPromise } from '@/guards';
 import {
   AsyncState,
   BRAND,

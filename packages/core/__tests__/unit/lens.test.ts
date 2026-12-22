@@ -673,6 +673,15 @@ describe('Lens System', () => {
       expect(empty.value).toBeNull();
     });
 
+    it('should fall back to index-keyed properties when reading primitive sources via mergeLenses', () => {
+      const first = atom(42);
+      const second = atom('hello');
+      const merged = mergeLenses(first, second);
+
+      expect(merged.value).toEqual({ 0: 42, 1: 'hello' });
+      expect(merged.peek()).toEqual({ 0: 42, 1: 'hello' });
+    });
+
     it('should flatten nested mergeLenses compositions', () => {
       const a = atom({ x: 1 });
       const b = atom({ y: 2 });

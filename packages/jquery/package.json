@@ -1,6 +1,6 @@
 {
   "name": "@but212/atom-effect-jquery",
-  "version": "0.35.0",
+  "version": "0.36.0",
   "description": "Reactive jQuery bindings powered by atom-effect",
   "keywords": [
     "jquery",
@@ -62,8 +62,7 @@
     "jquery": ">=4.0.0"
   },
   "dependencies": {
-    "@but212/atom-effect": "workspace:*",
-    "@but212/atom-effect-utils": "workspace:*"
+    "@but212/atom-effect": "workspace:*"
   },
   "devDependencies": {
     "@but212/atom-effect-configs": "workspace:*",

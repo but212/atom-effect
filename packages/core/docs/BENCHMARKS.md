@@ -5,128 +5,118 @@
 - **Version**: v0.35.0
 - **Environment**: Node.js v22.x (ubuntu-latest)
 
-## Micro
+## Results
 
 | Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | :--- | ---: | ---: | ---: |
-| creation: chained computed (10 levels) | 626,168.23 | 0.0017 | 0.0026 |
-| baseline: raw function creation (x100) | 90,664.49 | 0.0113 | 0.0195 |
-| creation: flat computed (x100) | 36,124.25 | 0.0283 | 0.0462 |
-| baseline: raw chained function evaluation (x100) | 62,034.54 | 0.0162 | 0.0235 |
-| recomputation & cache: single level (x100) | 39,342.70 | 0.0263 | 0.0601 |
-| recomputation & cache (x100) | 11,537.38 | 0.0879 | 0.1877 |
-| computed.peek() read (active) (x100) | 269,131.04 | 0.0037 | 0.0050 |
-| baseline: plain function call (x100) | 254,997.52 | 0.0039 | 0.0042 |
-| computed.value read (active) (x100) | 239,535.28 | 0.0042 | 0.0060 |
-| resolution: promise resolving lifecycle | 82,814.20 | 0.0122 | 0.0191 |
-| creation: async computed (x100) | 64,993.84 | 0.0158 | 0.0261 |
-| read: resolved value & state (x100) | 61,624.35 | 0.0163 | 0.0252 |
-| baseline: raw nested object read (x100) | 97,161.39 | 0.0104 | 0.0164 |
-| read: computed active (x100) | 96,834.45 | 0.0104 | 0.0165 |
-| read: direct object access (x100) | 96,386.13 | 0.0105 | 0.0167 |
-| read: lens (x100) | 78,987.67 | 0.0127 | 0.0192 |
-| baseline: raw nested object write (x100) | 265,202.71 | 0.0038 | 0.0051 |
-| write: manual spread (x100) | 169,054.40 | 0.0060 | 0.0087 |
-| write: lens (x100) | 65,460.90 | 0.0156 | 0.0243 |
-| composition & scaling (100 active lenses, x100) | 76,614.23 | 0.0132 | 0.0219 |
-| pull: lens.value (early cutoff on sibling write, x100) | 58,082.05 | 0.0175 | 0.0280 |
-| pull: direct root.value.target (recomputes on sibling write, x100) | 37,111.76 | 0.0274 | 0.0452 |
-| baseline: listener registration and removal (x100) | 109,571.05 | 0.0095 | 0.0181 |
-| creation & disposal (x100) | 33,053.76 | 0.0311 | 0.0643 |
-| cleanup execution (x100) | 221,321.48 | 0.0046 | 0.0071 |
-| propagation: atom → computed → effect (x100) | 177,353.54 | 0.0058 | 0.0099 |
-| baseline: raw callback propagation (x100) | 81,783.72 | 0.0123 | 0.0191 |
-| atom.subscribe + unsubscribe (x100) | 179,382.46 | 0.0058 | 0.0086 |
-| computed.subscribe + unsubscribe (x100) | 176,294.26 | 0.0059 | 0.0091 |
-| baseline: Set add + delete (x100) | 107,972.94 | 0.0103 | 0.0232 |
-| baseline: plain object creation (x100) | 92,126.66 | 0.0110 | 0.0175 |
-| baseline: nested object creation (x100) | 90,966.95 | 0.0112 | 0.0185 |
-| creation: primitive atom (x100) | 69,816.33 | 0.0146 | 0.0230 |
-| creation: object atom (x100) | 69,632.24 | 0.0146 | 0.0227 |
-| baseline: plain object read/write (x100) | 3,924,004.27 | 0.0003 | 0.0004 |
-| untracked read: active (x100) | 1,525,914.32 | 0.0007 | 0.0010 |
-| read/write performance: active (x100) | 449,636.89 | 0.0023 | 0.0029 |
-| baseline: plain object property read (x100) | 246,710.17 | 0.0041 | 0.0046 |
-| atom.value read (x100) | 245,426.95 | 0.0041 | 0.0057 |
-| atom.peek() read (x100) | 239,962.36 | 0.0042 | 0.0044 |
-| Dynamic Re-wiring (Branch switch + leaf update) | 868,407.78 | 0.0012 | 0.0016 |
-| N to 1 propagation (Fan In 1000) | 82,488.34 | 0.0122 | 0.0187 |
-| Dynamic Diamond (1 → 100 → 100 → 1) | 68,465.93 | 0.0149 | 0.0237 |
-| 1 to 1 propagation (Depth 1000) | 8,737.01 | 0.1159 | 0.1950 |
-| 1 to N propagation (Fan Out 1000) | 8,307.51 | 0.1212 | 0.1800 |
-| batched computed chain update (x100) | 12,843.25 | 0.0796 | 0.1619 |
-| unbatched 100 writes | 399,663.14 | 0.0026 | 0.0036 |
-| flat batch (100 writes) | 38,994.10 | 0.0261 | 0.0417 |
-| nested batch 3 levels (100 writes) | 25,290.36 | 0.0403 | 0.0594 |
-| isAtom checks (x800) | 15,942.78 | 0.0630 | 0.0746 |
-| isComputed checks (x800) | 15,868.99 | 0.0633 | 0.0735 |
-| baseline: basic property check (x800) | 12,959.51 | 0.0775 | 0.0925 |
-| isPromise: native promise (monomorphic, x100) | 82,471.78 | 0.0122 | 0.0187 |
-| isPromise: thenable (monomorphic, x100) | 82,217.53 | 0.0122 | 0.0186 |
-| isPromise: object (monomorphic, x100) | 81,567.09 | 0.0123 | 0.0186 |
-| isPromise: mixed data (polymorphic, x100) | 80,486.58 | 0.0125 | 0.0191 |
-| baseline: schedule 100 native microtasks (parallel) | 118,734.96 | 0.0087 | 0.0166 |
-| schedule 100 microtasks (parallel) | 85,811.19 | 0.0119 | 0.0200 |
-| untracked(() => read) (x100) | 297,147.94 | 0.0034 | 0.0036 |
-| peek() read — no context (x100) | 295,647.16 | 0.0034 | 0.0036 |
-| tracked read inside computed (x100) | 282,806.87 | 0.0036 | 0.0041 |
-
-## Macro
-
-| Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
-| :--- | ---: | ---: | ---: |
-| [Vanilla] full workflow: add → toggle → filter → delete → stats | 161,508.74 | 0.0064 | 0.0122 |
-| [Atom] full workflow: add → toggle → filter → delete → stats | 152,471.18 | 0.0068 | 0.0122 |
-| [Vanilla] toggle filter (small: 10 items) | 6,206,181.24 | 0.0002 | 0.0002 |
-| [Atom] toggle filter (small: 10 items) | 2,422,371.77 | 0.0004 | 0.0008 |
-| [Vanilla] toggle filter (medium: 100 items) | 4,428,395.68 | 0.0003 | 0.0006 |
-| [Atom] toggle filter (medium: 100 items) | 2,365,076.67 | 0.0004 | 0.0008 |
-| [Atom] toggle filter (large: 1000 items) | 2,233,485.05 | 0.0005 | 0.0009 |
-| [Vanilla] toggle filter (large: 1000 items) | 3,352,351.98 | 0.0020 | 0.0044 |
-| [Vanilla] toggle sort | 4,599.03 | 0.2182 | 0.2505 |
-| [Atom] toggle sort | 4,560.73 | 0.2213 | 0.3726 |
-| [Vanilla] switch filter | 395,448.99 | 0.0026 | 0.0034 |
-| [Atom] switch filter | 183,364.77 | 0.0058 | 0.0140 |
-| [Vanilla] sort + filter + paginate | 4,445.24 | 0.2257 | 0.2527 |
-| [Atom] sort + filter + paginate | 4,327.95 | 0.2331 | 0.4098 |
-| [Manual] update single cell (x100) | 21,425.70 | 0.0510 | 0.1651 |
-| [Lens] update single cell (x100) | 15,283.05 | 0.0695 | 0.1855 |
-| mixed dependencies (100 atoms → 200 computeds) | 554,969.04 | 0.0018 | 0.0023 |
-| pyramid pattern (50 levels) | 141,965.04 | 0.0073 | 0.0126 |
-| circular avoidance (x100) | 24,167.22 | 0.0423 | 0.0776 |
-| batch update: 10 random cells | 446,661.42 | 0.0024 | 0.0038 |
-| bulk update: replace full grid | 65,584.95 | 0.0244 | 0.1715 |
-| read performance: 2500 lenses | 2,922.80 | 0.3447 | 0.5664 |
-| update depth 100 lens chain | 238,667.28 | 0.0043 | 0.0084 |
-| read depth 100 lens chain (x100) | 8,797.34 | 0.1139 | 0.1337 |
-| circular reference cleanup (100 cycles) | 62,617.58 | 0.0164 | 0.0259 |
-| create and dispose 1000 units (atom/comp/effect) | 2,084.31 | 0.4870 | 0.9459 |
-| 10K entity state tree management | 409,192.43 | 0.0027 | 0.0040 |
-| [Batch] form reset (20 fields) | 194,894.19 | 0.0054 | 0.0083 |
-| [Manual] form reset (20 fields) | 387,383.63 | 0.0066 | 0.0143 |
-| heavy component lifecycle (mount → update → unmount) | 85,022.11 | 0.0123 | 0.0220 |
-| [Vanilla] filter 1000 items on query change | 94,211.31 | 0.0153 | 0.0317 |
-| [Atom] filter 1000 items (Fresh Computed each time) | 9,611.71 | 0.1128 | 0.2003 |
-| [Atom] filter 1000 items (Cached/Subscription overhead) | 6,909.66 | 0.1466 | 0.2400 |
-| [Vanilla] add items → apply coupon → total | 2,933,889.61 | 0.0003 | 0.0005 |
-| [Atom] add items → apply coupon → total | 1,088,929.26 | 0.0010 | 0.0013 |
-| [Vanilla] update source → recalc all KPIs | 6,236,942.92 | 0.0002 | 0.0003 |
-| [Atom] update source → reactive KPI pipeline | 1,389,455.15 | 0.0008 | 0.0011 |
-
-## State
-
-| Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
-| :--- | ---: | ---: | ---: |
-| [Vanilla] function call (computed baseline) (x100) | 84,831.54 | 0.0126 | 0.0374 |
-| [Vanilla] object allocation (baseline) (x100) | 76,706.13 | 0.0142 | 0.0325 |
-| [Atom] creation + first .value read (x100) | 54,762.64 | 0.0205 | 0.0815 |
-| [Atom] eager computed creation + first eval (x100) | 25,265.12 | 0.0427 | 0.1454 |
-| [Atom] lazy computed creation + first eval (x100) | 21,842.92 | 0.0675 | 0.4274 |
-| [Atom] effect creation + first run + dispose (x100) | 17,029.94 | 0.0803 | 0.3832 |
-| [Atom] atom read only — warm cache (x100) | 93,834.48 | 0.0107 | 0.0162 |
-| [Vanilla] variable write + read (x100) | 91,029.97 | 0.0111 | 0.0173 |
-| [Atom] computed read only — warm cache hit (x100) | 85,197.71 | 0.0118 | 0.0174 |
-| [Atom] atom write + computed propagation (x100) | 26,890.51 | 0.0383 | 0.0786 |
-| [Warm] reuse computed — cache hit (source unchanged) (x100) | 84,098.78 | 0.0121 | 0.0262 |
-| [Warm] reuse computed — cache miss (source changed) (x100) | 35,330.72 | 0.0292 | 0.0458 |
-| [Warm] effect repeated trigger (x100) | 253,471.08 | 0.0040 | 0.0063 |
+| baseline: plain object creation (x100) | 82,095.39 | 0.0124 | 0.0213 |
+| baseline: nested object creation (x100) | 78,300.73 | 0.0129 | 0.0202 |
+| creation: object atom (x100) | 64,856.67 | 0.0157 | 0.0242 |
+| creation: primitive atom (x100) | 64,152.99 | 0.0162 | 0.0310 |
+| baseline: plain object read/write (x100) | 3,842,389.80 | 0.0003 | 0.0004 |
+| untracked read: active (x100) | 1,496,558.32 | 0.0007 | 0.0008 |
+| read/write performance: active (x100) | 403,059.35 | 0.0025 | 0.0035 |
+| baseline: plain object property read (x100) | 228,023.51 | 0.0044 | 0.0058 |
+| atom.value read (x100) | 227,409.33 | 0.0044 | 0.0065 |
+| atom.peek() read (x100) | 224,519.20 | 0.0045 | 0.0048 |
+| batched computed chain update (x100) | 10,609.00 | 0.0961 | 0.2157 |
+| unbatched 100 writes | 429,261.97 | 0.0024 | 0.0031 |
+| flat batch (100 writes) | 45,159.93 | 0.0227 | 0.0356 |
+| nested batch 3 levels (100 writes) | 28,027.63 | 0.0364 | 0.0578 |
+| creation: chained computed (10 levels) | 529,119.92 | 0.0020 | 0.0025 |
+| baseline: raw function creation (x100) | 91,833.62 | 0.0111 | 0.0194 |
+| creation: flat computed (x100) | 35,450.46 | 0.0289 | 0.0455 |
+| baseline: raw chained function evaluation (x100) | 57,770.43 | 0.0174 | 0.0250 |
+| recomputation & cache: single level (x100) | 33,632.47 | 0.0301 | 0.0398 |
+| recomputation & cache (x100) | 9,562.00 | 0.1057 | 0.2354 |
+| computed.value read (active) (x100) | 228,660.88 | 0.0044 | 0.0049 |
+| baseline: plain function call (x100) | 227,899.97 | 0.0044 | 0.0051 |
+| computed.peek() read (active) (x100) | 223,502.55 | 0.0045 | 0.0063 |
+| resolution: promise resolving lifecycle | 78,839.53 | 0.0128 | 0.0201 |
+| creation: async computed (x100) | 62,515.33 | 0.0164 | 0.0258 |
+| read: resolved value & state (x100) | 58,535.29 | 0.0172 | 0.0250 |
+| baseline: listener registration and removal (x100) | 90,055.46 | 0.0114 | 0.0198 |
+| creation & disposal (x100) | 27,366.54 | 0.0372 | 0.0544 |
+| cleanup execution (x100) | 185,475.27 | 0.0055 | 0.0074 |
+| propagation: atom → computed → effect (x100) | 126,750.51 | 0.0081 | 0.0132 |
+| baseline: raw callback propagation (x100) | 71,688.72 | 0.0140 | 0.0212 |
+| atom.subscribe + unsubscribe (x100) | 178,655.27 | 0.0058 | 0.0088 |
+| computed.subscribe + unsubscribe (x100) | 178,249.14 | 0.0058 | 0.0079 |
+| baseline: Set add + delete (x100) | 94,700.69 | 0.0115 | 0.0240 |
+| isAtom checks (x800) | 13,198.35 | 0.0760 | 0.0892 |
+| isComputed checks (x800) | 13,184.47 | 0.0761 | 0.0895 |
+| baseline: basic property check (x800) | 11,175.08 | 0.0898 | 0.1067 |
+| isPromise: thenable (monomorphic, x100) | 68,869.35 | 0.0146 | 0.0221 |
+| isPromise: native promise (monomorphic, x100) | 68,260.49 | 0.0148 | 0.0231 |
+| isPromise: object (monomorphic, x100) | 67,559.49 | 0.0149 | 0.0221 |
+| isPromise: mixed data (polymorphic, x100) | 66,998.10 | 0.0150 | 0.0220 |
+| baseline: raw nested object read (x100) | 85,070.52 | 0.0118 | 0.0183 |
+| read: computed active (x100) | 84,346.15 | 0.0119 | 0.0184 |
+| read: direct object access (x100) | 83,610.90 | 0.0120 | 0.0185 |
+| read: lens (x100) | 71,687.06 | 0.0140 | 0.0211 |
+| baseline: raw nested object write (x100) | 253,796.58 | 0.0040 | 0.0049 |
+| write: manual spread (x100) | 128,929.26 | 0.0080 | 0.0132 |
+| write: lens (x100) | 62,282.93 | 0.0164 | 0.0270 |
+| composition & scaling (100 active lenses, x100) | 71,025.11 | 0.0143 | 0.0230 |
+| pull: lens.value (early cutoff on sibling write, x100) | 46,069.93 | 0.0221 | 0.0313 |
+| pull: direct root.value.target (recomputes on sibling write, x100) | 31,128.11 | 0.0326 | 0.0430 |
+| baseline: schedule 100 native microtasks (parallel) | 123,725.40 | 0.0083 | 0.0137 |
+| schedule 100 microtasks (parallel) | 88,064.00 | 0.0116 | 0.0201 |
+| peek() read — no context (x100) | 276,966.49 | 0.0036 | 0.0039 |
+| untracked(() => read) (x100) | 237,480.80 | 0.0042 | 0.0046 |
+| tracked read inside computed (x100) | 179,613.00 | 0.0056 | 0.0063 |
+| Dynamic Re-wiring (Branch switch + leaf update) | 354,828.06 | 0.0030 | 0.0060 |
+| Dynamic Diamond (1 → 100 → 100 → 1) | 48,710.09 | 0.0212 | 0.0389 |
+| N to 1 propagation (Fan In 1000) | 27,018.09 | 0.0388 | 0.0800 |
+| 1 to N propagation (Fan Out 1000) | 7,364.45 | 0.1369 | 0.2193 |
+| 1 to 1 propagation (Depth 1000) | 6,725.14 | 0.1510 | 0.2175 |
+| [Vanilla] full workflow: add → toggle → filter → delete → stats | 200,356.50 | 0.0051 | 0.0061 |
+| [Atom] full workflow: add → toggle → filter → delete → stats | 184,155.37 | 0.0056 | 0.0081 |
+| [Vanilla] toggle filter (small: 10 items) | 7,796,140.48 | 0.0001 | 0.0002 |
+| [Atom] toggle filter (small: 10 items) | 3,068,288.72 | 0.0004 | 0.0006 |
+| [Vanilla] toggle filter (medium: 100 items) | 5,227,694.59 | 0.0003 | 0.0005 |
+| [Atom] toggle filter (medium: 100 items) | 2,818,309.34 | 0.0004 | 0.0007 |
+| [Atom] toggle filter (large: 1000 items) | 2,586,878.63 | 0.0004 | 0.0008 |
+| [Vanilla] toggle filter (large: 1000 items) | 3,766,017.50 | 0.0019 | 0.0051 |
+| [Atom] toggle sort | 6,111.35 | 0.1646 | 0.1975 |
+| [Vanilla] toggle sort | 5,964.59 | 0.1682 | 0.1926 |
+| [Vanilla] switch filter | 434,965.80 | 0.0024 | 0.0028 |
+| [Atom] switch filter | 85,920.09 | 0.0118 | 0.0211 |
+| [Atom] sort + filter + paginate | 5,895.59 | 0.1710 | 0.2842 |
+| [Vanilla] sort + filter + paginate | 5,731.72 | 0.1751 | 0.1997 |
+| [Manual] update single cell (x100) | 23,948.22 | 0.0460 | 0.1549 |
+| [Lens] update single cell (x100) | 16,174.20 | 0.0658 | 0.1767 |
+| mixed dependencies (100 atoms → 200 computeds) | 668,460.28 | 0.0015 | 0.0018 |
+| pyramid pattern (50 levels) | 149,455.33 | 0.0069 | 0.0111 |
+| circular avoidance (x100) | 30,604.98 | 0.0333 | 0.0464 |
+| batch update: 10 random cells | 485,085.35 | 0.0022 | 0.0030 |
+| bulk update: replace full grid | 86,141.54 | 0.0135 | 0.0291 |
+| read performance: 2500 lenses | 3,834.23 | 0.2626 | 0.4184 |
+| update depth 100 lens chain | 304,414.08 | 0.0034 | 0.0039 |
+| read depth 100 lens chain (x100) | 10,652.39 | 0.0940 | 0.1093 |
+| circular reference cleanup (100 cycles) | 69,814.73 | 0.0147 | 0.0235 |
+| create and dispose 1000 units (atom/comp/effect) | 2,672.56 | 0.3783 | 0.6629 |
+| 10K entity state tree management | 420,816.09 | 0.0026 | 0.0033 |
+| [Batch] form reset (20 fields) | 224,981.34 | 0.0046 | 0.0064 |
+| [Manual] form reset (20 fields) | 408,746.23 | 0.0086 | 0.0193 |
+| heavy component lifecycle (mount → update → unmount) | 104,270.46 | 0.0099 | 0.0182 |
+| [Vanilla] filter 1000 items on query change | 102,590.03 | 0.0121 | 0.0250 |
+| [Atom] filter 1000 items (Fresh Computed each time) | 11,113.97 | 0.0966 | 0.1418 |
+| [Atom] filter 1000 items (Cached/Subscription overhead) | 8,028.66 | 0.1270 | 0.2194 |
+| [Vanilla] add items → apply coupon → total | 3,839,533.48 | 0.0003 | 0.0004 |
+| [Atom] add items → apply coupon → total | 1,330,896.59 | 0.0008 | 0.0011 |
+| [Vanilla] update source → recalc all KPIs | 7,821,076.82 | 0.0001 | 0.0002 |
+| [Atom] update source → reactive KPI pipeline | 1,598,183.61 | 0.0006 | 0.0009 |
+| [Vanilla] function call (computed baseline) (x100) | 109,290.26 | 0.0094 | 0.0161 |
+| [Vanilla] object allocation (baseline) (x100) | 111,088.49 | 0.0095 | 0.0210 |
+| [Atom] creation + first .value read (x100) | 76,658.02 | 0.0150 | 0.0575 |
+| [Atom] eager computed creation + first eval (x100) | 37,124.78 | 0.0300 | 0.1104 |
+| [Atom] lazy computed creation + first eval (x100) | 35,284.77 | 0.0381 | 0.3098 |
+| [Atom] effect creation + first run + dispose (x100) | 27,893.11 | 0.0473 | 0.2820 |
+| [Vanilla] variable write + read (x100) | 114,418.97 | 0.0088 | 0.0147 |
+| [Atom] computed read only — warm cache hit (x100) | 110,559.55 | 0.0091 | 0.0153 |
+| [Atom] atom read only — warm cache (x100) | 108,459.42 | 0.0093 | 0.0155 |
+| [Atom] atom write + computed propagation (x100) | 38,464.92 | 0.0264 | 0.0408 |
+| [Warm] reuse computed — cache hit (source unchanged) (x100) | 110,585.92 | 0.0091 | 0.0152 |
+| [Warm] reuse computed — cache miss (source changed) (x100) | 50,027.08 | 0.0203 | 0.0297 |
+| [Warm] effect repeated trigger (x100) | 316,954.13 | 0.0032 | 0.0033 |

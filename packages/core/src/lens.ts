@@ -19,7 +19,6 @@
  * by blacklisting sensitive keys like `__proto__`.
  */
 
-import { type Equal, mergeValues, shallowEqual } from '@but212/atom-effect-utils';
 import { BRAND, BrandFlags, FLAGS, IS_DEV, LOG_PREFIX } from '@/internal/constants';
 import { debug } from '@/internal/debug';
 import {
@@ -112,6 +111,59 @@ export type Paths<T, D extends unknown[] = []> =
                         : `${K}`;
                   }[keyof T & (string | number)]
               : never;
+
+type Equal<X, Y> =
+  (<T>() => T extends X ? 1 : 2) extends <T>() => T extends Y ? 1 : 2 ? true : false;
+
+/**
+ * Performs a shallow equality comparison between two values using `Object.is`.
+ */
+export function shallowEqual(a: unknown, b: unknown): boolean {
+  if (Object.is(a, b)) return true;
+
+  if (typeof a !== 'object' || a === null || typeof b !== 'object' || b === null) {
+    return false;
+  }
+
+  const objA = a as Record<string, unknown>;
+  const objB = b as Record<string, unknown>;
+  const keysA = Object.keys(objA);
+
+  let keysBCount = 0;
+  for (const key in objB) {
+    if (Object.hasOwn(objB, key) && ++keysBCount > keysA.length) {
+      return false;
+    }
+  }
+  if (keysBCount !== keysA.length) {
+    return false;
+  }
+
+  for (const key of keysA) {
+    if (!Object.hasOwn(objB, key) || !Object.is(objA[key], objB[key])) {
+      return false;
+    }
+  }
+  return true;
+}
+
+function mergeValues<R>(
+  sources: readonly WritableAtom<unknown>[],
+  read: (source: WritableAtom<unknown>) => unknown
+): R {
+  const mergedResult = {} as R;
+
+  for (let i = 0; i < sources.length; i++) {
+    const value = read(sources[i] as WritableAtom<unknown>);
+    if (value != null && typeof value === 'object') {
+      Object.assign(mergedResult as object, value);
+    } else if (value != null) {
+      (mergedResult as Record<string, unknown>)[i] = value;
+    }
+  }
+
+  return mergedResult;
+}
 
 /**
  * Logic: Path Resolution
@@ -624,10 +676,8 @@ export function mergeLenses<L extends WritableAtom<unknown>[]>(
     BrandFlags.Atom | BrandFlags.Writable | BrandFlags.Merged,
     'merged-lens',
     {
-      read: () =>
-        mergeValues<WritableAtom<unknown>, MergedDependencyValue<L>>(flatLenses, (l) => l.value),
-      peek: () =>
-        mergeValues<WritableAtom<unknown>, MergedDependencyValue<L>>(flatLenses, (l) => l.peek()),
+      read: () => mergeValues<MergedDependencyValue<L>>(flatLenses, (l) => l.value),
+      peek: () => mergeValues<MergedDependencyValue<L>>(flatLenses, (l) => l.peek()),
       write: (newValue: MergedDependencyValue<L>) => {
         if (newValue == null || typeof newValue !== 'object') {
           throw new TypeError('Merged lens write requires an object value.');

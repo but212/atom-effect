@@ -6,7 +6,6 @@
  * Consolidates all base, reactive, API, internal, error, debug, and scheduler types.
  */
 
-import type { Merge } from '@but212/atom-effect-utils';
 import type { AsyncState, BRAND } from '@/internal/constants';
 import type { SlotBuffer } from '@/internal/slot-buffer';
 
@@ -307,6 +306,16 @@ export interface EffectOptions {
  * @internal
  */
 export type UnboxDependency<D> = D extends Dependency<infer V> ? V : never;
+
+type Prettify<T> = { [K in keyof T]: T[K] } & {};
+
+type UnionToIntersection<U> = (U extends unknown ? (k: U) => void : never) extends (
+  k: infer I
+) => void
+  ? I
+  : never;
+
+type Merge<U> = Prettify<UnionToIntersection<U>>;
 
 /**
  * Aggregates and merges the value types from an array of dependencies into a single object type.

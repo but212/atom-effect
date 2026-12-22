@@ -12,8 +12,7 @@
  * while maintaining memory safety via automated lifecycle cleanup.
  */
 
-import { type EffectObject, effect, isPromise, untracked } from '@but212/atom-effect';
-import { shallowEqual } from '@but212/atom-effect-utils';
+import { type EffectObject, effect, isPromise, shallowEqual, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
 import { debug } from '@/debug';
 import { cleanupDescendants, cleanupTree, onCleanup } from '@/registry';
