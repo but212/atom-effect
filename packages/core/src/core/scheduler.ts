@@ -19,11 +19,12 @@ import {
   LOG_PREFIX,
   SCHEDULER_CONFIG,
   SCHEDULER_STATE,
+  UNINITIALIZED_EPOCH,
 } from '@/constants';
 import type { JobBuffer, SchedulerJob } from '@/types';
 import { nextSmi, SchedulerError } from '@/utils';
 
-import { resetTrackingContext } from './base';
+import { trackingContext } from './base';
 
 /**
  * Role: Central orchestrator for the reactive task lifecycle.
@@ -51,6 +52,14 @@ class ReactiveScheduler {
   #processingJobs: (SchedulerJob | undefined)[] | null = null;
   #processingIndex = -1;
   #isDraining = false;
+  #rollbackFrames: Array<{
+    atoms: Map<object, () => void>;
+    derived: Map<object, () => void>;
+    preVersions: Map<object, number>;
+    syncs: Array<(preVersions: ReadonlyMap<object, number>) => void>;
+  } | null> = [];
+  #postRollbackCallbacks: Array<() => void> = [];
+  #jobBufferCheckpoints: number[] = [];
 
   // Standard Getters/Setters for SchedulerState compliance
   get epoch() {
@@ -194,7 +203,7 @@ class ReactiveScheduler {
         if (this.#activeJobBuffer.size === 0) return;
         this.flushQueues();
       } catch (microtaskError) {
-        resetTrackingContext();
+        trackingContext.current = null;
         throw microtaskError;
       } finally {
         this.#state &= ~SCHEDULER_STATE.PROCESSING;
@@ -213,13 +222,13 @@ class ReactiveScheduler {
    */
   #dropJobs(jobs: Iterable<SchedulerJob>): void {
     for (const job of jobs) {
-      job._nextEpoch = undefined;
+      job._nextEpoch = UNINITIALIZED_EPOCH;
       if (typeof job !== 'function') job._onDrop?.();
     }
   }
 
   #requeue(job: SchedulerJob): void {
-    job._nextEpoch = undefined;
+    job._nextEpoch = UNINITIALIZED_EPOCH;
     this.schedule(job);
   }
 
@@ -388,19 +397,160 @@ class ReactiveScheduler {
     }
   }
 
-  startBatch(): void {
-    this.#batchDepth++;
+  /** @internal - Returns true if a rollback action is already recorded for the current batch frame. */
+  hasRollback(target: object): boolean {
+    const idx = this.#rollbackFrames.length - 1;
+    if (idx < 0) return false;
+    const frame = this.#rollbackFrames[idx];
+    return (
+      frame !== null &&
+      frame !== undefined &&
+      (frame.atoms.has(target) || frame.derived.has(target))
+    );
   }
 
-  endBatch(): void {
+  /** @internal - Records a rollback action for the current batch frame if not already recorded. */
+  recordRollback(
+    target: object,
+    restore: () => void,
+    isDerived = false,
+    preVersion?: number,
+    onPostRestore?: (preVersions: ReadonlyMap<object, number>) => void
+  ): void {
+    const idx = this.#rollbackFrames.length - 1;
+    if (idx < 0) return;
+    let frame = this.#rollbackFrames[idx];
+    if (!frame) {
+      frame = { atoms: new Map(), derived: new Map(), preVersions: new Map(), syncs: [] };
+      this.#rollbackFrames[idx] = frame;
+    }
+    const bucket = isDerived ? frame.derived : frame.atoms;
+    if (!frame.atoms.has(target) && !frame.derived.has(target)) {
+      bucket.set(target, restore);
+      if (preVersion !== undefined) {
+        frame.preVersions.set(target, preVersion);
+      }
+      if (onPostRestore) {
+        frame.syncs.push(onPostRestore);
+      }
+    }
+  }
+
+  /** @internal - Schedules a notification callback to run after batch rollback completes and job checkpoints truncate. */
+  schedulePostRollback(callback: () => void): void {
+    this.#postRollbackCallbacks.push(callback);
+  }
+
+  startBatch(): void {
+    this.#batchDepth++;
+    this.#rollbackFrames.push(null);
+    this.#jobBufferCheckpoints.push(this.#activeJobBuffer.size);
+  }
+
+  endBatch(shouldRollback = false): void {
     if (this.#batchDepth === 0) {
       if (IS_DEV) console.warn(ERROR_MESSAGES.SCHEDULER_END_BATCH_WITHOUT_START);
       return;
     }
 
-    if (--this.#batchDepth === 0 && (this.#state & SCHEDULER_STATE.FLUSHING_SYNC) === 0) {
-      this.flushSync();
+    const frame = this.#rollbackFrames.pop();
+    const jobCheckpoint = this.#jobBufferCheckpoints.pop();
+    let restoreError: unknown;
+    let hasRestoreError = false;
+    const runRestores = (bucket: Map<object, () => void>): void => {
+      const restores = Array.from(bucket.values());
+      for (let i = restores.length - 1; i >= 0; i--) {
+        try {
+          restores[i]?.();
+        } catch (err) {
+          if (!hasRestoreError) {
+            restoreError = err;
+            hasRestoreError = true;
+          }
+        }
+      }
+    };
+
+    try {
+      if (frame) {
+        if (shouldRollback) {
+          // Restore value-bearing atoms before derived/computed dependency rebuilds.
+          runRestores(frame.atoms);
+          runRestores(frame.derived);
+          if (frame.syncs.length > 0 && frame.preVersions.size > 0) {
+            for (let i = 0; i < frame.syncs.length; i++) {
+              frame.syncs[i]?.(frame.preVersions);
+            }
+          }
+        } else if (this.#rollbackFrames.length > 0) {
+          const parentIdx = this.#rollbackFrames.length - 1;
+          let parent = this.#rollbackFrames[parentIdx];
+          if (!parent) {
+            parent = { atoms: new Map(), derived: new Map(), preVersions: new Map(), syncs: [] };
+            this.#rollbackFrames[parentIdx] = parent;
+          }
+          for (const [target, restore] of frame.atoms) {
+            if (!parent.atoms.has(target) && !parent.derived.has(target)) {
+              parent.atoms.set(target, restore);
+              const preVersion = frame.preVersions.get(target);
+              if (preVersion !== undefined) parent.preVersions.set(target, preVersion);
+            }
+          }
+          for (const [target, restore] of frame.derived) {
+            if (!parent.atoms.has(target) && !parent.derived.has(target)) {
+              parent.derived.set(target, restore);
+              const preVersion = frame.preVersions.get(target);
+              if (preVersion !== undefined) parent.preVersions.set(target, preVersion);
+            }
+          }
+          for (let i = 0; i < frame.syncs.length; i++) {
+            const sync = frame.syncs[i];
+            if (sync) parent.syncs.push(sync);
+          }
+        }
+      }
+    } finally {
+      if (
+        shouldRollback &&
+        jobCheckpoint !== undefined &&
+        jobCheckpoint < this.#activeJobBuffer.size
+      ) {
+        const items = this.#activeJobBuffer.items;
+        for (let i = jobCheckpoint; i < this.#activeJobBuffer.size; i++) {
+          const job = items[i];
+          if (job !== undefined) {
+            job._nextEpoch = UNINITIALIZED_EPOCH;
+            items[i] = undefined;
+          }
+        }
+        this.#activeJobBuffer.size = jobCheckpoint;
+      }
+
+      if (--this.#batchDepth === 0) {
+        if (this.#postRollbackCallbacks.length > 0) {
+          const callbacks = this.#postRollbackCallbacks;
+          this.#postRollbackCallbacks = [];
+          for (let i = 0; i < callbacks.length; i++) {
+            try {
+              callbacks[i]?.();
+            } catch (err) {
+              if (!hasRestoreError) {
+                restoreError = err;
+                hasRestoreError = true;
+              }
+            }
+          }
+        }
+
+        if (shouldRollback) {
+          if (this.#activeJobBuffer.size > 0) this.#armFlush();
+        } else if ((this.#state & SCHEDULER_STATE.FLUSHING_SYNC) === 0) {
+          this.flushSync();
+        }
+      }
     }
+
+    if (hasRestoreError) throw restoreError;
   }
 }
 
@@ -440,10 +590,22 @@ export function batch<T>(callback: () => T): T {
   }
 
   scheduler.startBatch();
+  let failed = false;
   try {
     return callback();
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    scheduler.endBatch();
+    if (failed) {
+      try {
+        scheduler.endBatch(true);
+      } catch (restoreError) {
+        console.error(`${LOG_PREFIX} Rollback failed:`, restoreError);
+      }
+    } else {
+      scheduler.endBatch(false);
+    }
   }
 }
 

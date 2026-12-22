@@ -913,7 +913,7 @@ describe('Effect', () => {
       expect(effectInstance.executionCount).toBe(4);
     });
 
-    it('disposes effect and throws if global scheduler flush execution count limit is exceeded', async () => {
+    it('throws if global scheduler flush execution count limit is exceeded', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       vi.spyOn(globalScheduler, 'incrementFlushExecutionCount').mockImplementation(() => {
         throw new Error('Global flush limit exceeded');

@@ -133,11 +133,10 @@
             <h2 class="info-title">Error Awareness</h2>
             <div class="info-content">
               <p style="margin-bottom: 20px">
-                When Stage 2 fails, Stage 3 detects it instantly via the
-                <code>hasError</code> property. The error state flows through
-                the recovery chain, allowing downstream consumers to enter
-                "Blocked" or "Error" states gracefully without manual
-                <code>try-catch</code> everywhere.
+                When Stage 2 fails, its own <code>lastError</code> records the
+                failure while <code>errorFallback</code> isolates downstream
+                stages so Stage 3 receives the fallback value with
+                <code>lastError === null</code> instead of throwing everywhere.
               </p>
             </div>
           </div>
@@ -167,7 +166,7 @@
     </div>
 
     <script>
-      const { atom, computed, effect, untracked, AsyncState } = AtomEffect;
+      const { atom, computed, effect, AsyncState } = AtomEffect;
 
       const delay = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -188,7 +187,7 @@
           await delay(800);
           return mockUser;
         },
-        { defaultValue: null },
+        { pendingValue: null, errorFallback: null },
       );
 
       const repos = computed(
@@ -199,7 +198,7 @@
           if (shouldFail.value) throw new Error("API RATE LIMIT EXCEEDED");
           return mockRepos;
         },
-        { defaultValue: null },
+        { pendingValue: null, errorFallback: null },
       );
 
       const stats = computed(
@@ -213,7 +212,7 @@
           );
           return { totalStars, repoCount: repoList.length };
         },
-        { defaultValue: null },
+        { pendingValue: null, errorFallback: null },
       );
 
       const stages = [
@@ -244,7 +243,6 @@
         effect(() => {
           const state = c.state;
           const error = c.lastError;
-          const hasError = c.hasError;
 
           let value = null;
           try {
@@ -269,20 +267,10 @@
               outputEl.innerHTML = '<span class="spinner"></span>FETCHING...';
               break;
             case AsyncState.RESOLVED:
-              if (hasError && !error) {
-                cardEl.classList.add("rejected");
-                badgeEl.className = "stage-badge rejected";
-                badgeEl.textContent = "BLOCKED";
-                outputEl.classList.add("error");
-                outputEl.textContent = "⛔ UPSTREAM FAILURE";
-              } else {
-                cardEl.classList.add("resolved");
-                badgeEl.className = "stage-badge resolved";
-                badgeEl.textContent = "DONE";
-                outputEl.textContent = untracked(() =>
-                  format(value).toUpperCase(),
-                );
-              }
+              cardEl.classList.add("resolved");
+              badgeEl.className = "stage-badge resolved";
+              badgeEl.textContent = "DONE";
+              outputEl.textContent = format(value).toUpperCase();
               break;
             case AsyncState.REJECTED:
               cardEl.classList.add("rejected");

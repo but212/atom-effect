@@ -68,7 +68,7 @@ batch(() => {
 
 ## Async Computeds
 
-`computed` supports `async` functions with `defaultValue` as a synchronous fallback while pending:
+`computed` supports `async` functions with `pendingValue` as a synchronous fallback while pending and `errorFallback` for errors:
 
 ```typescript
 import { atom, computed, effect } from '@but212/atom-effect';
@@ -82,11 +82,11 @@ const userProfile = computed(
     if (!res.ok) throw new Error('Fetch failed');
     return res.json();
   },
-  { defaultValue: { loading: true } }
+  { pendingValue: { loading: true }, errorFallback: { loading: false, name: 'Unknown' } }
 );
 
 effect(() => {
-  if (userProfile.hasError) {
+  if (userProfile.lastError) {
     console.error(userProfile.lastError);
     return;
   }
@@ -136,18 +136,16 @@ const state = atom({ counter: new Counter(0, 'items') });
 atomLens(state, 'counter.label').value = 'records';
 ```
 
-### `mergeAtoms` & `mergeLenses`
+### `mergeLenses`
 
-- `mergeAtoms(...nodes)`: Read-only flattened computed over object-based atoms/computeds.
 - `mergeLenses(...lenses)`: Unified writable lens updated in one `batch`.
 
 ```typescript
-import { atom, atomLens, mergeAtoms, mergeLenses } from '@but212/atom-effect';
+import { atom, atomLens, mergeLenses } from '@but212/atom-effect';
 
 const user = atom({ profile: { name: 'Alice' } });
 const settings = atom({ config: { theme: 'dark' } });
 
-const readonlyView = mergeAtoms(user, settings);
 const combined = mergeLenses(atomLens(user, 'profile'), atomLens(settings, 'config'));
 combined.value = { name: 'Bob', theme: 'light' };
 ```

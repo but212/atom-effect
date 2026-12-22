@@ -6,14 +6,15 @@ import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { scheduler } from '@/core/scheduler';
 import {
+  AsyncState,
   AtomError,
   aeNextTick,
   atom,
+  batch,
   ComputedError,
   computed,
   effect,
   isComputed,
-  mergeAtoms,
 } from '@/index';
 import type { ReactiveRecord } from '@/types';
 
@@ -129,7 +130,7 @@ describe('Computed', () => {
         });
 
         expect(computedInstance.state).toBe('idle');
-        expect(computedInstance.isValid).toBe(true);
+        expect(computedInstance.lastError).toBeNull();
 
         computedInstance.subscribe(() => {});
 
@@ -287,7 +288,7 @@ describe('Computed', () => {
           if (shouldFail.value) throw new Error('boom');
           return 7;
         },
-        { defaultValue: -1 }
+        { errorFallback: -1 }
       );
 
       const node = computedInstance as unknown as ReactiveRecord;
@@ -330,7 +331,7 @@ describe('Computed', () => {
       computedInstance.dispose();
       source.value = 2;
 
-      expect(computedInstance.peek()).toBe(42);
+      expect(computedInstance.peek()).toBeUndefined();
       expect(computation).toHaveBeenCalledTimes(1);
     });
   });
@@ -393,18 +394,41 @@ describe('Computed', () => {
       computedInstance.invalidate();
 
       expect(computedInstance.isDisposed).toBe(true);
-      expect(() => computedInstance.value).toThrow(ComputedError);
+      expect(computedInstance.value).toBeUndefined();
+    });
+
+    it('rolls back FORCE_COMPUTE when invalidate() runs inside a throwing batch', () => {
+      const source = atom(1);
+      let runs = 0;
+      const c = computed(() => {
+        runs++;
+        return source.value * 10;
+      });
+
+      expect(c.value).toBe(10);
+      expect(runs).toBe(1);
+
+      expect(() => {
+        batch(() => {
+          c.invalidate();
+          throw new Error('rollback');
+        });
+      }).toThrow('rollback');
+
+      expect((c as unknown as { isDirty: boolean }).isDirty).toBe(false);
+      expect(c.value).toBe(10);
+      expect(runs).toBe(1);
     });
   });
 
-  describe('hasError', () => {
+  describe('lastError', () => {
     it('should prevent dependency leakage through meta-state access', () => {
       const dependency = atom(0);
       const child = computed(() => dependency.value);
-      const parent = computed(() => child.hasError);
+      const parent = computed(() => child.lastError !== null);
 
       const spy = vi.fn();
-      const tracker = computed(() => parent.hasError);
+      const tracker = computed(() => parent.lastError !== null);
       tracker.subscribe(spy);
       tracker.value;
 
@@ -428,7 +452,6 @@ describe('Computed', () => {
       );
 
       expect(() => computedInstance.value).toThrow(ComputedError);
-      expect(computedInstance.hasError).toBe(true);
       expect(computedInstance.lastError?.message).toContain('computation_failed');
       expect(consoleError).toHaveBeenCalled();
     });
@@ -493,20 +516,15 @@ describe('Computed', () => {
       disposed.dispose();
 
       const reader = computed(() => {
-        void disposed.isRejected;
         void disposed.state;
-        void disposed.hasError;
-        void disposed.errors;
         void disposed.lastError;
-        void disposed.isPending;
-        void disposed.isResolved;
         return 'ok';
       });
       expect(reader.value).toBe('ok');
       expect(disposed.subscriberCount()).toBe(0);
       reader.dispose();
 
-      const self: ReturnType<typeof computed<boolean>> = computed(() => self.hasError);
+      const self: ReturnType<typeof computed<boolean>> = computed(() => self.lastError !== null);
       expect(self.value).toBe(false);
       expect(self.subscriberCount()).toBe(0);
     });
@@ -590,7 +608,8 @@ describe('Computed', () => {
       parentShouldFail = true;
       parent.invalidate();
       expect(() => parent.value).toThrow(ReferenceError);
-      expect(parent.errors.some((error) => error.message.includes('child_failure'))).toBe(true);
+      expect(child.lastError?.message).toContain('child_failure');
+      expect(parent.lastError).toBeNull();
     });
 
     it('should surface error state when lazy:false computation throws', () => {
@@ -602,7 +621,6 @@ describe('Computed', () => {
         { lazy: false }
       );
 
-      expect(computedInstance.hasError).toBe(true);
       expect(computedInstance.lastError).not.toBeNull();
       expect(computedInstance.lastError?.message).toContain('eager_failure');
     });
@@ -618,29 +636,28 @@ describe('Computed', () => {
       });
 
       expect(() => computedInstance.value).toThrow();
-      expect(computedInstance.hasError).toBe(true);
+      expect(computedInstance.lastError).not.toBeNull();
 
       shouldFail = false;
       computedInstance.invalidate();
 
       const value = computedInstance.value;
       expect(value).toBe(0);
-      expect(computedInstance.hasError).toBe(false);
       expect(computedInstance.lastError).toBeNull();
-      expect(computedInstance.isRejected).toBe(false);
+      expect(computedInstance.state).toBe('resolved');
 
       shouldFail = true;
       computedInstance.invalidate();
       expect(() => computedInstance.value).toThrow();
-      expect(computedInstance.isRejected).toBe(true);
+      expect(computedInstance.state).toBe('rejected');
       expect(computedInstance.lastError).not.toBeNull();
 
       computedInstance.dispose();
-      expect(computedInstance.isRejected).toBe(false);
+      expect(computedInstance.state).toBe('idle');
       expect(computedInstance.lastError).toBeNull();
     });
 
-    it('should aggregate errors from upstream computed dependencies', () => {
+    it('should clear lastError when downstream catches upstream computed error', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       const failing = computed(() => {
         throw new Error('upstream_error');
@@ -653,38 +670,128 @@ describe('Computed', () => {
         }
       });
 
-      downstream.value;
-
-      const errs = downstream.errors;
-      expect(errs.length).toBeGreaterThan(0);
-      expect(errs.some((e) => e.message.includes('upstream_error'))).toBe(true);
+      expect(downstream.value).toBe('fallback');
+      expect(downstream.lastError).toBeNull();
+      expect(failing.lastError).not.toBeNull();
     });
 
-    it('tracks upstream errors only while the failing computed is a dependency', () => {
+    it('keeps upstream fallback errors isolated from downstream lastError', () => {
       const useUpstream = atom(false);
       const upstream = computed(
         () => {
           throw new Error('upstream failure');
         },
-        { defaultValue: 1, onError: () => {} }
+        { errorFallback: 1, onError: () => {} }
       );
       const downstream = computed(() => (useUpstream.value ? upstream.value : 0));
 
       expect(downstream.value).toBe(0);
-      expect(downstream.hasError).toBe(false);
+      expect(downstream.lastError).toBeNull();
 
       useUpstream.value = true;
       expect(downstream.value).toBe(1);
-      expect(downstream.hasError).toBe(true);
-      expect(downstream.errors).toEqual([upstream.lastError]);
+      expect(upstream.lastError).not.toBeNull();
+      expect(downstream.lastError).toBeNull();
 
       useUpstream.value = false;
       expect(downstream.value).toBe(0);
-      expect(downstream.hasError).toBe(false);
-      expect(downstream.errors).toHaveLength(0);
+      expect(downstream.lastError).toBeNull();
     });
 
-    it('swallows upstream computation error via defaultValue without throwing and recovers', () => {
+    it('separates pendingValue, errorFallback, and cyclePolicy orthogonally', () => {
+      vi.spyOn(console, 'error').mockImplementation(() => {});
+      const pendingOnly = computed(() => new Promise<number>(() => {}), { pendingValue: -1 });
+      expect(pendingOnly.value).toBe(-1);
+
+      const pendingDoesNotSwallowError = computed(
+        () => {
+          throw new Error('boom');
+        },
+        { pendingValue: -1 }
+      );
+      expect(() => pendingDoesNotSwallowError.value).toThrow(ComputedError);
+
+      const errorFallbackOnly = computed(() => new Promise<number>(() => {}), {
+        errorFallback: -2,
+      });
+      expect(() => errorFallbackOnly.value).toThrow(ComputedError);
+
+      const selfCycleThrow: ReturnType<typeof computed<number>> = computed(
+        () => selfCycleThrow.value + 1,
+        { errorFallback: 0 }
+      );
+      expect(() => selfCycleThrow.value).toThrow(/circular dependency/i);
+
+      const selfCycleFallback: ReturnType<typeof computed<number>> = computed(
+        () => selfCycleFallback.value + 1,
+        { errorFallback: 0, cyclePolicy: 'fallback' }
+      );
+      expect(selfCycleFallback.value).toBe(0);
+
+      // @ts-expect-error cyclePolicy: 'fallback' requires errorFallback
+      computed(() => 1, { cyclePolicy: 'fallback' });
+    });
+
+    it('preserves FORCE_COMPUTE when invalidate() is called during RECOMPUTING', () => {
+      let ext = 0;
+      let runs = 0;
+      const c: ReturnType<typeof computed<number>> = computed(() => {
+        runs++;
+        const snapshot = ext;
+        if (runs === 1) {
+          ext = 1;
+          c.invalidate();
+        }
+        return snapshot;
+      });
+
+      expect(c.value).toBe(0);
+      expect(runs).toBe(1);
+      expect(c.value).toBe(1);
+      expect(runs).toBe(2);
+    });
+
+    it('restores dependency subscriptions when a throwing batch rolls back', () => {
+      const source = atom(0);
+      const lazyComp = computed(() => source.value * 10);
+      expect(source.subscriberCount()).toBe(0);
+
+      expect(() => {
+        batch(() => {
+          source.value = 1;
+          expect(lazyComp.value).toBe(10);
+          expect(source.subscriberCount()).toBe(1);
+          throw new Error('rollback-idle');
+        });
+      }).toThrow('rollback-idle');
+
+      expect(source.subscriberCount()).toBe(0);
+      expect(lazyComp.state).toBe('idle');
+
+      const flag = atom(false);
+      const a = atom(1);
+      const b = atom(2);
+      const branch = computed(() => (flag.value ? b.value : a.value));
+      expect(branch.value).toBe(1);
+      expect(a.subscriberCount()).toBe(1);
+      expect(b.subscriberCount()).toBe(0);
+
+      expect(() => {
+        batch(() => {
+          flag.value = true;
+          expect(branch.value).toBe(2);
+          expect(a.subscriberCount()).toBe(0);
+          expect(b.subscriberCount()).toBe(1);
+          throw new Error('rollback-branch');
+        });
+      }).toThrow('rollback-branch');
+
+      expect(a.subscriberCount()).toBe(1);
+      expect(b.subscriberCount()).toBe(0);
+      expect(branch.value).toBe(1);
+    });
+
+    it('swallows upstream computation error via errorFallback without throwing and recovers', () => {
       const trigger = atom(0);
       const upstream = computed(() => {
         if (trigger.value > 0) {
@@ -693,39 +800,37 @@ describe('Computed', () => {
         return 10;
       });
 
-      const downstream = computed(() => upstream.value + 1, { defaultValue: -1 });
+      const downstream = computed(() => upstream.value + 1, { errorFallback: -1 });
 
       expect(downstream.value).toBe(11);
-      expect(downstream.hasError).toBe(false);
+      expect(downstream.lastError).toBeNull();
 
       trigger.value = 1;
       expect(downstream.value).toBe(-1);
-      expect(downstream.hasError).toBe(true);
+      expect(downstream.lastError).not.toBeNull();
 
       trigger.value = 0;
       expect(downstream.value).toBe(11);
-      expect(downstream.hasError).toBe(false);
+      expect(downstream.lastError).toBeNull();
     });
   });
 
   describe('asynchronous flows', () => {
     it('manages pending state, default value, and single-microtask resolution', async () => {
       const request = deferred<string>();
-      const computedInstance = computed(() => request.promise, { defaultValue: 'loading' });
+      const computedInstance = computed(() => request.promise, { pendingValue: 'loading' });
 
       expect(computedInstance.value).toBe('loading');
       expect(computedInstance.state).toBe('pending');
-      expect(computedInstance.isPending).toBe(true);
 
       request.resolve('resolved');
       await Promise.resolve();
 
       expect(computedInstance.state).toBe('resolved');
-      expect(computedInstance.isResolved).toBe(true);
       expect(computedInstance.value).toBe('resolved');
     });
 
-    it('should throw if accessed during pending state without default value', () => {
+    it('should throw if accessed during pending state without pendingValue', () => {
       const request = deferred<number>();
       const pendingComputed = computed(() => request.promise);
       expect(() => pendingComputed.value).toThrow(ComputedError);
@@ -733,17 +838,17 @@ describe('Computed', () => {
 
     it('should safely dispose while async computation is pending', async () => {
       const request = deferred<string>();
-      const computedInstance = computed(() => request.promise, { defaultValue: 'loading' });
+      const computedInstance = computed(() => request.promise, { pendingValue: 'loading' });
 
       expect(computedInstance.value).toBe('loading');
-      expect(computedInstance.isPending).toBe(true);
+      expect(computedInstance.state).toBe('pending');
 
       computedInstance.dispose();
       request.resolve('done');
       await flushPromiseHandlers();
 
       expect(computedInstance.isDisposed).toBe(true);
-      expect(computedInstance.isResolved).toBe(false);
+      expect(computedInstance.state).toBe('idle');
     });
 
     it('should call onError and set REJECTED state on async rejection', async () => {
@@ -751,7 +856,8 @@ describe('Computed', () => {
       const onErrorSpy = vi.fn();
       const request = deferred<string>();
       const computedInstance = computed(() => request.promise, {
-        defaultValue: 'loading',
+        pendingValue: 'loading',
+        errorFallback: 'loading',
         onError: onErrorSpy,
       });
 
@@ -762,8 +868,8 @@ describe('Computed', () => {
       request.reject(new Error('async_failure'));
       await flushPromiseHandlers();
 
-      expect(computedInstance.isRejected).toBe(true);
-      expect(node.hasError).toBe(true);
+      expect(computedInstance.state).toBe('rejected');
+      expect(computedInstance.lastError).not.toBeNull();
       expect(node.version).toBeGreaterThan(initialVersion);
       expect(onErrorSpy).toHaveBeenCalled();
     });
@@ -790,7 +896,7 @@ describe('Computed', () => {
       // Late rejection from cycle 1
       firstRequest.reject(new Error('Stale failure'));
       await aeNextTick();
-      expect(c.hasError).toBe(false);
+      expect(c.lastError).toBeNull();
 
       // Trigger computation for source=2
       expect(() => c.value).toThrow(ComputedError);
@@ -840,7 +946,9 @@ describe('Computed', () => {
         return source.value;
       });
 
-      expect(computedInstance.value).toBe(1);
+      expect(computedInstance.value).toBeUndefined();
+      expect(computedInstance.isDisposed).toBe(true);
+      expect(computedInstance.state).toBe(AsyncState.IDLE);
       expect(source.subscriberCount()).toBe(0);
     });
 
@@ -871,7 +979,7 @@ describe('Computed', () => {
           return 'fallback';
         }
       });
-      expect(reader.value).toBe('fallback');
+      expect(reader.value).toBeUndefined();
       expect(disposedComputed.subscriberCount()).toBe(0);
       reader.dispose();
     });
@@ -893,73 +1001,57 @@ describe('Computed', () => {
       expect(computedC.value).toBe(12);
 
       computedC.dispose();
-      expect(() => computedC.value).toThrow(ComputedError);
+      expect(computedC.value).toBeUndefined();
       expect(computedC.subscriberCount()).toBe(0);
       unsubscribeCallback();
     });
   });
 
-  describe('mergeAtoms()', () => {
-    it('should merge multiple atoms into an intersected object', () => {
-      const firstAtom = atom({ id: 1, name: 'Atom A' });
-      const secondAtom = atom({ version: '1.0.0', tags: ['core'] });
-      const merged = mergeAtoms(firstAtom, secondAtom);
+  describe('Async oldValue notification', () => {
+    it('passes the previous resolved value as oldValue when an async computed resolves again', async () => {
+      const source = atom(1);
+      const asyncComputed = computed(async () => source.value * 10);
+      const calls: Array<[number | undefined, number | undefined]> = [];
 
-      expect(merged.value).toEqual({
-        id: 1,
-        name: 'Atom A',
-        version: '1.0.0',
-        tags: ['core'],
+      asyncComputed.subscribe((next, prev) => {
+        calls.push([next, prev]);
       });
+
+      expect(() => asyncComputed.value).toThrow();
+      await flushPromiseHandlers();
+      expect(asyncComputed.value).toBe(10);
+
+      calls.length = 0;
+      source.value = 2;
+      expect(() => asyncComputed.value).toThrow();
+      await flushPromiseHandlers();
+      expect(asyncComputed.value).toBe(20);
+      expect(calls).toContainEqual([20, 10]);
     });
 
-    it('should respect merge priority (last atom wins on key collision)', () => {
-      const firstAtom = atom({ x: 1, y: 1 });
-      const secondAtom = atom({ y: 2, z: 3 });
-      const merged = mergeAtoms(firstAtom, secondAtom);
-
-      expect(merged.value).toEqual({ x: 1, y: 2, z: 3 });
-    });
-
-    it('should reactively update when any source atom changes', async () => {
-      const firstAtom = atom({ x: 1 });
-      const secondAtom = atom({ y: 1 });
-      const merged = mergeAtoms(firstAtom, secondAtom);
-
-      const spy = vi.fn();
-      effect(() => {
-        spy(merged.value);
+    it('clears lastError when an async computed enters PENDING on retry', async () => {
+      let attempt = 0;
+      const trigger = atom(0);
+      const asyncComputed = computed(async () => {
+        trigger.value;
+        attempt++;
+        if (attempt === 1) throw new Error('first failure');
+        return 'ok';
       });
-      spy.mockClear();
 
-      firstAtom.value = { x: 10 };
-      await aeNextTick();
-      expect(spy).toHaveBeenCalledWith({ x: 10, y: 1 });
+      expect(() => asyncComputed.value).toThrow();
+      await flushPromiseHandlers();
+      expect(asyncComputed.state).toBe(AsyncState.REJECTED);
+      expect(asyncComputed.lastError?.message).toContain('first failure');
 
-      secondAtom.value = { y: 20 };
-      await aeNextTick();
-      expect(spy).toHaveBeenCalledWith({ x: 10, y: 20 });
-    });
+      trigger.value = 1;
+      expect(() => asyncComputed.value).toThrow();
+      expect(asyncComputed.state).toBe(AsyncState.PENDING);
+      expect(asyncComputed.lastError).toBeNull();
 
-    it('should support mixed source types (Atoms and Computed)', async () => {
-      const base = atom(100);
-      const computedA = computed(() => ({ value: base.value }));
-      const atomB = atom({ active: true });
-      const merged = mergeAtoms(computedA, atomB);
-
-      expect(merged.value).toEqual({ value: 100, active: true });
-
-      base.value = 200;
-      await aeNextTick();
-      expect(merged.value).toEqual({ value: 200, active: true });
-    });
-
-    it('mergeAtoms should handle or reject atoms with primitive values', () => {
-      const firstAtom = atom(42);
-      const secondAtom = atom('hello');
-      const merged = mergeAtoms(firstAtom, secondAtom);
-
-      expect(merged.value).toEqual({ '0': 42, '1': 'hello' });
+      await flushPromiseHandlers();
+      expect(asyncComputed.value).toBe('ok');
+      expect(asyncComputed.lastError).toBeNull();
     });
   });
 });

@@ -87,11 +87,11 @@
 <span class="code-keyword">const</span> data = <span class="code-function">computed</span>(<span class="code-keyword">async</span> () => {
   <span class="code-keyword">if</span> (!query.value) <span class="code-keyword">return</span> [];
   <span class="code-keyword">return await</span> <span class="code-function">api</span>(query.value);
-}, { defaultValue: [] });
+}, { pendingValue: [], errorFallback: [] });
 
 <span class="code-comment">// 3. REACTIVE SYNC</span>
 <span class="code-function">effect</span>(() => {
-  <span class="code-keyword">if</span> (data.isPending) <span class="code-function">load</span>();
+  <span class="code-keyword">if</span> (data.state === AsyncState.PENDING) <span class="code-function">load</span>();
   <span class="code-keyword">else</span> <span class="code-function">render</span>(data.value);
 });</pre>
         </div>
@@ -125,7 +125,7 @@
     </main>
 
     <script>
-      const { atom, computed, effect, untracked, AsyncState } = AtomEffect;
+      const { atom, computed, effect, AsyncState } = AtomEffect;
 
       // State
       const searchCount = atom(0);
@@ -150,7 +150,8 @@
           return data.items || [];
         },
         {
-          defaultValue: [],
+          pendingValue: [],
+          errorFallback: [],
           onError: (error) => console.error("Search failed:", error),
         },
       );
@@ -160,7 +161,6 @@
 
       const statusMessage = computed(() => {
         const state = searchResults.state;
-        const query = debouncedQuery.value;
 
         switch (state) {
           case AsyncState.IDLE:
@@ -234,7 +234,7 @@
           return;
         }
 
-        if (searchResults.hasError) {
+        if (searchResults.lastError) {
           const message = document.createElement("div");
           message.className = "error-message";
           message.textContent = `SYSTEM FAILURE: ${searchResults.lastError?.message || "UNKNOWN"}`;
@@ -308,7 +308,7 @@
       });
 
       effect(() => {
-        if (searchResults.isResolved) {
+        if (searchResults.state === AsyncState.RESOLVED) {
           const now = new Date();
           elements.lastUpdate.textContent = now.toLocaleTimeString([], {
             hour12: false,

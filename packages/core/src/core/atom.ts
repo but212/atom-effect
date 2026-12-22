@@ -38,9 +38,8 @@ interface AtomRecord<T>
     Omit<ReactiveRecord<T>, 'value'>,
     SchedulerJobObject,
     SubscribableNode<T> {
-  _nextEpoch: number | undefined;
+  _nextEpoch: number;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
-  readonly [BRAND]: number;
   _value: T;
   _pendingPreviousValue: T | typeof UNSET;
   _isEqual: (a: T, b: T) => boolean;
@@ -57,17 +56,21 @@ function scheduleAtomNotification<T>(node: AtomRecord<T>, oldValue: T): void {
 
   if (!slots || slots.size === 0) return;
 
+  const wasScheduled = (node.flags & SCHED) !== 0;
+  if (!wasScheduled) {
+    node._pendingPreviousValue = oldValue;
+    node.flags |= SCHED;
+  }
+
   // Computed/Derived nodes must become dirty on every write, not only the first
   // of a pending notification, so pull reads observe the latest source value even
   // while ordinary notifications remain batched.
   if ((node.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
     nodeNotifySubscribers(node, undefined, undefined, true);
+    if ((node.flags & FLAGS.DISPOSED) !== 0) return;
   }
 
-  if ((node.flags & SCHED) !== 0) return;
-
-  node._pendingPreviousValue = oldValue;
-  node.flags |= SCHED;
+  if (wasScheduled) return;
 
   if ((node.flags & FLAGS.ATOM_SYNC) !== 0 && !scheduler.isBatching) {
     if (!slots.isLocked) flushAtomNotifications(node);
@@ -107,22 +110,9 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
   }
 }
 
-function disposeAtom<T>(node: AtomRecord<T>): void {
-  const DISP = FLAGS.DISPOSED;
-  if ((node.flags & DISP) !== 0) return;
-
-  node.flags |= DISP;
-  node._subscriberSlots?.clear();
-
-  node._value = undefined as T;
-  node._pendingPreviousValue = UNSET;
-  node._isEqual = Object.is;
-}
-
 const atomPrototype = {
   isComputed: false,
-  isRejected: false,
-  hasError: false,
+  [BRAND]: BrandFlags.Atom | BrandFlags.Writable,
 
   get isDisposed(): boolean {
     return ((this as unknown as AtomRecord<unknown>).flags & FLAGS.DISPOSED) !== 0;
@@ -146,6 +136,27 @@ const atomPrototype = {
     if (node._isEqual(node._value, newValue)) return;
 
     const oldValue = node._value;
+    if (scheduler.isBatching) {
+      const wasScheduled = (node.flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED) !== 0;
+      const prevPending = node._pendingPreviousValue;
+      scheduler.recordRollback(
+        node,
+        () => {
+          if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+          node._value = oldValue;
+          // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
+          node.version = nextSmi(node.version);
+          if (wasScheduled) {
+            node.flags |= FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+            node._pendingPreviousValue = prevPending;
+          } else {
+            clearScheduledNotification(node);
+          }
+        },
+        false,
+        node.version
+      );
+    }
     node._value = newValue;
     node.version = nextSmi(node.version);
 
@@ -163,7 +174,15 @@ const atomPrototype = {
     clearScheduledNotification(this);
   },
   dispose(this: AtomRecord<unknown>): void {
-    disposeAtom(this);
+    if ((this.flags & FLAGS.DISPOSED) !== 0) return;
+
+    this.flags = FLAGS.DISPOSED;
+    this._subscriberSlots?.clear();
+    this._subscriberSlots = null;
+
+    this._value = undefined;
+    this._pendingPreviousValue = UNSET;
+    this._isEqual = Object.is;
   },
 };
 
@@ -186,10 +205,9 @@ export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom
   node.flags = options?.sync ? FLAGS.ATOM_SYNC : 0;
   node.version = 0;
   node._lastSeenEpoch = UNINITIALIZED_EPOCH;
-  node._nextEpoch = undefined;
+  node._nextEpoch = UNINITIALIZED_EPOCH;
   (node as { id: DependencyId }).id = generateId();
   node._subscriberSlots = null;
-  (node as { [BRAND]: number })[BRAND] = BrandFlags.Atom | BrandFlags.Writable;
   node._value = initialValue;
   node._pendingPreviousValue = UNSET;
   node._isEqual = options?.equal ?? Object.is;

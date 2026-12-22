@@ -65,7 +65,6 @@ export interface ReactiveRecord<T = unknown> extends Dependency<T> {
   _lastSeenEpoch: number;
   _error?: Error | null;
   readonly isComputed: boolean;
-  readonly hasError: boolean;
 }
 
 /**
@@ -74,8 +73,6 @@ export interface ReactiveRecord<T = unknown> extends Dependency<T> {
 export interface ReadonlyAtom<T = unknown> extends Dependency<T>, Disposable {
   /** True if the node has been permanently disposed. */
   readonly isDisposed: boolean;
-  /** True if the most recent computation was rejected (async or sync). Always false for non-computed atoms. */
-  readonly isRejected: boolean;
   /** Returns the count of active listeners for diagnostic purposes. */
   subscriberCount(): number;
 }
@@ -94,20 +91,8 @@ export interface WritableAtom<T = unknown> extends ReadonlyAtom<T> {
 export interface ComputedAtom<T = unknown> extends ReadonlyAtom<T> {
   /** The current status in the asynchronous lifecycle. */
   readonly state: AsyncStateType;
-  /** Indicates if the most recent computation resulted in an error. */
-  readonly hasError: boolean;
-  /** The specific Error object if `hasError` is true. */
+  /** The specific Error object if the most recent computation failed, otherwise `null`. */
   readonly lastError: Error | null;
-
-  /** True while an asynchronous formula is executing. */
-  readonly isPending: boolean;
-  /** True if the node has resolved to a valid value at least once. */
-  readonly isResolved: boolean;
-  /** True if the current value is safe to read (resolved and error-free). */
-  readonly isValid: boolean;
-
-  /** The complete list of errors caught during the last evaluation batch. */
-  readonly errors: readonly Error[];
 
   /**
    * Manually marks the node as stale, forcing it to re-evaluate on next access
@@ -263,13 +248,27 @@ export interface AtomOptions<T = unknown> {
 /**
  * Configuration for derived reactive values (Computed).
  */
-export interface ComputedOptions<T = unknown> {
+export type ComputedOptions<T = unknown> = {
   name?: string;
   equal?: (a: T, b: T) => boolean;
-  defaultValue?: T;
+  /** Value returned while an asynchronous computation is pending. */
+  pendingValue?: T;
   lazy?: boolean;
   onError?: (error: Error) => void;
-}
+} & (
+  | {
+      /** Value returned when computation throws or rejects (sync or async). */
+      errorFallback?: T;
+      /** Policy when a circular dependency is detected. Defaults to `'throw'`. */
+      cyclePolicy?: 'throw';
+    }
+  | {
+      /** Value returned when computation throws, rejects, or hits a circular dependency. */
+      errorFallback: T;
+      /** Policy when a circular dependency is detected. Defaults to `'throw'`. */
+      cyclePolicy: 'fallback';
+    }
+);
 
 /**
  * A callback function to perform cleanup before the next effect run or upon disposal.

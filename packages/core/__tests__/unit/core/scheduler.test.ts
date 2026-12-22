@@ -1,8 +1,9 @@
+import { flushPromiseHandlers } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { SCHEDULER_STATE } from '@/constants';
 import { trackingContext } from '@/core/base';
 import { aeNextTick, batch, runInFlushScope, scheduler } from '@/core/scheduler';
-import { atom, computed, effect, SCHEDULER_CONFIG, SchedulerError } from '@/index';
+import { atom, atomLens, computed, effect, SCHEDULER_CONFIG, SchedulerError } from '@/index';
 
 describe('Scheduler Engine', () => {
   const setupOverflowLoop = (maxIterations = 10) => {
@@ -104,19 +105,447 @@ describe('Scheduler Engine', () => {
       expect(computedInstance.value).toBe(11);
     });
 
-    it('recovers from errors while preserving pending changes', () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      const someAtom = atom(0);
+    describe('batch rollback', () => {
+      it('rolls back atom writes and recovers batching state when callback throws', () => {
+        vi.spyOn(console, 'error').mockImplementation(() => {});
+        const someAtom = atom(0);
 
-      expect(() => {
+        expect(() => {
+          batch(() => {
+            someAtom.value = 42;
+            throw new Error('batch-fail');
+          });
+        }).toThrow('batch-fail');
+
+        expect(someAtom.value).toBe(0);
+        expect(scheduler.isBatching).toBe(false);
+      });
+
+      it('rolls back committed inner batch writes when outer batch throws without leaking notifications', () => {
+        const someAtom = atom(0);
+        const seen: (number | undefined)[] = [];
+        someAtom.subscribe((v) => seen.push(v));
+
+        expect(() => {
+          batch(() => {
+            batch(() => {
+              someAtom.value = 1;
+            });
+            throw new Error('outer-fail');
+          });
+        }).toThrow('outer-fail');
+
+        expect(someAtom.value).toBe(0);
+        const unrelated = atom(0);
+        unrelated.subscribe(() => {});
         batch(() => {
-          someAtom.value = 42;
-          throw new Error('batch-fail');
+          unrelated.value = 1;
         });
-      }).toThrow('batch-fail');
+        expect(seen).toEqual([]);
+      });
 
-      expect(someAtom.value).toBe(42);
-      expect(scheduler.isBatching).toBe(false);
+      it('preserves outer batch pending notification when inner batch rolls back the same atom', () => {
+        const someAtom = atom(0);
+        const seen: (number | undefined)[] = [];
+        someAtom.subscribe((v) => seen.push(v));
+
+        batch(() => {
+          someAtom.value = 1;
+          try {
+            batch(() => {
+              someAtom.value = 2;
+              throw new Error('inner-fail');
+            });
+          } catch {
+            // handled inside outer batch
+          }
+        });
+
+        expect(someAtom.value).toBe(1);
+        expect(seen).toEqual([1]);
+      });
+
+      it('clears downstream computed DIRTY flag on batch rollback so effects do not spuriously re-run', () => {
+        const someAtom = atom(0);
+        const derived = computed(() => ({ v: someAtom.value }));
+        const runs: number[] = [];
+        effect(() => {
+          runs.push(derived.value.v);
+        });
+        expect(runs).toEqual([0]);
+
+        expect(() => {
+          batch(() => {
+            someAtom.value = 1;
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(someAtom.value).toBe(0);
+        expect((derived as unknown as { isDirty: boolean }).isDirty).toBe(false);
+
+        const other = atom(0);
+        other.subscribe(() => {});
+        batch(() => {
+          other.value = 1;
+        });
+        expect(runs).toEqual([0]);
+      });
+
+      it('restores downstream computed clean state on batch rollback if it was recomputed before throwing', () => {
+        const someAtom = atom(0);
+        const derived = computed(() => ({ v: someAtom.value }));
+        expect(derived.value).toEqual({ v: 0 });
+
+        expect(() => {
+          batch(() => {
+            someAtom.value = 1;
+            expect(derived.value).toEqual({ v: 1 });
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(someAtom.value).toBe(0);
+        expect((derived as unknown as { isDirty: boolean }).isDirty).toBe(false);
+        expect(derived.value).toEqual({ v: 0 });
+      });
+
+      it('restores downstream computed state and dependency versions on batch rollback after recompute', async () => {
+        const someAtom = atom(0);
+        const derived = computed(() => {
+          if (someAtom.value === 1) throw new Error('bad');
+          return { v: someAtom.value };
+        });
+        const runs: number[] = [];
+        effect(() => {
+          runs.push(derived.value.v);
+        });
+        expect(runs).toEqual([0]);
+        expect(derived.state).toBe('resolved');
+        expect(derived.lastError).toBeNull();
+
+        expect(() => {
+          batch(() => {
+            someAtom.value = 1;
+            expect(() => derived.value).toThrow('bad');
+            expect(derived.state).toBe('rejected');
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        await flushPromiseHandlers();
+
+        expect(someAtom.value).toBe(0);
+        expect(derived.state).toBe('resolved');
+        expect(derived.lastError).toBeNull();
+        expect(derived.value).toEqual({ v: 0 });
+        expect(runs).toEqual([0]);
+
+        someAtom.value = 2;
+        expect(derived.value).toEqual({ v: 2 });
+      });
+
+      it('does not spuriously re-run effects when a recomputed computed rolls back', async () => {
+        const someAtom = atom(0);
+        const derived = computed(() => ({ v: someAtom.value }));
+        const spy = vi.fn();
+        effect(() => {
+          spy(derived.value.v);
+        });
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenLastCalledWith(0);
+        spy.mockClear();
+
+        expect(() => {
+          batch(() => {
+            someAtom.value = 1;
+            expect(derived.value).toEqual({ v: 1 });
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        await flushPromiseHandlers();
+
+        expect(someAtom.value).toBe(0);
+        expect(derived.value).toEqual({ v: 0 });
+        expect(spy).not.toHaveBeenCalled();
+
+        someAtom.value = 1;
+        await flushPromiseHandlers();
+
+        expect(derived.value).toEqual({ v: 1 });
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenLastCalledWith(1);
+      });
+
+      it('re-marks computed DIRTY on batch rollback when conditional dependencies changed', () => {
+        const flag = atom(false);
+        const a = atom(1);
+        const b = atom(2);
+        const derived = computed(() => (flag.value ? b.value : a.value));
+        expect(derived.value).toBe(1);
+
+        expect(() => {
+          batch(() => {
+            flag.value = true;
+            expect(derived.value).toBe(2);
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(flag.value).toBe(false);
+        expect(derived.value).toBe(1);
+
+        a.value = 10;
+        expect(derived.value).toBe(10);
+      });
+
+      it('cancels an async session started inside a throwing batch and restores resolved state', async () => {
+        const source = atom(0);
+        let resolveSecond: ((value: number) => void) | undefined;
+        const derived = computed(
+          async () => {
+            const v = source.value;
+            if (v === 0) return 0;
+            return new Promise<number>((resolve) => {
+              resolveSecond = resolve;
+            });
+          },
+          { pendingValue: -1 }
+        );
+
+        expect(derived.value).toBe(-1);
+        await flushPromiseHandlers();
+        expect(derived.state).toBe('resolved');
+        expect(derived.value).toBe(0);
+
+        expect(() => {
+          batch(() => {
+            source.value = 1;
+            expect(derived.value).toBe(-1);
+            expect(derived.state).toBe('pending');
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(source.value).toBe(0);
+        expect(derived.state).toBe('resolved');
+        expect(derived.value).toBe(0);
+
+        resolveSecond?.(999);
+        await flushPromiseHandlers();
+
+        expect(derived.state).toBe('resolved');
+        expect(derived.value).toBe(0);
+      });
+
+      it('cancels an async session started while already pending inside a throwing batch', async () => {
+        const source = atom(0);
+        const resolvers: Array<{ value: number; resolve: (v: number) => void }> = [];
+        const derived = computed(
+          async () => {
+            const v = source.value;
+            return new Promise<number>((resolve) => {
+              resolvers.push({ value: v, resolve });
+            });
+          },
+          { pendingValue: -1 }
+        );
+
+        expect(derived.value).toBe(-1);
+        expect(derived.state).toBe('pending');
+        expect(resolvers).toHaveLength(1);
+        expect(resolvers[0]?.value).toBe(0);
+
+        expect(() => {
+          batch(() => {
+            source.value = 1;
+            expect(derived.value).toBe(-1);
+            expect(derived.state).toBe('pending');
+            expect(resolvers).toHaveLength(2);
+            expect(resolvers[1]?.value).toBe(1);
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(source.value).toBe(0);
+        expect(derived.state).toBe('pending');
+
+        resolvers[1]?.resolve(999);
+        resolvers[0]?.resolve(111);
+        await flushPromiseHandlers();
+
+        expect(derived.state).toBe('pending');
+        expect(derived.value).toBe(-1);
+        expect(resolvers).toHaveLength(3);
+        expect(resolvers[2]?.value).toBe(0);
+
+        resolvers[2]?.resolve(42);
+        await flushPromiseHandlers();
+
+        expect(derived.state).toBe('resolved');
+        expect(derived.value).toBe(42);
+      });
+
+      it('restores atom values before re-subscribing detached atomLens during batch rollback', () => {
+        const makeObj = (bad: boolean) => ({
+          get label(): string {
+            if (bad) throw new Error('invalid state');
+            return 'hello';
+          },
+        });
+        const root = atom(makeObj(false));
+        const labelLens = atomLens(root, 'label');
+        const flag = atom(true);
+        const derived = computed(() => (flag.value ? labelLens.value : 'off'));
+        expect(derived.value).toBe('hello');
+
+        expect(() => {
+          batch(() => {
+            root.value = makeObj(true);
+            flag.value = false;
+            expect(derived.value).toBe('off');
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(scheduler.isBatching).toBe(false);
+        expect(root.value.label).toBe('hello');
+        expect(derived.value).toBe('hello');
+      });
+
+      it('keeps version monotonic on rollback so effects created inside a throwing batch do not hit version ABA', async () => {
+        const source = atom(0);
+        const seen: number[] = [];
+        expect(() => {
+          batch(() => {
+            source.value = 1;
+            effect(() => {
+              seen.push(source.value);
+            });
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(source.value).toBe(0);
+        source.value = 2;
+        await aeNextTick();
+        expect(seen).toEqual([1, 2]);
+      });
+
+      it('notifies subscribers after rolling back an already-pending async computed', async () => {
+        const source = atom(0);
+        const resolvers: Array<{ resolve: (v: number) => void }> = [];
+        const derived = computed(
+          () => {
+            void source.value;
+            return new Promise<number>((resolve) => {
+              resolvers.push({ resolve });
+            });
+          },
+          { pendingValue: -1 }
+        );
+        const sub = vi.fn();
+        derived.subscribe(sub);
+        expect(derived.value).toBe(-1);
+        sub.mockClear();
+
+        expect(() => {
+          batch(() => {
+            source.value = 1;
+            void derived.value;
+            sub.mockClear();
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(sub).toHaveBeenCalledTimes(1);
+        expect(derived.value).toBe(-1);
+        expect(resolvers).toHaveLength(3);
+        resolvers[2]?.resolve(42);
+        await flushPromiseHandlers();
+        expect(derived.state).toBe('resolved');
+        expect(derived.value).toBe(42);
+      });
+
+      it('preserves clean state and referential identity on conditional-branch rollback when deps are alive', () => {
+        const flag = atom(false);
+        const derived = computed(() => ({ v: flag.value ? 2 : 1 }));
+        const first = derived.value;
+
+        expect(() => {
+          batch(() => {
+            flag.value = true;
+            void derived.value;
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect((derived as unknown as { isDirty: boolean }).isDirty).toBe(false);
+        expect(derived.value).toBe(first);
+      });
+
+      it('arms a flush after a throwing batch so subsequent writes to the same atom still notify', async () => {
+        const someAtom = atom(1);
+        const spy = vi.fn();
+        someAtom.subscribe(spy);
+
+        expect(() => {
+          batch(() => {
+            someAtom.value = 2;
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        someAtom.value = 3;
+        await flushPromiseHandlers();
+
+        expect(spy).toHaveBeenCalledTimes(1);
+        expect(spy).toHaveBeenCalledWith(3, 1);
+      });
+
+      it('rolls back an already-dirty computed read inside a throwing batch to prevent version ABA staleness', () => {
+        const source = atom(0);
+        const derived = computed(() => source.value * 10);
+
+        expect(() => {
+          batch(() => {
+            source.value = 1;
+            expect(derived.value).toBe(10);
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(source.value).toBe(0);
+        expect(derived.peek()).toBeUndefined();
+        expect(derived.state).toBe('idle');
+
+        source.value = 99;
+        expect(derived.value).toBe(990);
+      });
+
+      it('rolls back a pre-invalidated computed read inside a throwing batch', () => {
+        const source = atom(2);
+        const derived = computed(() => source.value * 10);
+        expect(derived.value).toBe(20);
+
+        derived.invalidate();
+
+        expect(() => {
+          batch(() => {
+            source.value = 3;
+            expect(derived.value).toBe(30);
+            throw new Error('rollback');
+          });
+        }).toThrow('rollback');
+
+        expect(source.value).toBe(2);
+        expect(derived.peek()).toBe(20);
+        expect((derived as unknown as { isDirty: boolean }).isDirty).toBe(true);
+
+        source.value = 9;
+        expect(derived.value).toBe(90);
+      });
     });
 
     it('prevents stack overflow through flat execution loops', () => {
@@ -537,6 +966,155 @@ describe('Scheduler Engine', () => {
           expect(scheduler.isBatching).toBe(true);
           scheduler.endBatch();
           expect(scheduler.isBatching).toBe(false);
+        });
+
+        it('removes jobs enqueued during a throwing batch so no spurious flush runs', async () => {
+          await aeNextTick();
+          expect(scheduler.queueSize).toBe(0);
+
+          const a = atom(0);
+          const b = atom(0);
+          const seen: number[] = [];
+          a.subscribe((v) => seen.push(v ?? -1));
+          b.subscribe((v) => seen.push(v ?? -1));
+
+          expect(() => {
+            batch(() => {
+              a.value = 1;
+              b.value = 2;
+              expect(scheduler.queueSize).toBe(2);
+              throw new Error('rollback-queue');
+            });
+          }).toThrow('rollback-queue');
+
+          expect(scheduler.queueSize).toBe(0);
+          await aeNextTick();
+          expect(seen).toEqual([]);
+
+          a.value = 10;
+          await aeNextTick();
+          expect(seen).toEqual([10]);
+          a.dispose();
+          b.dispose();
+        });
+
+        it('syncs link versions on rollback so PENDING async computed accepts its in-flight result', async () => {
+          const source = atom(0);
+          let resolveFirst!: (v: number) => void;
+          let calls = 0;
+          const derived = computed(
+            () => {
+              void source.value;
+              calls++;
+              return new Promise<number>((r) => {
+                resolveFirst = r;
+              });
+            },
+            { pendingValue: -1 }
+          );
+
+          expect(derived.value).toBe(-1);
+          expect(calls).toBe(1);
+
+          expect(() => {
+            batch(() => {
+              source.value = 1;
+              throw new Error('rollback');
+            });
+          }).toThrow('rollback');
+
+          resolveFirst(42);
+          await flushPromiseHandlers();
+
+          expect(derived.state).toBe('resolved');
+          expect(derived.value).toBe(42);
+          expect(calls).toBe(1);
+
+          derived.dispose();
+          source.dispose();
+        });
+
+        it('defers post-rollback callbacks until outermost batch exit in nested batches', async () => {
+          const source = atom(0);
+          const resolvers: Array<(v: number) => void> = [];
+          const derived = computed(
+            () => {
+              void source.value;
+              return new Promise<number>((r) => {
+                resolvers.push(r);
+              });
+            },
+            { pendingValue: -1 }
+          );
+          const seen: number[] = [];
+          const fx = effect(() => {
+            seen.push(derived.value);
+          });
+          expect(seen).toEqual([-1]);
+
+          expect(() => {
+            batch(() => {
+              try {
+                batch(() => {
+                  source.value = 1;
+                  void derived.value;
+                  throw new Error('inner');
+                });
+              } catch {}
+              throw new Error('outer');
+            });
+          }).toThrow('outer');
+
+          await aeNextTick();
+          resolvers[0]?.(42);
+          resolvers[resolvers.length - 1]?.(99);
+          await flushPromiseHandlers();
+          await aeNextTick();
+
+          expect(derived.state).toBe('resolved');
+          expect(derived.value).toBe(99);
+          expect(seen).toContain(99);
+
+          fx.dispose();
+          derived.dispose();
+          source.dispose();
+        });
+
+        it('keeps DIRTY set when dependency re-subscription throws during rollback rebuild', () => {
+          const badState = atom(false);
+          const flag = atom(true);
+          const suffix = atom('!');
+          const other = computed(() => badState.value);
+          const root = atom({
+            get label() {
+              if (other.value) throw new Error('bad');
+              return 'ok';
+            },
+          });
+          const labelLens = atomLens(root, 'label');
+          const derived = computed(() => (flag.value ? labelLens.value + suffix.value : 'off'));
+          expect(derived.value).toBe('ok!');
+
+          expect(() => {
+            batch(() => {
+              badState.value = true;
+              expect(other.value).toBe(true);
+              flag.value = false;
+              expect(derived.value).toBe('off');
+              throw new Error('rollback');
+            });
+          }).toThrow('rollback');
+
+          suffix.value = '?';
+          expect(derived.value).toBe('ok?');
+
+          derived.dispose();
+          labelLens.dispose();
+          other.dispose();
+          root.dispose();
+          suffix.dispose();
+          flag.dispose();
+          badState.dispose();
         });
       });
     });

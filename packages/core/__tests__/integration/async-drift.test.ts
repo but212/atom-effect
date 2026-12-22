@@ -10,7 +10,7 @@ import { AsyncState, aeNextTick, atom, computed, type WritableAtom } from '@/ind
 
 function createControlledAsyncComputed(
   source: WritableAtom<number>,
-  defaultValue: number,
+  pendingValue: number,
   onError?: (error: unknown) => void
 ) {
   const requests: Array<ReturnType<typeof deferred<void>>> = [];
@@ -22,7 +22,9 @@ function createControlledAsyncComputed(
       await request.promise;
       return value;
     },
-    onError ? { defaultValue, onError } : { defaultValue }
+    onError
+      ? { pendingValue, errorFallback: pendingValue, onError }
+      : { pendingValue, errorFallback: pendingValue }
   );
   return { computedInstance, requests };
 }
@@ -104,7 +106,7 @@ describe('Async Drift Constraint & Recovery', () => {
     const { computedInstance, requests } = createControlledAsyncComputed(source, -1);
     let reentered = false;
     computedInstance.subscribe(() => {
-      if (!reentered && requests.length === 1 && computedInstance.isPending) {
+      if (!reentered && requests.length === 1 && computedInstance.state === AsyncState.PENDING) {
         reentered = true;
         source.value = 1;
         expect(computedInstance.value).toBe(-1);

@@ -87,13 +87,6 @@ export const AsyncState = Object.freeze({
 
 /**
  * @internal
- * Optimization: Shared empty error array to minimize Garbage Collector pressure.
- * Avoids allocating new empty arrays when nodes evaluate successfully.
- */
-export const EMPTY_ERROR_ARRAY: readonly Error[] = Object.freeze([]);
-
-/**
- * @internal
  * Role: Standardized prefix for console warnings and thrown exception messages.
  */
 export const LOG_PREFIX = '[atom-effect]';
@@ -162,6 +155,7 @@ export const FLAGS = {
   RECOMPUTING: 1 << 9,
   FORCE_COMPUTE: 1 << 11,
   CHECKING_DIRTY: 1 << 12,
+  CYCLE_POLICY_FALLBACK: 1 << 13,
 
   ASYNC_MASK: 3 << 16,
   IDLE: 0 << 16,
@@ -173,6 +167,7 @@ export const FLAGS = {
   ATOM_NOTIFICATION_SCHEDULED: 1 << 25,
 
   EFFECT_EXECUTING: 1 << 28,
+  EFFECT_SYNC: 1 << 29,
 } as const;
 
 /**
@@ -214,6 +209,7 @@ export const SCHEDULER_CONFIG = Object.freeze({
 /** @internal */
 export const ERROR_CODES = {
   AGGREGATE_EXECUTION_LIMIT: 'ERR_AGGREGATE_EXECUTION_LIMIT',
+  CIRCULAR_DEPENDENCY: 'ERR_CIRCULAR_DEPENDENCY',
 } as const;
 
 /**
@@ -226,7 +222,6 @@ export const ERROR_MESSAGES = {
   COMPUTED_COMPUTATION_FAILED: 'Computation execution failed',
   COMPUTED_ASYNC_COMPUTATION_FAILED: 'Async computation execution failed',
   COMPUTED_CIRCULAR_DEPENDENCY: 'Circular dependency detected',
-  COMPUTED_DISPOSED: 'Attempted to access disposed computed',
 
   ATOM_SUBSCRIBER_MUST_BE_FUNCTION: 'Subscriber must be a function or Subscriber object',
 

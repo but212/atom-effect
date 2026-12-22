@@ -18,7 +18,7 @@ import type {
   SubscribableNode,
   SubscriberTarget,
 } from '@/types';
-import { AtomError, SlotBuffer, wrapError } from '@/utils';
+import { AtomError, SlotBuffer } from '@/utils';
 
 /**
  * Role: Global singleton orchestrating the current reactive tracking state.
@@ -27,19 +27,11 @@ import { AtomError, SlotBuffer, wrapError } from '@/utils';
 export const trackingContext: { current: DependencySubscriber | null } = { current: null };
 
 /**
- * Clears the active tracking context after an uncaught scheduler failure.
+ * Returns true if the subscriber target is a pull/computed object listener.
  * @internal
  */
-export function resetTrackingContext(): void {
-  trackingContext.current = null;
-}
-
-/**
- * Marks a subscribable node as having at least one pull/computed downstream subscriber.
- * @internal
- */
-export function promoteComputedSubscriber(node: SubscribableNode<unknown>): void {
-  node.flags |= FLAGS.HAS_COMPUTED_SUB;
+export function isComputedSubscriber<T>(subscriber: SubscriberTarget<T>): boolean {
+  return typeof subscriber !== 'function' && Boolean(subscriber.isComputed);
 }
 
 /**
@@ -95,11 +87,7 @@ export function nodeSubscribe<T>(
 ): () => void {
   const isFunctionListener = typeof listener === 'function';
   if (!isFunctionListener && (listener == null || typeof listener.execute !== 'function')) {
-    throw wrapError(
-      new TypeError('Invalid subscriber'),
-      AtomError,
-      ERROR_MESSAGES.ATOM_SUBSCRIBER_MUST_BE_FUNCTION
-    );
+    throw new AtomError(ERROR_MESSAGES.ATOM_SUBSCRIBER_MUST_BE_FUNCTION);
   }
 
   if ((node.flags & FLAGS.DISPOSED) !== 0) {
@@ -114,7 +102,8 @@ export function nodeSubscribe<T>(
     return NOOP;
   }
 
-  if (!isFunctionListener && listener.isComputed) {
+  const isComputedListener = isComputedSubscriber(listener);
+  if (isComputedListener) {
     node.flags |= FLAGS.HAS_COMPUTED_SUB;
   }
 
@@ -124,6 +113,24 @@ export function nodeSubscribe<T>(
     if (!subscribed) return;
     subscribed = false;
     slots.remove(listener);
+    if (isComputedListener && (node.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
+      if (slots.size === 0) {
+        node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+        return;
+      }
+      let hasRemainingComputed = false;
+      const slotsLength = slots.length;
+      for (let i = 0; i < slotsLength; i++) {
+        const subscriber = slots.at(i);
+        if (subscriber && isComputedSubscriber(subscriber)) {
+          hasRemainingComputed = true;
+          break;
+        }
+      }
+      if (!hasRemainingComputed) {
+        node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+      }
+    }
   };
 }
 
@@ -176,7 +183,7 @@ export function nodeNotifySubscribers<T>(
         const subscriber = slots.at(i);
         if (!subscriber) continue;
 
-        const isComputedSub = typeof subscriber !== 'function' && subscriber.isComputed;
+        const isComputedSub = isComputedSubscriber(subscriber);
         if (isComputedSub) hasComputed = true;
 
         if (!computedOnly || isComputedSub) {

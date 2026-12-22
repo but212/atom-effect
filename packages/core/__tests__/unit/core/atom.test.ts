@@ -221,6 +221,40 @@ describe('Atom', () => {
       doubled.dispose();
       source.dispose();
     });
+    it('should preserve notifications and initial oldValue on re-entrant write from computed subscriber', async () => {
+      const syncAtom = atom(1, { sync: true });
+      const syncComputed = computed(() => syncAtom.value * 2);
+      expect(syncComputed.value).toBe(2);
+
+      const syncSpy = vi.fn();
+      syncComputed.subscribe(() => {
+        if (syncAtom.peek() === 2) syncAtom.value = 3;
+      });
+      syncAtom.subscribe(syncSpy);
+
+      syncAtom.value = 2;
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+      expect(syncSpy).toHaveBeenCalledWith(3, 1);
+
+      syncAtom.value = 4;
+      expect(syncSpy).toHaveBeenCalledTimes(2);
+      expect(syncSpy).toHaveBeenCalledWith(4, 3);
+
+      const asyncAtom = atom(1);
+      const asyncComputed = computed(() => asyncAtom.value * 2);
+      expect(asyncComputed.value).toBe(2);
+
+      const asyncSpy = vi.fn();
+      asyncComputed.subscribe(() => {
+        if (asyncAtom.peek() === 2) asyncAtom.value = 3;
+      });
+      asyncAtom.subscribe(asyncSpy);
+
+      asyncAtom.value = 2;
+      await aeNextTick();
+      expect(asyncSpy).toHaveBeenCalledTimes(1);
+      expect(asyncSpy).toHaveBeenCalledWith(3, 1);
+    });
   });
 
   describe('peek()', () => {
@@ -365,6 +399,21 @@ describe('Atom', () => {
       await aeNextTick();
       expect(computedInstance.value).toBeUndefined();
       expect(runs).toBe(1);
+    });
+
+    it('should not schedule a sync atom after re-entrant disposal during computed notification', () => {
+      const a = atom(1, { sync: true });
+      const c = computed(() => a.value * 2);
+      expect(c.value).toBe(2);
+      const unsub = c.subscribe(() => a.dispose());
+
+      const queueBefore = globalScheduler.queueSize;
+      a.value = 2;
+
+      expect(a.isDisposed).toBe(true);
+      expect(globalScheduler.queueSize).toBe(queueBefore);
+      unsub();
+      c.dispose();
     });
   });
 });

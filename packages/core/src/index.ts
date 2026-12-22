@@ -20,9 +20,9 @@ export {
 } from '@/constants';
 export { atom } from '@/core/atom';
 export { untracked } from '@/core/base';
-export { computed, mergeAtoms } from '@/core/computed';
+export { computed } from '@/core/computed';
 export { effect } from '@/core/effect';
-export { atomLens, lensFor, mergeLenses } from '@/core/lens';
+export { atomLens, mergeLenses } from '@/core/lens';
 export { aeNextTick, batch, scheduler as globalScheduler } from '@/core/scheduler';
 export type {
   AsyncStateType,

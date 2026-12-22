@@ -71,7 +71,7 @@ describe('BaseEngine (base.ts)', () => {
             await new Promise((resolve) => setTimeout(resolve, 10));
             return someAtom.value;
           },
-          { defaultValue: -1 }
+          { pendingValue: -1 }
         );
 
         computedInstance.value;
@@ -183,6 +183,22 @@ describe('BaseEngine (base.ts)', () => {
 
         source.value = 3;
         expect(derived?.value).toBe(6);
+      });
+
+      it('clears HAS_COMPUTED_SUB immediately when the last computed subscriber unsubscribes', () => {
+        const source = atom(1);
+        const computedSub1 = { isComputed: true, execute: () => {} };
+        const computedSub2 = { isComputed: true, execute: () => {} };
+
+        const unsub1 = source.subscribe(computedSub1);
+        const unsub2 = source.subscribe(computedSub2);
+        expect((source as unknown as { flags: number }).flags & 2).not.toBe(0);
+
+        unsub1();
+        expect((source as unknown as { flags: number }).flags & 2).not.toBe(0);
+
+        unsub2();
+        expect((source as unknown as { flags: number }).flags & 2).toBe(0);
       });
     });
   });

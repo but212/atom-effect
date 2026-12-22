@@ -8,7 +8,7 @@ import { aeNextTick, atom, computed, effect } from '@/index';
 
 describe('Core - Error Handling and Propagation', () => {
   describe('Sync Error Propagation & Recovery', () => {
-    it('aggregates multiple upstream errors, wraps as ComputedError, and clears completely upon recovery', () => {
+    it('reports upstream errors only on failing nodes when upstream provides errorFallback', () => {
       const cause1 = atom(true, { sync: true });
       const cause2 = atom(true, { sync: true });
 
@@ -17,75 +17,74 @@ describe('Core - Error Handling and Propagation', () => {
           if (cause1.value) throw new Error('X fail');
           return 1;
         },
-        { defaultValue: 0 }
+        { errorFallback: 0 }
       );
       const computedY = computed(
         () => {
           if (cause2.value) throw new Error('Y fail');
           return 2;
         },
-        { defaultValue: 0 }
+        { errorFallback: 0 }
       );
 
-      const computedZ = computed(() => computedX.value + computedY.value, { defaultValue: -1 });
+      const computedZ = computed(() => computedX.value + computedY.value, { errorFallback: -1 });
 
-      expect(computedZ.hasError).toBe(false);
-      expect(computedZ.errors).toEqual([]);
+      expect(computedZ.lastError).toBeNull();
 
       expect(computedX.value).toBe(0);
       expect(computedY.value).toBe(0);
+      expect(computedX.lastError).not.toBeNull();
+      expect(computedY.lastError).not.toBeNull();
 
       expect(computedZ.value).toBe(0); // 0 + 0
-      expect(computedZ.hasError).toBe(true);
-      expect(computedZ.errors.length).toBeGreaterThanOrEqual(2);
-      expect(computedZ.errors.some((error) => error.message.includes('X fail'))).toBe(true);
-      expect(computedZ.errors.some((error) => error.message.includes('Y fail'))).toBe(true);
-      expect(Object.isFrozen(computedZ.errors)).toBe(true);
+      expect(computedZ.lastError).toBeNull();
+      expect(computedX.lastError?.message).toContain('X fail');
+      expect(computedY.lastError?.message).toContain('Y fail');
 
       // Partial recovery: x clears, y still fails
       cause1.value = false;
       expect(computedZ.value).toBe(1); // 1 + 0
-      expect(computedZ.hasError).toBe(true);
-      expect(computedZ.errors.length).toBe(1);
+      expect(computedX.lastError).toBeNull();
+      expect(computedY.lastError).not.toBeNull();
 
       // Full recovery
       cause2.value = false;
       expect(computedZ.value).toBe(3); // 1 + 2
-      expect(computedZ.hasError).toBe(false);
       expect(computedZ.lastError).toBeNull();
-      expect(computedZ.errors).toEqual([]);
     });
 
-    it('propagates errors through diamond graph and clears cleanly upon shared root recovery', async () => {
+    it('keeps diamond node error states isolated and clears cleanly upon shared root recovery', async () => {
       const someAtom = atom(true);
       const computedB = computed(
         () => {
           if (someAtom.value) throw new Error('B fail');
           return 1;
         },
-        { defaultValue: 0 }
+        { errorFallback: 0 }
       );
       const computedC = computed(
         () => {
           if (someAtom.value) throw new Error('C fail');
           return 1;
         },
-        { defaultValue: 0 }
+        { errorFallback: 0 }
       );
-      const computedD = computed(() => computedB.value + computedC.value, { defaultValue: -1 });
+      const computedD = computed(() => computedB.value + computedC.value, { errorFallback: -1 });
 
       expect(computedB.value).toBe(0);
       expect(computedC.value).toBe(0);
 
       expect(computedD.value).toBe(0);
-      expect(computedD.hasError).toBe(true);
-      expect(computedD.errors.some((err) => err.message.includes('B fail'))).toBe(true);
-      expect(computedD.errors.some((err) => err.message.includes('C fail'))).toBe(true);
+      expect(computedD.lastError).toBeNull();
+      expect(computedB.lastError?.message).toContain('B fail');
+      expect(computedC.lastError?.message).toContain('C fail');
 
       someAtom.value = false;
       await aeNextTick();
       expect(computedD.value).toBe(2);
-      expect(computedD.hasError).toBe(false);
+      expect(computedB.lastError).toBeNull();
+      expect(computedC.lastError).toBeNull();
+      expect(computedD.lastError).toBeNull();
     });
   });
 
@@ -100,7 +99,7 @@ describe('Core - Error Handling and Propagation', () => {
           if (fail) throw new Error('API Fail');
           return { name: 'Test' };
         },
-        { defaultValue: null }
+        { pendingValue: null, errorFallback: null }
       );
 
       expect(user.state).toBe('idle');
@@ -111,8 +110,7 @@ describe('Core - Error Handling and Propagation', () => {
       await flushPromiseHandlers();
 
       expect(user.state).toBe('rejected');
-      expect(user.hasError).toBe(true);
-      expect(user.errors[0]?.message).toContain('API Fail');
+      expect(user.lastError?.message).toContain('API Fail');
 
       shouldFail.value = false;
       pendingRequest = deferred<void>();
@@ -123,8 +121,7 @@ describe('Core - Error Handling and Propagation', () => {
       await flushPromiseHandlers();
 
       expect(user.state).toBe('resolved');
-      expect(user.hasError).toBe(false);
-      expect(user.errors).toEqual([]);
+      expect(user.lastError).toBeNull();
       expect(user.value).toEqual({ name: 'Test' });
     });
   });

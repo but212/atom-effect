@@ -18,30 +18,28 @@ describe('Dependency Graph Safety', () => {
       expect(() => computed1.value).toThrow(/circular dependency/i);
     });
 
-    it('does not throw when a cyclic node has defaultValue — uses it as recursive base case', () => {
+    it('does not throw when a cyclic node has cyclePolicy fallback — uses errorFallback as recursive base case', () => {
       // c1 -> c2 -> c1: when c1 is RECOMPUTING and c2 tries to read c1,
-      // c1 returns its defaultValue instead of throwing.
+      // c1 returns its errorFallback instead of throwing.
       // This means the cycle resolves to a finite value rather than a stack overflow.
       const box = { c2: null as ReturnType<typeof computed<number>> | null };
       const useCycle = atom(true);
 
       const computed1 = computed(() => (useCycle.value ? (box.c2?.value ?? 0) + 1 : 7), {
-        defaultValue: 0,
+        errorFallback: 0,
+        cyclePolicy: 'fallback',
       });
       box.c2 = computed(() => computed1.value + 1);
 
-      // No throw — cycle terminates via defaultValue fallback in REJECTED state
+      // No throw — cycle terminates via errorFallback in REJECTED state
       expect(() => computed1.value).not.toThrow();
       expect(computed1.value).toBe(0);
-      expect(computed1.isRejected).toBe(true);
-      expect(computed1.isResolved).toBe(false);
-      expect(computed1.hasError).toBe(true);
-      expect(computed1.errors.some((error) => error.message.includes('Circular'))).toBe(true);
+      expect(computed1.state).toBe('rejected');
+      expect(computed1.lastError?.message).toContain('Circular');
 
       useCycle.value = false;
       expect(computed1.value).toBe(7);
-      expect(computed1.hasError).toBe(false);
-      expect(computed1.errors).toHaveLength(0);
+      expect(computed1.lastError).toBeNull();
     });
 
     it('handles deep dependency chains without stack overflow', async () => {

@@ -90,12 +90,13 @@ Encapsulate DOM structure, local state, and teardown via `.atomMount()`:
 ```javascript
 const UserCard = ($element, { userId }) => {
   const user = $.computed(async () => (await fetch(`/api/users/${userId}`)).json(), {
-    defaultValue: null,
+    pendingValue: null,
+    errorFallback: null,
   });
 
   $element.atomBind({
     html: $.computed(() => `<h2>${user.value?.name ?? ''}</h2>`),
-    class: { loading: user.isPending },
+    class: { loading: $.computed(() => user.state === 'pending') },
   });
 
   return () => console.log('Component unmounted');

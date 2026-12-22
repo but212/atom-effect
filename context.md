@@ -35,13 +35,13 @@ Async computeds operate as session-scoped state machines:
 
 - **Session locking**: Only the _most recent_ async trigger resolves the node; stale session results are discarded.
 - **Post-`await` reads**: Reads after the first `await` return current values without subscribing.
-- **Pending read**: `.value` throws `ComputedError` while pending unless `defaultValue` is set (which is returned instead).
+- **Pending read**: `.value` throws `ComputedError` while pending unless `pendingValue` is set (which is returned instead).
 - **Effect cleanup sessions**: Starting an effect execution invalidates earlier async cleanup sessions. A cleanup resolved by an older or disposed session cannot overwrite the current cleanup; it runs immediately and is discarded. Async rejections after disposal are ignored.
 
 ### 1.3 Scheduling & Batching
 
 - **Default**: Computed invalidation is synchronous; atom subscriber notifications and default effect executions defer to a microtask flush, coalescing multiple synchronous writes into one downstream pass.
-- **`batch(fn)`**: Groups updates into one notification cycle; supports nesting (outermost flushes last) and commits state even if `fn` throws.
+- **`batch(fn)`**: Groups updates into one notification cycle; supports nesting (outermost flushes last) and rolls back atom writes, computed state/dependencies, and derived lens state if `fn` throws (atoms restore before derived/computed dependency rebuilds, versions advance monotonically on rollback so effects created inside the batch do not hit version ABA, and effect creation itself is not rolled back).
 - **`sync: true`**: Option on `atom` and `effect` for synchronous delivery, bypassing microtask batching (inside `batch()`, `{ sync: true }` effects defer to `scheduler.schedule()` until the batch flushes).
 - **Execution budget**: Effects enforce `maxExecutionsPerFlush` (default 100) independently and dispose on overflow. The scheduler separately enforces its aggregate per-flush limit: overflow calls `scheduler.onOverflow(droppedCount, droppedJobs)` without disposing effects, giving dropped jobs one retry. If the retry also overflows, recovery stays disabled until a clean drain, and unretried dropped jobs invoke optional `_onDrop()` (atoms clear queued-notification state) so later writes schedule normally.
 - **Flush-session isolation**: Flush-session identity is tracked independently from the queue's deduplication epoch, so entering a synchronous effect scope cannot invalidate same-cycle scheduling.
@@ -50,9 +50,9 @@ Async computeds operate as session-scoped state machines:
 ### 1.4 Node Lifecycle & Disposal
 
 - **Identity**: Each node gets a process-local 31-bit SMI `DependencyId`. Masking and rollover mean lifetime uniqueness and monotonicity are not guaranteed after rollover.
-- **Disposal**: `.dispose()` severs graph references (subscriber slot buffers, dep maps) for immediate GC. Atoms release their stored value; computeds release executable computation, equality, default-value, and error-handler state while retaining the last cached value for `.peek()`. A computed disposed mid-execution ignores dependencies read later in that execution.
+- **Disposal**: `.dispose()` severs graph references (subscriber slot buffers, dep maps) for immediate GC. Atoms and computeds release their stored values (`undefined`); computeds also release computation, equality, `pendingValue`, `errorFallback`, and error-handler state. A computed disposed mid-execution ignores dependencies read later in that execution.
 - **Effect cleanup**: Previous cleanup runs before each re-run and on disposal. A synchronous cleanup returned after self-disposal runs immediately; post-disposal reads do not subscribe. Stale async cleanups run immediately without overwriting newer sessions. Disposal releases effect and error-handler callbacks after any active execution finishes.
-- **Post-disposal reads**: Atom `value` and `peek()` return `undefined`; writes are no-ops. Computed `.value` remains invalid; `.peek()` returns the last cached value without retaining computation state.
+- **Post-disposal reads**: Atom and computed `.value` and `.peek()` return `undefined`; atom writes are no-ops.
 
 ### 1.5 Error Handling Model
 
@@ -60,9 +60,9 @@ Direct exception model at execution boundaries:
 
 1. **Direct boundary throws**: Argument validation (`.subscribe()`, `scheduler.schedule()`, and `batch()` in `IS_DEV`) and budget/overflow checks (`validateEffectBudget()`, `scheduler.incrementFlushExecutionCount()`) throw `AtomError` / `EffectError` / `SchedulerError` (or `TypeError` in `batch()`) directly, while `Executable.execute()` is uniformly `void` across all nodes and scheduler jobs.
 2. **Asynchronous scheduler isolation**: Failed flush jobs are wrapped in `SchedulerError` and logged — never unhandled rejections.
-3. **`defaultValue` fallback**: Ordinary computation and circular-reference failures are caught internally, returning `defaultValue` and recording the error on `errors`/`hasError` until a later successful recomputation. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
+3. **`errorFallback` fallback**: Ordinary computation failures are caught internally, returning `errorFallback` (if set) and recording the error on `lastError` until a later successful recomputation. Circular-reference failures throw `ComputedError` unless `cyclePolicy: 'fallback'` is set. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
 
-- **Circularity**: `RECOMPUTING` flag detects self-referential derivation and throws `ComputedError`.
+- **Circularity**: `RECOMPUTING | CHECKING_DIRTY` flags detect self-referential derivation and throw `ComputedError`.
 - **`serializeError(error)`**: Serializes `Error` values and recursively copies object/array causes, replacing repeated object references with a circular-reference marker. Top-level non-`Error` inputs return unchanged; primitive causes are preserved.
 
 ### 1.6 Lenses & Structural Sharing
@@ -77,7 +77,7 @@ Direct exception model at execution boundaries:
 
 ### 1.7 State Composition
 
-- **Object nodes only**: Merging primitive-valued nodes via `mergeAtoms` / `mergeLenses` causes a type/runtime mismatch (static type `string`, runtime index-keyed object) — a type-only divergence, not a runtime safety guarantee.
+- **Object nodes only**: Merging primitive-valued lenses via `mergeLenses` causes a type/runtime mismatch (static type `string`, runtime index-keyed object) — a type-only divergence, not a runtime safety guarantee.
 - **Write propagation**: `merged.value = v` partitions updates by key ownership (last-object-wins per key, or source index for primitives) and writes only changed sources inside a single `batch`.
 - **Sub-path writes over a merged root**: A lens rooted at a merged lens reads normally and routes sub-path writes through the merged root's key-ownership write handler to the owning source.
 

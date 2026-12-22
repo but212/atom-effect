@@ -2,7 +2,7 @@
  * @module LensEngine
  *
  * Responsibility:
- * Provides unified two-way reactive lenses (`atomLens`, `mergeLenses`, `lensFor`),
+ * Provides unified two-way reactive lenses (`atomLens`, `mergeLenses`),
  * type-level path computation (`Paths`, `PathValue`), and immutable deep read/write
  * helpers with prototype pollution protection.
  *
@@ -22,9 +22,9 @@
 import { mergeValues, shallowEqual } from '@but212/atom-effect-utils';
 import { BRAND, BrandFlags, FLAGS, IS_DEV, LOG_PREFIX, UNINITIALIZED_EPOCH } from '@/constants';
 import {
+  isComputedSubscriber,
   nodeNotifySubscribers,
   nodeSubscribe,
-  promoteComputedSubscriber,
   trackingContext,
   untracked,
 } from '@/core/base';
@@ -48,7 +48,7 @@ import {
   type SlotBuffer,
   setDeepValueTrusted,
 } from '@/utils';
-import { batch } from './scheduler';
+import { batch, scheduler } from './scheduler';
 
 interface DerivedWritableStrategy<T> {
   read(): T;
@@ -130,8 +130,9 @@ function demoteUpstream<T>(node: DerivedWritableRecord<T>): void {
 }
 
 function promoteDerivedChild(target: unknown): void {
-  if (((target as SubscribableNode<unknown>).flags & FLAGS.DISPOSED) !== 0) return;
-  promoteComputedSubscriber(target as SubscribableNode<unknown>);
+  const node = target as SubscribableNode<unknown>;
+  if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+  node.flags |= FLAGS.HAS_COMPUTED_SUB;
   if ((getBrand(target) & (BrandFlags.Lens | BrandFlags.Merged)) !== 0) {
     const record = target as DerivedWritableRecord<unknown>;
     attachUpstream(record, true);
@@ -147,7 +148,26 @@ function demoteDerivedChild(target: unknown): void {
   }
 }
 
+function recordDerivedRollback<T>(node: DerivedWritableRecord<T>): void {
+  if (!scheduler.isBatching || scheduler.hasRollback(node)) return;
+  const prevValue = node._value;
+  const prevFlags = node.flags & (FLAGS.ASYNC_MASK | FLAGS.DIRTY);
+  scheduler.recordRollback(
+    node,
+    () => {
+      if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+      node._value = prevValue;
+      // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
+      node.version = nextSmi(node.version);
+      node.flags = (node.flags & ~(FLAGS.ASYNC_MASK | FLAGS.DIRTY)) | prevFlags;
+    },
+    true,
+    node.version
+  );
+}
+
 function evaluateDerived<T>(node: DerivedWritableRecord<T>): T {
+  recordDerivedRollback(node);
   const strategy = node._strategy;
   const nextValue = untracked(() => strategy.read());
   if ((node.flags & FLAGS.ASYNC_MASK) === FLAGS.IDLE || !strategy.equals(nextValue, node._value)) {
@@ -161,6 +181,8 @@ function evaluateDerived<T>(node: DerivedWritableRecord<T>): T {
 function markDerivedDirty<T>(node: DerivedWritableRecord<T>): void {
   const flags = node.flags;
   if ((flags & FLAGS.DISPOSED) !== 0) return;
+
+  recordDerivedRollback(node);
 
   // Push-only lenses with no downstream Computed/Effect pullers defer evaluation
   // to the microtask flush, avoiding synchronous work on every upstream write.
@@ -197,13 +219,13 @@ function disposeDerived<T>(node: DerivedWritableRecord<T>): void {
   node.flags |= FLAGS.DISPOSED;
   detachUpstream(node);
   node._subscriberSlots?.clear();
+  node._subscriberSlots = null;
+  node._value = undefined as T;
   node._lastNotifiedValue = undefined;
 }
 
 const derivedWritablePrototype = {
   isComputed: true,
-  isRejected: false,
-  hasError: false,
 
   get isDisposed(): boolean {
     return ((this as unknown as DerivedWritableRecord<unknown>).flags & FLAGS.DISPOSED) !== 0;
@@ -270,7 +292,7 @@ const derivedWritablePrototype = {
 
     const nextSize = this._subscriberSlots?.size ?? 0;
     const added = nextSize > prevSize;
-    const forPull = typeof listener !== 'function' && Boolean(listener.isComputed);
+    const forPull = isComputedSubscriber(listener);
 
     if (added && forPull) {
       this._pullSubCount++;
@@ -535,11 +557,3 @@ export function mergeLenses<L extends WritableAtom<unknown>[]>(
     flatLenses
   );
 }
-
-/**
- * Creates a lens factory for a specific atom.
- */
-export const lensFor =
-  <T extends object>(atom: WritableAtom<T>) =>
-  <P extends Paths<T>>(path: P) =>
-    atomLens(atom, path);
