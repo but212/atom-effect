@@ -130,6 +130,19 @@ describe('Binding Registry', () => {
       registry.cleanup(element);
     });
 
+    it('runs subsequent cleanup tasks when an earlier task unregisters itself during disposal', () => {
+      const element = document.createElement('div');
+      const taskB = vi.fn();
+      const unregisterA = registry.onCleanup(element, () => {
+        unregisterA();
+      });
+      registry.onCleanup(element, taskB);
+
+      registry.cleanup(element);
+
+      expect(taskB).toHaveBeenCalledTimes(1);
+    });
+
     it('synchronously marks detached elements and enables immediate descendant cleanup', async () => {
       const stateAtom = $.atom('initial');
       const containerEl = document.createElement('div');
@@ -1346,7 +1359,7 @@ describe('Binding Registry', () => {
       await $.nextTick();
 
       try {
-        registry.preserveDuringRemoval(form, () => form.remove(), true);
+        registry.runRemovalTransaction([form], false, (target) => (target as Element).remove());
         await Promise.resolve();
         expect(model.subscriberCount()).toBe(1);
 

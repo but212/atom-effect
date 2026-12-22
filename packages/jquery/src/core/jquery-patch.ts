@@ -8,15 +8,8 @@
 
 import { batch } from '@but212/atom-effect';
 import $ from 'jquery';
-import {
-  cleanupDescendants,
-  cleanupTree,
-  preserveDetached,
-  preserveDuringRemoval,
-  withRemovalBatch,
-} from '@/core/registry';
+import { cleanupDescendants, runRemovalTransaction } from '@/core/registry';
 import type { PatchOptions } from '@/types';
-import { getParentNode } from '@/utils';
 
 /** Calls the original unpatched `$.fn.on`, bypassing event auto-batching. @internal */
 export function rawOn($element: JQuery, ...args: unknown[]): JQuery {
@@ -106,35 +99,8 @@ function removeWithLifecycle(
   original: OriginalMethods['detach'],
   cleanup: boolean
 ): JQuery {
-  // Account for pending removals before any teardown or disconnected callback can
-  // remove a later target. An earlier removal must not dispose a replacement binding.
-  for (let i = 0; ; i++) {
-    const target = targets[i];
-    if (target == null) break;
-    if (!getParentNode(target)) preserveDetached(target, !cleanup);
-  }
-  if (cleanup && targets[1] != null) {
-    // Tear down every target before a disconnected callback can reach a later target.
-    for (let i = 0; ; i++) {
-      const target = targets[i];
-      if (target == null) break;
-      cleanupTree(target);
-    }
-  }
-
-  const remove = () => {
-    // Match jQuery's indexed iteration: callbacks can change length during removal.
-    for (let i = 0; ; i++) {
-      const target = targets[i];
-      if (target == null) break;
-      // A callback may have installed new bindings since the initial pass.
-      if (cleanup) cleanupTree(target);
-      // Keep the item as-is, including nested jQuery collections.
-      preserveDuringRemoval(target, () => original.call($([target])), !cleanup);
-    }
-  };
-  if (targets.length > 1) withRemovalBatch(remove);
-  else remove();
+  // Keep the item as-is, including nested jQuery collections.
+  runRemovalTransaction(targets, cleanup, (target) => original.call($([target])));
   return collection;
 }
 

@@ -113,6 +113,22 @@ export const getRootNode = createSafeMethod(nodeProto, 'getRootNode');
 export const queryElement = createSafeMethod(elementProto, 'querySelector');
 
 /**
+ * Adds a CSS marker, retrying in a microtask if the class write throws.
+ * @internal
+ */
+export function safeAddClass(element: Element, className: string, shouldKeep: () => boolean): void {
+  try {
+    element.classList.add(className);
+  } catch {
+    queueMicrotask(() => {
+      if (shouldKeep()) {
+        element.classList.add(className);
+      }
+    });
+  }
+}
+
+/**
  * Element-only iteration for jQuery collections.
  * @internal
  */
