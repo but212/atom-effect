@@ -4,14 +4,14 @@
  */
 
 import { describe, test } from 'vitest';
-import { atom, atomLens, batch, computed, effect } from '../../dist';
+import { atom, atomLens, batch, computed, effect } from '../dist';
 import {
   benchEffectOptions,
   keep,
   macroBenchOptions,
   memoryBenchOptions,
   REPEATS,
-} from '../utils/setup.js';
+} from './setup.js';
 
 interface TodoItem {
   id: number;

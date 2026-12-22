@@ -29,9 +29,9 @@ const sampleCoreMicroCases = [
 
 const sampleSuiteHeaders = {
   'core.txt': [
-    '__benchmarks__/micro/micro.bench.ts',
-    '__benchmarks__/macro/macro.bench.ts',
-    '__benchmarks__/state/cold_warm.bench.ts',
+    '__benchmarks__/micro.bench.ts',
+    '__benchmarks__/macro.bench.ts',
+    '__benchmarks__/cold_warm.bench.ts',
   ],
   'jquery.txt': [
     '__benchmarks__/micro.bench.ts',
@@ -44,7 +44,7 @@ const sampleSuiteHeaders = {
 function withSuites(fileName, body) {
   return sampleSuiteHeaders[fileName]
     .map((header) =>
-      fileName === 'core.txt' && header === '__benchmarks__/micro/micro.bench.ts'
+      fileName === 'core.txt' && header === '__benchmarks__/micro.bench.ts'
         ? `${header}\n${sampleCoreMicroCases}${body}`
         : `${header}\n${body}`
     )
@@ -123,7 +123,7 @@ test('generates normalized tables from Vitest 5 output and preserves exact case 
     'atom-effect-benchmarks-v5-',
     {
       'core.txt': `
-__benchmarks__/micro/micro.bench.ts
+__benchmarks__/micro.bench.ts
   name                                                      hz     min     max    mean     p75     p99    p995    p999     rme  samples
   untracked read: active 500 ops/sec                  1,234.00  0.5000  2.0000  0.8100  0.9000  1.2000  1.3000  1.4000  ±1.20%     2000   fastest
   pull: lens.value (early cutoff on sibling write)   41,001.86  0.0235  0.2982  0.0246  0.0244  0.0285  0.0403  0.0936  ±0.17%    60964
@@ -264,7 +264,7 @@ test('matches required suite headers with Windows backslash separators', async (
   const withWindowsSuites = (fileName, body) =>
     sampleSuiteHeaders[fileName]
       .map((header) =>
-        fileName === 'core.txt' && header === '__benchmarks__/micro/micro.bench.ts'
+        fileName === 'core.txt' && header === '__benchmarks__/micro.bench.ts'
           ? `${header.replace(/\//g, '\\')}\n${sampleCoreMicroCases}${body}`
           : `${header.replace(/\//g, '\\')}\n${body}`
       )
@@ -305,7 +305,7 @@ test('fails when a required core micro section case is missing', async (t) => {
 
   assert.throws(
     () => main(['node', 'update-benchmarks.js', temporaryResultsDirectory]),
-    /Required benchmark case "1 to 1 propagation \(Depth 1000\)" missing in suite "__benchmarks__\/micro\/micro\.bench\.ts" \(core\.txt\)/
+    /Required benchmark case "1 to 1 propagation \(Depth 1000\)" missing in suite "__benchmarks__\/micro\.bench\.ts" \(core\.txt\)/
   );
 });
 
@@ -317,8 +317,8 @@ test('does not credit required micro case markers appearing in another suite', a
       'core.txt': withSuites('core.txt', sampleLegacyOutput)
         .replace(/.*1 to 1 propagation \(Depth 1000\).*\n/, '')
         .replace(
-          '__benchmarks__/macro/macro.bench.ts\n',
-          '__benchmarks__/macro/macro.bench.ts\n\u001b[32m· 1 to 1 propagation (Depth 1000) 1,234.00 ops/sec (mean: 0.8100 ms) (p99: 1.2000 ms)\u001b[39m\n'
+          '__benchmarks__/macro.bench.ts\n',
+          '__benchmarks__/macro.bench.ts\n\u001b[32m· 1 to 1 propagation (Depth 1000) 1,234.00 ops/sec (mean: 0.8100 ms) (p99: 1.2000 ms)\u001b[39m\n'
         ),
       'jquery.txt': withSuites('jquery.txt', sampleLegacyOutput),
     }
@@ -326,7 +326,7 @@ test('does not credit required micro case markers appearing in another suite', a
 
   assert.throws(
     () => main(['node', 'update-benchmarks.js', temporaryResultsDirectory]),
-    /Required benchmark case "1 to 1 propagation \(Depth 1000\)" missing in suite "__benchmarks__\/micro\/micro\.bench\.ts" \(core\.txt\)/
+    /Required benchmark case "1 to 1 propagation \(Depth 1000\)" missing in suite "__benchmarks__\/micro\.bench\.ts" \(core\.txt\)/
   );
 });
 
@@ -345,6 +345,6 @@ test('does not credit baseline native microtasks row for required aeNextTick cas
 
   assert.throws(
     () => main(['node', 'update-benchmarks.js', temporaryResultsDirectory]),
-    /Required benchmark case "\/\^schedule \\d\+ microtasks \\\(parallel\\\)\$\/" missing in suite "__benchmarks__\/micro\/micro\.bench\.ts" \(core\.txt\)/
+    /Required benchmark case "\/\^schedule \\d\+ microtasks \\\(parallel\\\)\$\/" missing in suite "__benchmarks__\/micro\.bench\.ts" \(core\.txt\)/
   );
 });

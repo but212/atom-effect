@@ -6,14 +6,8 @@
  */
 
 import { describe, test } from 'vitest';
-import { atom, computed, effect } from '../../dist';
-import {
-  benchEffectOptions,
-  coldBenchOptions,
-  keep,
-  microBenchOptions,
-  REPEATS,
-} from '../utils/setup.js';
+import { atom, computed, effect } from '../dist';
+import { benchEffectOptions, coldBenchOptions, keep, microBenchOptions, REPEATS } from './setup.js';
 
 describe('Cold Start: First Evaluation', () => {
   test('cold start evaluation comparison', async ({ bench }) => {

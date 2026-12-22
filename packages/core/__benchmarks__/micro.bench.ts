@@ -17,7 +17,7 @@ import {
   isComputed,
   isPromise,
   untracked,
-} from '../../dist';
+} from '../dist';
 import {
   asyncParallelBenchOptions,
   benchEffectOptions,
@@ -26,7 +26,7 @@ import {
   keep,
   microBenchOptions,
   REPEATS,
-} from '../utils/setup.js';
+} from './setup.js';
 
 // ============================================================================
 // 1. Atoms

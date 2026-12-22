@@ -21,12 +21,12 @@ const PACKAGE_DOCS = [
     environment: 'Node.js v22.x (ubuntu-latest)',
     sourceFile: 'core.txt',
     requiredSuites: [
-      '__benchmarks__/micro/micro.bench.ts',
-      '__benchmarks__/macro/macro.bench.ts',
-      '__benchmarks__/state/cold_warm.bench.ts',
+      '__benchmarks__/micro.bench.ts',
+      '__benchmarks__/macro.bench.ts',
+      '__benchmarks__/cold_warm.bench.ts',
     ],
     requiredSuiteCases: {
-      '__benchmarks__/micro/micro.bench.ts': [
+      '__benchmarks__/micro.bench.ts': [
         'creation: primitive atom',
         'batched computed chain update',
         'creation: flat computed',

@@ -4,7 +4,7 @@
  */
 
 import type { BenchRunOptions as BenchOptions } from 'vitest';
-import { computed, effect, runtimeDebug } from '../../dist/';
+import { computed, effect, runtimeDebug } from '../dist/';
 
 /**
  * Benchmark configuration and diagnostic overrides.
