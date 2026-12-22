@@ -42,4 +42,4 @@ Before completing any task, ensure:
 - **Project Context (architecture, mental model, runtime behavior)**: [context.md](./context.md) — Core, jQuery
 - **jQuery Security Architecture**: [context.md §2.4](./context.md#24-security--sanitization-architecture)
 - **jQuery Patterns & API**: [packages/jquery/README.md](./packages/jquery/README.md)
-- **Conventions**: [docs/conventions/](./docs/conventions/) — `code_documentation_conventions.md`, `git_conventions.md`, `markdown_conventions.md`, `naming_conventions.md`
+- **Conventions**: [docs/convention.md](./docs/convention.md) — Git, Naming, Code Documentation, Markdown
