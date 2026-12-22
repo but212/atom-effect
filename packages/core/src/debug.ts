@@ -21,7 +21,7 @@ import type { DependencyId, IdentifiableNode } from '@/types';
  * Internal metadata container for reactive nodes.
  * @internal
  */
-export interface NodeMetadata {
+interface NodeMetadata {
   name: string;
   type: string;
   ref?: WeakRef<object>;
@@ -36,7 +36,7 @@ export interface DebugConfig {
   isEnabled: boolean;
   shouldWarnInfiniteLoop: boolean;
   shouldTrackGraph: boolean;
-  attachDebugInfo(obj: IdentifiableNode, type: string, id: DependencyId, customName?: string): void;
+  attachDebugInfo(obj: IdentifiableNode, type: string, customName?: string): void;
   getDebugName(obj: object | null | undefined): string | undefined;
   getDebugType(obj: object | null | undefined): string | undefined;
   trackUpdate(id: DependencyId, name?: string): void;
@@ -166,16 +166,11 @@ class DevDebugEngine implements DebugConfig {
     }
   }
 
-  attachDebugInfo(
-    targetObject: IdentifiableNode,
-    type: string,
-    id: DependencyId,
-    customName?: string
-  ): void {
-    if (!this.isEnabled) return;
+  attachDebugInfo(targetObject: IdentifiableNode, type: string, customName?: string): void {
+    if (!this.isEnabled || !isValidIdentifiable(targetObject)) return;
+    const id = targetObject.id;
     let nodeMetadata = this.#registry.get(id);
     if (!nodeMetadata && customName === undefined && !this.shouldTrackGraph) return;
-    if (!isValidIdentifiable(targetObject) || id === undefined) return;
 
     if (nodeMetadata) {
       if (customName !== undefined) {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SlotBuffer } from '@/utils/slot-buffer';
+import { SlotBuffer } from '@/slot-buffer';
 
 const filledBuffer = (count: number): SlotBuffer<number> => {
   const slotBuffer = new SlotBuffer<number>();
@@ -318,8 +318,8 @@ describe('SlotBuffer', () => {
       expect(slotBuffer.size).toBe(1);
       expect(slotBuffer.length).toBe(1);
 
-      const items: string[] = [];
-      slotBuffer.forEach((item) => items.push(item));
+      const items: (string | null)[] = [];
+      for (let i = 0; i < slotBuffer.length; i++) items.push(slotBuffer.at(i));
       expect(items).toEqual(['b']);
       expect(slotBuffer.has('b')).toBe(true);
     });
@@ -345,142 +345,6 @@ describe('SlotBuffer', () => {
       expect(slotBuffer.size).toBe(7);
       expect(slotBuffer.length).toBe(7);
       expect(slotBuffer.at(6)).toBe(7);
-    });
-  });
-
-  describe('Iteration (forEach)', () => {
-    it('forEach() should iterate through non-null items in order', () => {
-      const slotBuffer = filledBuffer(5);
-      slotBuffer.setAt(1, null);
-      slotBuffer.setAt(3, null);
-
-      const collected: number[] = [];
-      slotBuffer.forEach((item) => collected.push(item));
-
-      expect(collected).toEqual([0, 2, 4]);
-    });
-
-    it('forEach() should traverse non-null items when holes exist in the overflow array', () => {
-      const slotBuffer = filledBuffer(6);
-      slotBuffer.setAt(4, null); // index 4 (overflow) becomes null
-
-      const collected: number[] = [];
-      slotBuffer.forEach((item) => collected.push(item));
-
-      expect(collected).toEqual([0, 1, 2, 3, 5]);
-    });
-
-    it('forEach() should not pass null to callback when items are removed during iteration', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(10);
-      slotBuffer.push(20);
-
-      const items: number[] = [];
-      slotBuffer.forEach((item) => {
-        items.push(item);
-        if (item === 10) {
-          slotBuffer.remove(20);
-        }
-      });
-
-      expect(items).toEqual([10]);
-    });
-
-    it('forEach() should not corrupt iteration or pass null when compacted during iteration', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(10);
-      slotBuffer.push(20);
-      slotBuffer.push(30);
-      slotBuffer.setAt(1, null); // [10, null, 30]
-
-      const items: number[] = [];
-      slotBuffer.forEach((item) => {
-        items.push(item);
-        if (item === 10) {
-          slotBuffer.compact();
-        }
-      });
-
-      expect(items).toEqual([10, 30]);
-    });
-
-    it('forEach() should visit items pushed into overflow during iteration', () => {
-      const slotBuffer = filledBuffer(5);
-
-      const collected: number[] = [];
-      slotBuffer.forEach((item) => {
-        collected.push(item);
-        if (item === 4) {
-          slotBuffer.push(5); // pushed while iterating inside overflow
-        }
-      });
-
-      expect(collected).toEqual([0, 1, 2, 3, 4, 5]);
-    });
-
-    it('forEach() should do nothing on empty buffer', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      let count = 0;
-      slotBuffer.forEach(() => {
-        count++;
-      });
-      expect(count).toBe(0);
-    });
-  });
-
-  describe('Conditional Check (some)', () => {
-    it('some() should perform early-exit in fast-lane slots', () => {
-      const slotBuffer = filledBuffer(10);
-
-      let fastLaneCount = 0;
-      const isFastLaneFound = slotBuffer.some((value) => {
-        fastLaneCount++;
-        return value === 2; // Index 2 (s2)
-      });
-      expect(isFastLaneFound).toBe(true);
-      expect(fastLaneCount).toBe(3); // 0, 1, 2
-    });
-
-    it('some() should perform early-exit in overflow array', () => {
-      const slotBuffer = filledBuffer(10);
-
-      let counter = 0;
-      const isFound = slotBuffer.some((value) => {
-        counter++;
-        return value === 5;
-      });
-
-      expect(isFound).toBe(true);
-      expect(counter).toBe(6); // 0, 1, 2, 3, 4, 5
-    });
-
-    it('some() should return false when element is not found across empty, small, and large buffers', () => {
-      const emptyBuffer = new SlotBuffer<number>();
-      expect(emptyBuffer.some(() => true)).toBe(false);
-
-      const smallBuffer = new SlotBuffer<number>();
-      smallBuffer.push(10);
-      smallBuffer.push(20);
-      expect(smallBuffer.some((value) => value === 99)).toBe(false);
-
-      const largeBuffer = filledBuffer(10);
-      expect(largeBuffer.some((value) => value === 99)).toBe(false);
-    });
-
-    it('some() should check items pushed into overflow during iteration', () => {
-      const slotBuffer = filledBuffer(5);
-
-      const checked: number[] = [];
-      const isFound = slotBuffer.some((item) => {
-        checked.push(item);
-        if (item === 4) {
-          slotBuffer.push(5); // pushed while iterating inside overflow
-        }
-        return item === 5;
-      });
-
-      expect(isFound).toBe(true);
-      expect(checked).toEqual([0, 1, 2, 3, 4, 5]);
     });
   });
 

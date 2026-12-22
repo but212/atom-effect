@@ -4,6 +4,7 @@
 
 import vm from 'node:vm';
 import { describe, expect, it } from 'vitest';
+import { isSystemError, wrapError } from '@/errors';
 import {
   AtomError,
   ComputedError,
@@ -12,7 +13,6 @@ import {
   SchedulerError,
   serializeError,
 } from '@/index';
-import { getErrorMetadata, isSystemError, wrapError } from '@/utils';
 
 describe('Error Handling System', () => {
   describe('Error classes (AtomError, ComputedError, etc.)', () => {
@@ -140,21 +140,25 @@ describe('Error Handling System', () => {
     });
   });
 
-  describe('getErrorMetadata (unified normalization)', () => {
+  describe('wrapError() / isSystemError()', () => {
     it('does not special-case _tag-branded plain objects', () => {
-      const meta = getErrorMetadata({ _tag: 'FooError', name: 'Foo', message: 'm', code: 'X' });
+      const wrapped = wrapError(
+        { _tag: 'FooError', name: 'Foo', message: 'm', code: 'X' },
+        AtomError,
+        'ctx'
+      );
 
-      expect(meta.name).toBe('Unexpected error');
-      expect(meta.recoverable).toBe(true);
-      expect(meta.code).toBeUndefined();
+      expect(wrapped.message).toBe('Unexpected error (ctx): [object Object]');
+      expect(wrapped.recoverable).toBe(true);
+      expect(wrapped.code).toBeUndefined();
     });
 
     it('should respect custom recoverable properties on standard Error objects', () => {
       const stdError = new Error('Some standard error');
       (stdError as { recoverable?: boolean }).recoverable = false;
 
-      const meta = getErrorMetadata(stdError);
-      expect(meta.recoverable).toBe(false);
+      const wrapped = wrapError(stdError, AtomError, 'ctx');
+      expect(wrapped.recoverable).toBe(false);
     });
 
     it('wrapError preserves EffectError default recoverable: false for standard errors', () => {
@@ -168,9 +172,8 @@ describe('Error Handling System', () => {
       const crossRealmError = vm.runInContext('new Error("cross-realm")', context);
 
       expect(crossRealmError instanceof Error).toBe(false);
-      const meta = getErrorMetadata(crossRealmError);
-      expect(meta.name).toBe('Error');
-      expect(meta.message).toBe('cross-realm');
+      const wrapped = wrapError(crossRealmError, AtomError, 'ctx');
+      expect(wrapped.message).toBe('Error (ctx): cross-realm');
     });
 
     it('identifies cross-realm system errors (RangeError, ReferenceError, SyntaxError)', () => {
@@ -188,10 +191,9 @@ describe('Error Handling System', () => {
       ['undefined', undefined, ''],
       ['number', 123, '123'],
       ['string', 'some raw error', 'some raw error'],
-    ])('handles unexpected %s input for getErrorMetadata', (_label, input, expectedMessage) => {
-      const meta = getErrorMetadata(input);
-      expect(meta.name).toBe('Unexpected error');
-      expect(meta.message).toBe(expectedMessage);
+    ])('handles unexpected %s input for wrapError', (_label, input, expectedMessage) => {
+      const wrapped = wrapError(input, AtomError, 'ctx');
+      expect(wrapped.message).toBe(`Unexpected error (ctx): ${expectedMessage}`);
     });
 
     it('should handle Object.create(null) as input without throwing', () => {
@@ -199,8 +201,8 @@ describe('Error Handling System', () => {
       nullProtoError.message = 'No prototype message';
 
       expect(() => {
-        const meta = getErrorMetadata(nullProtoError);
-        expect(meta.message).toBe('');
+        const wrapped = wrapError(nullProtoError, AtomError, 'ctx');
+        expect(wrapped.message).toBe('Unexpected error (ctx): ');
       }).not.toThrow();
     });
   });

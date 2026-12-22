@@ -66,9 +66,9 @@ Scheduler overflow paths share `console.error` + suppressed `onOverflow` dispatc
 
 ### 2.5 `SlotBuffer<T>` Contract (Core)
 
-Ordered collection (`packages/core/src/utils/slot-buffer.ts`) for reactive dependency tracking:
+Ordered collection (`packages/core/src/slot-buffer.ts`) for reactive dependency tracking:
 
-- **Lock-deferred compaction**: Unlocked `remove()` compacts immediately (`length === size`); removals during locked iteration (`forEach`/`some`) mask slots as `null` and defer `compact()` until lock count reaches zero.
+- **Lock-deferred compaction**: Unlocked `remove()` compacts immediately (`length === size`); removals during locked iteration mask slots as `null` and defer `compact()` until lock count reaches zero.
 - **Iteration safety**: Traversal is not snapshot-isolated; callbacks must not rely on items added/removed mid-pass being visited.
 
 ## 3. Absorbing Lifecycle & Deferred Cancellation

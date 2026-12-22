@@ -1,5 +1,5 @@
 import { expect, vi } from 'vitest';
-import { batch } from '@/core/scheduler';
+import { batch } from '@/scheduler';
 
 export function deferred<T>() {
   let resolve!: (value: T) => void;

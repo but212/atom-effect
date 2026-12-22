@@ -3,11 +3,11 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { trackingContext } from '@/core/base';
-import { isDepsDirty, startTracking, trackDependency, truncateDepsFrom } from '@/core/tracker';
+import { trackingContext } from '@/base';
 import { atom } from '@/index';
+import { SlotBuffer } from '@/slot-buffer';
+import { isDepsDirty, startTracking, trackDependency, truncateDepsFrom } from '@/tracker';
 import type { DependencyLink, ReactiveRecord, TrackerNode } from '@/types';
-import { SlotBuffer } from '@/utils/slot-buffer';
 
 function createTestTracker(): TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } {
   const tracker: TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } = {

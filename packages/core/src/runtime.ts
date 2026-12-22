@@ -1,16 +1,29 @@
 /**
- * @module TypeGuards
+ * @module RuntimeUtils
  *
  * Responsibility:
- * Provides runtime type-narrowing utilities for the reactive system.
- *
- * Design Intent:
- * Uses bitwise brand checks for high-performance identification of reactive
- * nodes, avoiding the overhead of `instanceof` or complex property lookups.
+ * Provides lightweight runtime primitives (monotonic node ID generation and
+ * cyclic 31-bit SMI arithmetic) and bitwise brand type-narrowing guards for
+ * reactive nodes.
  */
 
-import { BRAND, BrandFlags } from '@/constants';
-import type { ComputedAtom, EffectObject, ReadonlyAtom, WritableAtom } from '@/types';
+import { BRAND, BrandFlags, SMI_MAX } from '@/constants';
+import type { ComputedAtom, DependencyId, EffectObject, ReadonlyAtom, WritableAtom } from '@/types';
+
+let nextNodeId = 0;
+
+/**
+ * Generates a process-local monotonic numeric ID for each reactive node.
+ * @internal
+ */
+export const generateId = (): DependencyId => ++nextNodeId;
+
+/**
+ * Wraps integers within V8's 31-bit signed range (SMI) as a cyclic successor
+ * in Z / 2^30 Z.
+ * @internal
+ */
+export const nextSmi = (value: number): number => (value + 1) & SMI_MAX;
 
 /**
  * Logic: Bitwise Branding

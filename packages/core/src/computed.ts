@@ -12,6 +12,7 @@
  */
 
 import { isPromise } from '@but212/atom-effect-utils';
+import { isSessionStale, nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/base';
 import {
   AsyncState,
   BRAND,
@@ -23,8 +24,12 @@ import {
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
-import { isSessionStale, nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/base';
-import { scheduler } from '@/core/scheduler';
+import { debug } from '@/debug';
+import { ComputedError, invokeErrorHandler, isSystemError, wrapError } from '@/errors';
+import { generateId, nextSmi } from '@/runtime';
+import { scheduler } from '@/scheduler';
+import { SlotBuffer } from '@/slot-buffer';
+import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from '@/tracker';
 import type {
   AsyncStateType,
   ComputedAtom,
@@ -37,17 +42,6 @@ import type {
   SubscriberTarget,
   TrackerNode,
 } from '@/types';
-import {
-  ComputedError,
-  debug,
-  generateId,
-  invokeErrorHandler,
-  isSystemError,
-  nextSmi,
-  SlotBuffer,
-  wrapError,
-} from '@/utils';
-import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from './tracker';
 
 const STATE_MASKS = {
   CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
@@ -504,7 +498,7 @@ export function computed<T>(
     options && 'errorFallback' in options ? (options.errorFallback as T) : UNSET;
   node._onErrorCallback = options?.onError ?? null;
 
-  if (IS_DEV) debug.attachDebugInfo(node, 'computed', node.id, options?.name);
+  if (IS_DEV) debug.attachDebugInfo(node, 'computed', options?.name);
 
   if (options?.lazy === false) {
     recomputeComputed(node);

@@ -275,15 +275,17 @@ export function wrapError(
   errorConstructor: AtomErrorConstructor,
   context: string
 ): AtomError {
-  const meta = getErrorMetadata(error);
-  const explicitRecoverable = isError(error)
-    ? extractOptionalErrorFlags(error).recoverable
-    : undefined;
+  if (isError(error)) {
+    const { recoverable, code } = extractOptionalErrorFlags(error);
+    return new errorConstructor(`${error.name} (${context}): ${error.message}`, {
+      cause: error,
+      ...(recoverable === undefined ? {} : { recoverable }),
+      code,
+    });
+  }
 
-  return new errorConstructor(`${meta.name} (${context}): ${meta.message}`, {
+  return new errorConstructor(`Unexpected error (${context}): ${toSafeString(error)}`, {
     cause: error,
-    ...(explicitRecoverable === undefined ? {} : { recoverable: explicitRecoverable }),
-    code: meta.code,
   });
 }
 
@@ -329,39 +331,3 @@ const toSafeString = (value: unknown): string => {
     return '';
   }
 };
-
-/**
- * @internal
- * Logic: Normalization sequence for converting foreign exceptions into system errors.
- * Handles standard JavaScript errors and cross-context exceptions gracefully.
- */
-export interface ErrorMetadata {
-  name: string;
-  message: string;
-  recoverable: boolean;
-  code: string | undefined;
-}
-
-/**
- * Logic: Heuristic Metadata Extraction
- * Extracts meaningful data from non-standard error objects or primitives.
- * @internal
- */
-export function getErrorMetadata(error: unknown): ErrorMetadata {
-  // Case A: Standard or custom Error objects
-  if (isError(error)) {
-    return {
-      name: error.name,
-      message: error.message,
-      ...extractErrorFlags(error),
-    };
-  }
-
-  // Case B: Non-Error object or primitive fallback
-  return {
-    name: 'Unexpected error',
-    message: toSafeString(error),
-    recoverable: true,
-    code: undefined,
-  };
-}

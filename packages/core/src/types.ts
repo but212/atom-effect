@@ -8,7 +8,7 @@
 
 import type { Merge } from '@but212/atom-effect-utils';
 import type { AsyncState, BRAND } from '@/constants';
-import type { SlotBuffer } from '@/utils/slot-buffer';
+import type { SlotBuffer } from '@/slot-buffer';
 
 /**
  * A process-local numeric identifier for reactive nodes.

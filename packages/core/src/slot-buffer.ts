@@ -71,63 +71,6 @@ export class SlotBuffer<T> {
   }
 
   /**
-   * Iterates through all non-null items in order.
-   */
-  forEach(callback: (item: T) => void): void {
-    if (this.#activeItemsCount === 0) return;
-
-    this.lock();
-    try {
-      const s0 = this.#fastSlot0;
-      if (s0 !== null) callback(s0);
-      const s1 = this.#fastSlot1;
-      if (s1 !== null) callback(s1);
-      const s2 = this.#fastSlot2;
-      if (s2 !== null) callback(s2);
-      const s3 = this.#fastSlot3;
-      if (s3 !== null) callback(s3);
-
-      for (let i = 0; i < this.#physicalCapacity - 4; i++) {
-        const ov = this.#overflowBuffer;
-        if (ov === null) break;
-        const item = ov[i];
-        if (item !== null && item !== undefined) callback(item);
-      }
-    } finally {
-      this.unlock();
-    }
-  }
-
-  /**
-   * Returns true if at least one item satisfies the predicate.
-   */
-  some(predicate: (item: T) => boolean): boolean {
-    if (this.#activeItemsCount === 0) return false;
-
-    this.lock();
-    try {
-      const s0 = this.#fastSlot0;
-      if (s0 !== null && predicate(s0)) return true;
-      const s1 = this.#fastSlot1;
-      if (s1 !== null && predicate(s1)) return true;
-      const s2 = this.#fastSlot2;
-      if (s2 !== null && predicate(s2)) return true;
-      const s3 = this.#fastSlot3;
-      if (s3 !== null && predicate(s3)) return true;
-
-      for (let i = 0; i < this.#physicalCapacity - 4; i++) {
-        const ov = this.#overflowBuffer;
-        if (ov === null) break;
-        const item = ov[i];
-        if (item !== null && item !== undefined && predicate(item)) return true;
-      }
-      return false;
-    } finally {
-      this.unlock();
-    }
-  }
-
-  /**
    * Appends an item to the buffer.
    * @returns The index where the item was stored.
    */

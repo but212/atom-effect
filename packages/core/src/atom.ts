@@ -11,6 +11,7 @@
  * as data sources for Computeds, DerivedWritables, and Effects.
  */
 
+import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/base';
 import {
   BRAND,
   BrandFlags,
@@ -20,7 +21,11 @@ import {
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
-import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/base';
+import { debug } from '@/debug';
+import { AtomError, SchedulerError } from '@/errors';
+import { generateId, nextSmi } from '@/runtime';
+import { scheduler } from '@/scheduler';
+import type { SlotBuffer } from '@/slot-buffer';
 import type {
   AtomOptions,
   DependencyId,
@@ -30,8 +35,6 @@ import type {
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
-import { AtomError, debug, generateId, nextSmi, SchedulerError, type SlotBuffer } from '@/utils';
-import { scheduler } from './scheduler';
 
 interface AtomRecord<T>
   extends WritableAtom<T>,
@@ -219,6 +222,6 @@ export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom
   node._pendingPreviousValue = UNSET;
   node._isEqual = options?.equal ?? Object.is;
 
-  if (IS_DEV) debug.attachDebugInfo(node, 'atom', node.id, options?.name);
+  if (IS_DEV) debug.attachDebugInfo(node, 'atom', options?.name);
   return node;
 }

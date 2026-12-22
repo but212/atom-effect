@@ -9,7 +9,6 @@ import {
   silenceConsoleError,
 } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
-import { scheduler } from '@/core/scheduler';
 import {
   AsyncState,
   AtomError,
@@ -20,6 +19,7 @@ import {
   effect,
   isComputed,
 } from '@/index';
+import { scheduler } from '@/scheduler';
 import type { ReactiveRecord } from '@/types';
 
 describe('Computed', () => {

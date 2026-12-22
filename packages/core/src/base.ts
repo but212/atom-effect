@@ -12,13 +12,14 @@
  */
 
 import { ERROR_MESSAGES, FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
+import { AtomError } from '@/errors';
+import { SlotBuffer } from '@/slot-buffer';
 import type {
   DependencySubscriber,
   SessionNode,
   SubscribableNode,
   SubscriberTarget,
 } from '@/types';
-import { AtomError, SlotBuffer } from '@/utils';
 
 /**
  * Role: Global singleton orchestrating the current reactive tracking state.

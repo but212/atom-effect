@@ -11,10 +11,13 @@
  * across intermediate and terminal nodes in the reactive graph.
  */
 
+import { trackingContext } from '@/base';
 import { FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
+import { debug } from '@/debug';
+import { isSystemError } from '@/errors';
+import { nextSmi } from '@/runtime';
+import { SlotBuffer } from '@/slot-buffer';
 import type { DependencyLink, ReactiveRecord, SubscriberTarget, TrackerNode } from '@/types';
-import { debug, isSystemError, nextSmi, SlotBuffer } from '@/utils';
-import { trackingContext } from './base';
 
 let trackingSessionEpoch = 0;
 

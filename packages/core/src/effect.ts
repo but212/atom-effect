@@ -8,6 +8,7 @@
  */
 
 import { isPromise } from '@but212/atom-effect-utils';
+import { isSessionStale } from '@/base';
 import {
   BRAND,
   BrandFlags,
@@ -18,6 +19,12 @@ import {
   SCHEDULER_CONFIG,
   UNINITIALIZED_EPOCH,
 } from '@/constants';
+import { debug } from '@/debug';
+import { EffectError, invokeErrorHandler, wrapError } from '@/errors';
+import { generateId } from '@/runtime';
+import { isSchedulerOverflowError, runInFlushScope, scheduler } from '@/scheduler';
+import type { SlotBuffer } from '@/slot-buffer';
+import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from '@/tracker';
 import type {
   DependencyId,
   DependencyLink,
@@ -28,17 +35,6 @@ import type {
   Subscriber,
   TrackerNode,
 } from '@/types';
-import {
-  debug,
-  EffectError,
-  generateId,
-  invokeErrorHandler,
-  type SlotBuffer,
-  wrapError,
-} from '@/utils';
-import { isSessionStale } from './base';
-import { isSchedulerOverflowError, runInFlushScope, scheduler } from './scheduler';
-import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from './tracker';
 
 interface EffectRateLimit {
   limit: number;
@@ -292,7 +288,7 @@ function createEffectRecord(effectCallback: EffectFunction, options?: EffectOpti
     ? { limit: perSecondLimit, count: 0, windowStartMs: -Infinity }
     : null;
   if (IS_DEV) {
-    debug.attachDebugInfo(node, 'effect', node.id, options?.name);
+    debug.attachDebugInfo(node, 'effect', options?.name);
   }
   return node;
 }

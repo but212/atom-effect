@@ -12,6 +12,7 @@
  * V8 de-optimization in high-frequency hot paths.
  */
 
+import { trackingContext } from '@/base';
 import {
   ERROR_CODES,
   ERROR_MESSAGES,
@@ -21,10 +22,9 @@ import {
   SCHEDULER_STATE,
   UNINITIALIZED_EPOCH,
 } from '@/constants';
+import { SchedulerError } from '@/errors';
+import { nextSmi } from '@/runtime';
 import type { JobBuffer, SchedulerJob } from '@/types';
-import { nextSmi, SchedulerError } from '@/utils';
-
-import { trackingContext } from './base';
 
 const NO_RESTORE_ERROR = Symbol('no-restore-error');
 

@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, vi } from 'vitest';
+import { trackingContext } from '@/base';
 import { SCHEDULER_CONFIG } from '@/constants';
-import { trackingContext } from '@/core/base';
-import { aeNextTick, scheduler } from '@/core/scheduler';
+import { aeNextTick, scheduler } from '@/scheduler';
 
 beforeEach(async () => {
   // Ensure we start with real timers

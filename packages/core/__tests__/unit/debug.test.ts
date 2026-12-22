@@ -1,7 +1,7 @@
 import { silenceConsoleWarn } from '@tests/utils/test-helpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atom, computed, runtimeDebug as debug, effect } from '@/index';
-import type { DependencyId, ReactiveRecord } from '@/types';
+import type { ReactiveRecord } from '@/types';
 
 type DebugNode = Parameters<typeof debug.registerNode>[0];
 
@@ -74,7 +74,7 @@ describe('Debug System', () => {
       debug.registerNode(mockNode);
       expect(debug.getDebugName(mockNode)).toBe('unknown_999');
 
-      debug.attachDebugInfo(mockNode, 'atom', 999);
+      debug.attachDebugInfo(mockNode, 'atom');
       expect(debug.getDebugName(mockNode)).toBe('atom_999');
     });
   });
@@ -179,7 +179,7 @@ describe('Debug System', () => {
       expect(debug.getDebugName(ignored)).toBeUndefined();
       expect(debug.dumpGraph()).toEqual([]);
       expect(debug.registerNode(ignored as unknown as DebugNode)).toBeUndefined();
-      expect(debug.attachDebugInfo({ id: 1 }, 'atom', 1)).toBeUndefined();
+      expect(debug.attachDebugInfo({ id: 1 }, 'atom')).toBeUndefined();
 
       debug.isEnabled = true;
       expect(debug.dumpGraph().some((e) => e.id === ignoredId)).toBe(false);
@@ -192,21 +192,19 @@ describe('Debug System', () => {
       expect(debug.registerNode(null as unknown as DebugNode)).toBeUndefined();
       expect(debug.registerNode({} as unknown as DebugNode)).toBeUndefined();
       expect(debug.registerNode(123 as unknown as DebugNode)).toBeUndefined();
-      expect(debug.attachDebugInfo(null as unknown as DebugNode, 'atom', 1)).toBeUndefined();
-      expect(
-        debug.attachDebugInfo({ id: 1 }, 'atom', undefined as unknown as DependencyId)
-      ).toBeUndefined();
-      expect(debug.attachDebugInfo(123 as unknown as DebugNode, 'atom', 1)).toBeUndefined();
+      expect(debug.attachDebugInfo(null as unknown as DebugNode, 'atom')).toBeUndefined();
+      expect(debug.attachDebugInfo({} as unknown as DebugNode, 'atom')).toBeUndefined();
+      expect(debug.attachDebugInfo(123 as unknown as DebugNode, 'atom')).toBeUndefined();
 
       // customName === undefined && !this.trackGraph
       debug.shouldTrackGraph = false;
       const node: DebugNode = { id: 1001 };
-      expect(debug.attachDebugInfo(node, 'atom', 1001, undefined)).toBeUndefined();
+      expect(debug.attachDebugInfo(node, 'atom', undefined)).toBeUndefined();
 
-      // attachDebugInfo customName update on existing entry (lines 137-138)
+      // attachDebugInfo customName update on existing entry
       const node2: DebugNode = { id: 1002 };
-      debug.attachDebugInfo(node2, 'atom', 1002);
-      debug.attachDebugInfo(node2, 'atom', 1002, 'custom-name');
+      debug.attachDebugInfo(node2, 'atom');
+      debug.attachDebugInfo(node2, 'atom', 'custom-name');
       expect(debug.getDebugName(node2)).toBe('custom-name');
     });
 
@@ -221,7 +219,7 @@ describe('Debug System', () => {
 
       try {
         // @ts-expect-error
-        const debugModule = await import('@/utils/debug?prod=2');
+        const debugModule = await import('@/debug?prod=2');
         const prodDebug = debugModule.debug;
 
         expect(prodDebug.isEnabled).toBe(false);
@@ -233,7 +231,7 @@ describe('Debug System', () => {
 
         // No-ops
         expect(prodDebug.registerNode(null as unknown as DebugNode)).toBeUndefined();
-        expect(prodDebug.attachDebugInfo(null as unknown as DebugNode, 'atom', 1)).toBeUndefined();
+        expect(prodDebug.attachDebugInfo(null as unknown as DebugNode, 'atom')).toBeUndefined();
         expect(prodDebug.trackUpdate(1)).toBeUndefined();
         expect(prodDebug.trackEvaluationFailure(1)).toBeUndefined();
       } finally {

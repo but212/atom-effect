@@ -14,7 +14,7 @@ import {
   isEffect,
   isWritable,
 } from '@/index';
-import { nextSmi } from '@/utils';
+import { nextSmi } from '@/runtime';
 
 describe('Core Symbols & Branding', () => {
   describe('BRAND & BrandFlags', () => {

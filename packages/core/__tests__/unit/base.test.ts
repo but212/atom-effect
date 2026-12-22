@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
+import { nodeNotifySubscribers, trackingContext, untracked } from '@/base';
 import { FLAGS } from '@/constants';
-import { nodeNotifySubscribers, trackingContext, untracked } from '@/core/base';
 import { aeNextTick, atom, computed, effect } from '@/index';
 import type { DependencySubscriber, SubscribableNode } from '@/types';
 
