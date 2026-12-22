@@ -29,10 +29,10 @@
     "format": "biome format --write .",
     "prepublishOnly": "pnpm run build",
     "bench": "vitest bench --config vitest.bench.config.ts",
-    "bench:micro": "pnpm run bench __benchmarks__/micro",
+    "bench:micro": "pnpm run bench __benchmarks__/micro/micro.bench.ts",
     "bench:macro": "pnpm run bench __benchmarks__/macro",
     "bench:state": "pnpm run bench __benchmarks__/state",
-    "bench:scheduler": "pnpm run bench __benchmarks__/micro/scheduler.bench.ts",
+    "bench:scheduler": "pnpm run bench __benchmarks__/micro/micro.bench.ts -t \"Scheduler:\"",
     "bench:all": "pnpm run bench"
   },
   "keywords": [

@@ -12,16 +12,24 @@ const rawResultFiles = ['core.txt', 'jquery.txt'];
 const sampleLegacyOutput =
   '\u001b[32m· untracked read: active 1,234.00 ops/sec (mean: 0.8100 ms) (p99: 1.2000 ms)\u001b[39m\n';
 
+const sampleCoreMicroCases = [
+  'creation: primitive atom (x100)',
+  'batched computed chain update (x100)',
+  'creation: flat computed (x100)',
+  'propagation: atom → computed → effect (x100)',
+  'isAtom checks (x800)',
+  'read: lens (x100)',
+  'schedule 100 microtasks (parallel)',
+  '1 to 1 propagation (Depth 1000)',
+]
+  .map(
+    (name) => `\u001b[32m· ${name} 1,234.00 ops/sec (mean: 0.8100 ms) (p99: 1.2000 ms)\u001b[39m\n`
+  )
+  .join('');
+
 const sampleSuiteHeaders = {
   'core.txt': [
-    '__benchmarks__/micro/atoms.bench.ts',
-    '__benchmarks__/micro/batching.bench.ts',
-    '__benchmarks__/micro/computeds.bench.ts',
-    '__benchmarks__/micro/effects.bench.ts',
-    '__benchmarks__/micro/guards.bench.ts',
-    '__benchmarks__/micro/lenses.bench.ts',
-    '__benchmarks__/micro/scheduler.bench.ts',
-    '__benchmarks__/micro/stress.bench.ts',
+    '__benchmarks__/micro/micro.bench.ts',
     '__benchmarks__/macro/macro.bench.ts',
     '__benchmarks__/state/cold_warm.bench.ts',
   ],
@@ -34,7 +42,13 @@ const sampleSuiteHeaders = {
 };
 
 function withSuites(fileName, body) {
-  return sampleSuiteHeaders[fileName].map((header) => `${header}\n${body}`).join('');
+  return sampleSuiteHeaders[fileName]
+    .map((header) =>
+      fileName === 'core.txt' && header === '__benchmarks__/micro/micro.bench.ts'
+        ? `${header}\n${sampleCoreMicroCases}${body}`
+        : `${header}\n${body}`
+    )
+    .join('');
 }
 
 async function setupTestWorkspace(t, prefix, rawOutputs, versions = {}) {
@@ -109,11 +123,11 @@ test('generates normalized tables from Vitest 5 output and preserves exact case 
     'atom-effect-benchmarks-v5-',
     {
       'core.txt': `
-__benchmarks__/micro/atoms.bench.ts
+__benchmarks__/micro/micro.bench.ts
   name                                                      hz     min     max    mean     p75     p99    p995    p999     rme  samples
   untracked read: active 500 ops/sec                  1,234.00  0.5000  2.0000  0.8100  0.9000  1.2000  1.3000  1.4000  ±1.20%     2000   fastest
   pull: lens.value (early cutoff on sibling write)   41,001.86  0.0235  0.2982  0.0246  0.0244  0.0285  0.0403  0.0936  ±0.17%    60964
-${sampleSuiteHeaders['core.txt']
+${sampleCoreMicroCases}${sampleSuiteHeaders['core.txt']
   .slice(1)
   .map((header) => `${header}\n${sampleLegacyOutput}`)
   .join('')}
@@ -249,7 +263,11 @@ test('does not credit rows from an unlisted suite header to the preceding requir
 test('matches required suite headers with Windows backslash separators', async (t) => {
   const withWindowsSuites = (fileName, body) =>
     sampleSuiteHeaders[fileName]
-      .map((header) => `${header.replace(/\//g, '\\')}\n${body}`)
+      .map((header) =>
+        fileName === 'core.txt' && header === '__benchmarks__/micro/micro.bench.ts'
+          ? `${header.replace(/\//g, '\\')}\n${sampleCoreMicroCases}${body}`
+          : `${header.replace(/\//g, '\\')}\n${body}`
+      )
       .join('');
   const { temporaryRoot, temporaryResultsDirectory, main } = await setupTestWorkspace(
     t,
@@ -269,5 +287,64 @@ test('matches required suite headers with Windows backslash separators', async (
   assert.match(
     jqueryDoc,
     /## Results\n\n\| Case \| ops\/sec \(Hz\) \| Mean \(ms\) \| p99 \(ms\) \|/
+  );
+});
+
+test('fails when a required core micro section case is missing', async (t) => {
+  const { temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-missing-micro-case-',
+    {
+      'core.txt': withSuites('core.txt', sampleLegacyOutput).replace(
+        /.*1 to 1 propagation \(Depth 1000\).*\n/,
+        ''
+      ),
+      'jquery.txt': withSuites('jquery.txt', sampleLegacyOutput),
+    }
+  );
+
+  assert.throws(
+    () => main(['node', 'update-benchmarks.js', temporaryResultsDirectory]),
+    /Required benchmark case "1 to 1 propagation \(Depth 1000\)" missing in suite "__benchmarks__\/micro\/micro\.bench\.ts" \(core\.txt\)/
+  );
+});
+
+test('does not credit required micro case markers appearing in another suite', async (t) => {
+  const { temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-cross-suite-marker-',
+    {
+      'core.txt': withSuites('core.txt', sampleLegacyOutput)
+        .replace(/.*1 to 1 propagation \(Depth 1000\).*\n/, '')
+        .replace(
+          '__benchmarks__/macro/macro.bench.ts\n',
+          '__benchmarks__/macro/macro.bench.ts\n\u001b[32m· 1 to 1 propagation (Depth 1000) 1,234.00 ops/sec (mean: 0.8100 ms) (p99: 1.2000 ms)\u001b[39m\n'
+        ),
+      'jquery.txt': withSuites('jquery.txt', sampleLegacyOutput),
+    }
+  );
+
+  assert.throws(
+    () => main(['node', 'update-benchmarks.js', temporaryResultsDirectory]),
+    /Required benchmark case "1 to 1 propagation \(Depth 1000\)" missing in suite "__benchmarks__\/micro\/micro\.bench\.ts" \(core\.txt\)/
+  );
+});
+
+test('does not credit baseline native microtasks row for required aeNextTick case', async (t) => {
+  const { temporaryResultsDirectory, main } = await setupTestWorkspace(
+    t,
+    'atom-effect-benchmarks-baseline-microtask-',
+    {
+      'core.txt': withSuites('core.txt', sampleLegacyOutput).replace(
+        /.*schedule 100 microtasks \(parallel\).*\n/,
+        '\u001b[32m· baseline: schedule 100 native microtasks (parallel) 1,234.00 ops/sec (mean: 0.8100 ms) (p99: 1.2000 ms)\u001b[39m\n'
+      ),
+      'jquery.txt': withSuites('jquery.txt', sampleLegacyOutput),
+    }
+  );
+
+  assert.throws(
+    () => main(['node', 'update-benchmarks.js', temporaryResultsDirectory]),
+    /Required benchmark case "\/\^schedule \\d\+ microtasks \\\(parallel\\\)\$\/" missing in suite "__benchmarks__\/micro\/micro\.bench\.ts" \(core\.txt\)/
   );
 });

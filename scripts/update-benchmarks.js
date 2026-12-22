@@ -21,17 +21,22 @@ const PACKAGE_DOCS = [
     environment: 'Node.js v22.x (ubuntu-latest)',
     sourceFile: 'core.txt',
     requiredSuites: [
-      '__benchmarks__/micro/atoms.bench.ts',
-      '__benchmarks__/micro/batching.bench.ts',
-      '__benchmarks__/micro/computeds.bench.ts',
-      '__benchmarks__/micro/effects.bench.ts',
-      '__benchmarks__/micro/guards.bench.ts',
-      '__benchmarks__/micro/lenses.bench.ts',
-      '__benchmarks__/micro/scheduler.bench.ts',
-      '__benchmarks__/micro/stress.bench.ts',
+      '__benchmarks__/micro/micro.bench.ts',
       '__benchmarks__/macro/macro.bench.ts',
       '__benchmarks__/state/cold_warm.bench.ts',
     ],
+    requiredSuiteCases: {
+      '__benchmarks__/micro/micro.bench.ts': [
+        'creation: primitive atom',
+        'batched computed chain update',
+        'creation: flat computed',
+        'propagation: atom → computed → effect',
+        'isAtom checks',
+        'read: lens',
+        /^schedule \d+ microtasks \(parallel\)$/,
+        '1 to 1 propagation (Depth 1000)',
+      ],
+    },
   },
   {
     pkgDir: 'packages/jquery',
@@ -150,7 +155,7 @@ function loadPackageRows(rawResultsRoot) {
 
     const rawContent = stripAnsi(fs.readFileSync(filePath, 'utf8'));
     const rows = [];
-    const suiteRowCounts = new Map(spec.requiredSuites.map((suite) => [suite, 0]));
+    const suiteRows = new Map(spec.requiredSuites.map((suite) => [suite, []]));
     let currentSuite = null;
     for (const line of rawContent.split('\n')) {
       const normalizedLine = line.replace(/\\/g, '/');
@@ -164,18 +169,30 @@ function loadPackageRows(rawResultsRoot) {
       if (result) {
         rows.push(result);
         if (currentSuite) {
-          suiteRowCounts.set(currentSuite, suiteRowCounts.get(currentSuite) + 1);
+          suiteRows.get(currentSuite).push(result);
         }
       }
     }
     if (rows.length === 0) {
       throw new Error(`[Validation Error] No benchmark results parsed from ${spec.sourceFile}`);
     }
-    for (const [suite, count] of suiteRowCounts) {
-      if (count === 0) {
+    for (const [suite, parsed] of suiteRows) {
+      if (parsed.length === 0) {
         throw new Error(
           `[Validation Error] No benchmark results parsed for suite "${suite}" in ${spec.sourceFile}`
         );
+      }
+    }
+    for (const [suite, markers] of Object.entries(spec.requiredSuiteCases ?? {})) {
+      const scopedRows = suiteRows.get(suite) ?? [];
+      for (const marker of markers) {
+        const matches =
+          marker instanceof RegExp ? (name) => marker.test(name) : (name) => name.includes(marker);
+        if (!scopedRows.some((row) => matches(row.name))) {
+          throw new Error(
+            `[Validation Error] Required benchmark case "${marker}" missing in suite "${suite}" (${spec.sourceFile})`
+          );
+        }
       }
     }
     packageRows.set(spec.sourceFile, rows);
