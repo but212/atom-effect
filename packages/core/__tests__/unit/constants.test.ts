@@ -17,12 +17,14 @@ describe('Constants Integrity', () => {
 
   describe('IS_DEV', () => {
     it.each([
-      ['__DEV__ is defined', '__DEV__', true, true],
-      ['all dev indicators are missing', null, undefined, false],
+      ['__DEV__ is defined', 'production', '__DEV__', true, true],
+      ['all dev indicators are missing', 'production', null, undefined, false],
+      ['NODE_ENV is unset and no dev flags exist', undefined, null, undefined, false],
     ] as const)(
       'should evaluate IS_DEV when %s',
-      async (_desc, globalKey, globalValue, expectedIsDev) => {
+      async (_desc, nodeEnv, globalKey, globalValue, expectedIsDev) => {
         const originalDevFlag = import.meta.env?.DEV;
+        const originalNodeEnv = process.env.NODE_ENV;
         const target = globalThis as Record<string, unknown>;
         const snapshots = DEV_INDICATORS.map((key) => ({
           key,
@@ -32,7 +34,11 @@ describe('Constants Integrity', () => {
         for (const key of DEV_INDICATORS) Reflect.deleteProperty(target, key);
         try {
           vi.resetModules();
-          vi.stubEnv('NODE_ENV', 'production');
+          if (nodeEnv === undefined) {
+            delete process.env.NODE_ENV;
+          } else {
+            vi.stubEnv('NODE_ENV', nodeEnv);
+          }
           if (import.meta.env) {
             // @ts-expect-error - modifying readonly property for testing
             import.meta.env.DEV = false;
@@ -46,6 +52,8 @@ describe('Constants Integrity', () => {
         } finally {
           vi.unstubAllEnvs();
           vi.unstubAllGlobals();
+          if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+          else process.env.NODE_ENV = originalNodeEnv;
           if (import.meta.env) {
             // @ts-expect-error - restoring readonly property
             import.meta.env.DEV = originalDevFlag;

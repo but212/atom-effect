@@ -143,7 +143,9 @@ export const UNINITIALIZED_EPOCH = -1;
  * ```
  */
 export const IS_DEV: boolean =
-  (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') ||
+  (typeof process !== 'undefined' &&
+    process.env?.NODE_ENV !== undefined &&
+    process.env.NODE_ENV !== 'production') ||
   (typeof __DEV__ !== 'undefined' && Boolean(__DEV__)) ||
   (typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV));
 
