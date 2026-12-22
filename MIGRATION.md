@@ -1,12 +1,12 @@
 # Migration Guide
 
-Breaking changes and upgrade steps for `@but212/atom-effect` and `@but212/atom-effect-jquery`, newest first. Every section mirrors the matching entry in [CHANGELOG.md](./CHANGELOG.md).
+Breaking changes and upgrade steps for `@but212/atom-effect` and `@but212/atom-effect-jquery`, newest first (mirrors [CHANGELOG.md](./CHANGELOG.md)).
 
 | Version    | Package | Breaking change                                                                                                                  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | v0.36.0    | Core    | `globalScheduler.schedule()` returns `void`; `IS_DEV` static evaluation; `composeLens` and error `_tag` removed                  |
 | v0.36.0    | jQuery  | `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()` removed                                               |
-| v0.36.0    | Utils   | `@but212/atom-effect-utils` removed (`isPromise`, `shallowEqual` moved to `@but212/atom-effect`); `Result.isErr()` and `SlotBuffer.dispose()` removed |
+| v0.36.0    | Utils   | `@but212/atom-effect-utils` removed (`isPromise`, `shallowEqual` moved to `@but212/atom-effect`)                                |
 | v0.35.0    | jQuery  | `$.route`, `$.atomFetch`, `$.useAtomComponent`, `$.provideAtom`, `$.injectAtom` and their types removed                          |
 | v0.35.0    | jQuery  | `$.atomNav` removed                                                                                                              |
 | v0.35.0    | jQuery  | `$.atomLens`, `$.composeLens`, `$.lensFor`, `$.mergeLenses`, `$.mergeAtoms`, `$.isComputed`, `$.isEffect`, `$.untracked` removed |
@@ -20,24 +20,70 @@ Breaking changes and upgrade steps for `@but212/atom-effect` and `@but212/atom-e
 
 ## 1. v0.36.0
 
-### Core: Scheduler, `IS_DEV`, `composeLens`, and error `_tag` changes
+### 1.1 Core: Scheduler, `IS_DEV`, `composeLens`, and error `_tag` changes
 
-- `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (instead of returning `Result<void, Error>`).
-- Aggregate execution overflow now uses `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` instead of `AggregateExecutionLimitError`. During a queued flush, the scheduler logs the error and calls `globalScheduler.onOverflow` if configured; `aeNextTick()` does not reject for this overflow. A direct `effect()` or `.run()` call can throw this error if it hits the limit.
+- `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (was `Result<void, Error>`).
+- Aggregate execution overflow reports `SchedulerError` (`code: 'ERR_AGGREGATE_EXECUTION_LIMIT'`, was `AggregateExecutionLimitError`). Queued flushes log it and invoke `globalScheduler.onOverflow`; `aeNextTick()` does not reject. Direct `effect()` or `.run()` calls may throw.
 - `IS_DEV` is evaluated statically from `NODE_ENV`, `__DEV__`, and `import.meta.env.DEV`; `globalThis.__ATOM_DEBUG__` and `sessionStorage` lookups are removed.
-- `composeLens` is removed from public exports; use `atomLens(lens, path)` directly.
-- `_tag` is removed from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`; use `instanceof` or `.name` / `.code` instead.
+- `composeLens` removed from public exports; use `atomLens(lens, path)`.
+- `_tag` removed from `AtomError`, `ComputedError`, `EffectError`, and `SchedulerError`; use `instanceof`, `.name`, or `.code`.
 
-### jQuery: `atomForm` and form-binding APIs removed
+#### Migration Steps
 
-- `.atomForm()`, `atomBind({ form })`, `FormOptions`, and `refreshFormBinding()` are removed; use `.atomVal()` and `.atomChecked()` for two-way form control bindings.
-- The deprecated `DisposableWritableAtom` type alias is removed; use `WritableAtom`.
+**Before:**
 
-### Utils: Package removal and `Result` / `SlotBuffer` changes
+```typescript
+import { composeLens, globalScheduler } from '@but212/atom-effect';
 
-- `@but212/atom-effect-utils` is removed; import `isPromise` and `shallowEqual` from `@but212/atom-effect` instead. `Equal`, `Merge`, `Prettify`, `UnionToIntersection`, and `mergeValues` are no longer publicly exported.
-- `Result.isErr()` is removed; narrow `Err` by checking `!result.ok`.
-- `SlotBuffer.prototype.dispose()` is removed; call `buffer.clear()` directly.
+const result = globalScheduler.schedule(job);
+if (!result.ok) handle(result.error);
+
+const nested = composeLens(lens, 'a.b');
+if (err._tag === 'SchedulerError') handle(err);
+```
+
+**After:**
+
+```typescript
+import { SchedulerError, atomLens, globalScheduler } from '@but212/atom-effect';
+
+globalScheduler.schedule(job); // throws SchedulerError on invalid jobs in IS_DEV
+
+const nested = atomLens(lens, 'a.b');
+if (err instanceof SchedulerError) handle(err);
+```
+
+For runtime dev-mode toggling, replace `globalThis.__ATOM_DEBUG__` / `sessionStorage` usage with build-time `NODE_ENV`, `__DEV__`, or `import.meta.env.DEV`.
+
+### 1.2 jQuery: `atomForm` and form-binding APIs removed
+
+- `.atomForm()`, `atomBind({ form })`, `FormOptions`, and `refreshFormBinding()` are removed.
+- The deprecated `DisposableWritableAtom` type alias is removed.
+
+#### Migration Steps
+
+Use `.atomVal()` / `.atomChecked()` for two-way bindings, and `WritableAtom` instead of `DisposableWritableAtom`.
+
+### 1.3 Utils: `@but212/atom-effect-utils` removed
+
+- `@but212/atom-effect-utils` removed (no longer published).
+- `Equal`, `Merge`, `Prettify`, `UnionToIntersection`, and `mergeValues` are no longer exported.
+
+#### Migration Steps
+
+Remove `@but212/atom-effect-utils` from `package.json`; import `isPromise` and `shallowEqual` from `@but212/atom-effect`.
+
+**Before:**
+
+```typescript
+import { isPromise, shallowEqual } from '@but212/atom-effect-utils';
+```
+
+**After:**
+
+```typescript
+import { isPromise, shallowEqual } from '@but212/atom-effect';
+```
 
 ---
 
@@ -101,6 +147,9 @@ import { atomLens, mergeAtoms, untracked } from '@but212/atom-effect';
 
 ### 2.4 Utils: `Result` reduction
 
+> [!NOTE]
+> `@but212/atom-effect-utils` was removed in v0.36.0 (see [1.3](#13-utils-but212atom-effect-utils-removed)). This section applies only if you stay on v0.35.x.
+
 `Result` now exposes only `ok`, `err`, `isErr`, `unwrap`, and `tryCatch`. Removed: `isOk`, `match`, `expect`, `unwrapOr`, `unwrapOrElse`, `map`, `mapErr`, `andThen`, `tryAsync`, `equals`, `all`, `fromPredicate`, `fromThrowable`, and `isResult()` with its runtime brand symbols.
 
 #### Migration Steps
@@ -129,7 +178,7 @@ const value = r.ok ? r.value : fallback;
 - **Core `{ sync: true }` atoms:** a subscriber that writes back to its own atom now reports a `SchedulerError` and drops the pending notification instead of cycling forever.
 - **Core lenses:** a sub-path write through a lens rooted at a merged lens now throws (reads are unchanged). Write the whole value to the merged lens, or write to the owning source atom.
 - **jQuery `atomList`:** `onRemove` runs once per removed item. It previously ran twice for items whose key left the list.
-- **jQuery `atomForm`:** a field write in a multi-atom form mutates only the source atom that owns the path (the last source defining it, falling back to the first). An empty source array is rejected with a named error at the binding boundary.
+- **jQuery `atomForm`** *(removed in v0.36.0; see [1.2](#12-jquery-atomform-and-form-binding-apis-removed))*: a field write in a multi-atom form mutates only the source atom that owns the path (the last source defining it, falling back to the first). An empty source array is rejected with a named error at the binding boundary.
 
 ---
 
@@ -261,4 +310,4 @@ The CDN entry point is now the explicit UMD bundle path.
 
 ## Support
 
-If you encounter any issues during migration, please open an issue on our [GitHub Issues](https://github.com/but212/atom-effect/issues) page.
+Report migration issues on [GitHub Issues](https://github.com/but212/atom-effect/issues).
