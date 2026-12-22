@@ -47,7 +47,7 @@ describe('Constants Integrity', () => {
           if (globalKey !== null) {
             vi.stubGlobal(globalKey, globalValue);
           }
-          const constantsModule = await import('../../src/constants');
+          const constantsModule = await import('../../src/internal/constants');
           expect(constantsModule.IS_DEV).toBe(expectedIsDev);
         } finally {
           vi.unstubAllEnvs();

@@ -20,8 +20,8 @@ describe('Dependency Graph Safety', () => {
 
     it('does not throw when a cyclic node has cyclePolicy fallback — uses errorFallback as recursive base case', () => {
       // c1 -> c2 -> c1: when c1 is RECOMPUTING and c2 tries to read c1,
-      // c1 returns its errorFallback instead of throwing.
-      // This means the cycle resolves to a finite value rather than a stack overflow.
+      // c1 returns its errorFallback (0) immediately at re-entry without throwing,
+      // without polluting c2 into REJECTED/DIRTY, and without mutual subscriptions.
       const box = { c2: null as ReturnType<typeof computed<number>> | null };
       const useCycle = atom(true);
 
@@ -31,11 +31,15 @@ describe('Dependency Graph Safety', () => {
       });
       box.c2 = computed(() => computed1.value + 1);
 
-      // No throw — cycle terminates via errorFallback in REJECTED state
       expect(() => computed1.value).not.toThrow();
-      expect(computed1.value).toBe(0);
-      expect(computed1.state).toBe('rejected');
-      expect(computed1.lastError?.message).toContain('Circular');
+      // c2 receives c1's fallback (0) => 1; c1 receives c2 (1) => 2
+      expect(computed1.value).toBe(2);
+      expect(computed1.state).toBe('resolved');
+      expect(computed1.lastError).toBeNull();
+      expect(box.c2.state).toBe('resolved');
+      expect(box.c2.subscriberCount()).toBe(1);
+      // No mutual subscription from c2 back to c1 on re-entry collision
+      expect(computed1.subscriberCount()).toBe(0);
 
       useCycle.value = false;
       expect(computed1.value).toBe(7);

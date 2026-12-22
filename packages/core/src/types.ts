@@ -7,8 +7,8 @@
  */
 
 import type { Merge } from '@but212/atom-effect-utils';
-import type { AsyncState, BRAND } from '@/constants';
-import type { SlotBuffer } from '@/utils/slot-buffer';
+import type { AsyncState, BRAND } from '@/internal/constants';
+import type { SlotBuffer } from '@/internal/slot-buffer';
 
 /**
  * A process-local numeric identifier for reactive nodes.
@@ -62,7 +62,6 @@ export interface ReactiveRecord<T = unknown> extends Dependency<T> {
   readonly id: DependencyId;
   version: number;
   flags: number;
-  _lastSeenEpoch: number;
   _error?: Error | null;
   readonly isComputed: boolean;
 }
@@ -148,6 +147,18 @@ export interface DependencyLink {
   unsubscribeCallback: () => void;
 }
 
+export interface DependencySnapshot {
+  node: ReactiveRecord;
+  version: number;
+}
+
+/**
+ * Ordering phase for batch rollback actions.
+ * `'source'` nodes (atoms) restore before `'derived'` nodes (computed/lens).
+ * @internal
+ */
+export type RollbackPhase = 'source' | 'derived';
+
 /**
  * Minimal contract required by `nodeSubscribe` and `nodeNotifySubscribers`.
  * @internal
@@ -167,13 +178,13 @@ export interface SessionNode {
 }
 
 /**
- * Flat state contract for reactive consumers managed by `tracker.ts` functions.
+ * Flat state contract for reactive consumers managed by `tracking.ts`.
  * @internal
  */
 export interface TrackerNode extends DependencySubscriber {
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _trackEpoch: number;
   _trackCount: number;
+  _seenDeps?: Set<ReactiveRecord> | null;
 }
 
 /**

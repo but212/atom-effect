@@ -12,7 +12,7 @@ Pull requests must pass all checks enforced by [ci.yml](./.github/workflows/ci.y
 
 - **Monorepo Structure & Validation Protocol**: [AGENTS.md](./AGENTS.md)
 - **Core Runtime & V8 Invariants**: [context.md](./context.md)
-- **Git, Naming, Documentation & Markdown Rules**: [docs/conventions/](./docs/conventions/)
+- **Git, Naming, Documentation & Markdown Rules**: [docs/convention.md](./docs/convention.md)
 
 ## Contribution Policy
 

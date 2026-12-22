@@ -10,7 +10,7 @@ export default defineVitestBenchConfig(import.meta.dirname, {
       headless: true,
       instances: [{ browser: 'chromium' }],
     },
-    setupFiles: ['./__benchmarks__/utils/global-setup.ts'],
+    setupFiles: ['./__benchmarks__/global-setup.ts'],
     reporters: ['verbose'],
   },
 });

@@ -6,7 +6,7 @@
 
 - [README](README.md) — Packages, development scripts, contributing, changelog
 - [Project Context](context.md) — Architecture & runtime invariants (Core, jQuery, Utils)
-- [Agent Operating Guide](AGENTS.md) — Commands, validation, constraints, and `docs/conventions/`
+- [Agent Operating Guide](AGENTS.md) — Commands, validation, constraints, and `docs/convention.md`
 
 ## Reference & Benchmarks
 

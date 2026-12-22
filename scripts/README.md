@@ -8,19 +8,16 @@ The `update-benchmarks.js` script parses raw Vitest benchmark execution logs and
 
 ### How It Works
 
-1. **Log Parsing**: Reads raw text outputs (`core-micro.txt`, `core-macro.txt`, `core-state.txt`, `jquery-micro.txt`, `jquery-macro.txt`) from the workspace root or an optional input directory.
+1. **Log Parsing**: Reads raw text outputs (`core.txt`, `jquery.txt`) from the workspace root or an optional input directory.
 2. **Version Metadata**: Reads each package's `version` directly from its `package.json`.
-3. **Full Regeneration**: Overwrites each `BENCHMARKS.md` with normalized suite tables using the exact benchmark case names emitted by Vitest.
+3. **Full Regeneration**: Overwrites each `BENCHMARKS.md` with a normalized results table using the exact benchmark case names emitted by Vitest.
 
 ### Prerequisites
 
 Ensure the raw benchmark logs are located at the root of the workspace, or pass the directory containing them as the first argument:
 
-- `core-micro.txt`
-- `core-macro.txt`
-- `core-state.txt`
-- `jquery-macro.txt`
-- `jquery-micro.txt`
+- `core.txt`
+- `jquery.txt`
 
 ### Usage
 
@@ -41,8 +38,8 @@ node --test scripts/update-benchmarks.test.js
 
 ### Affected Documentation Files
 
-- `packages/core/docs/BENCHMARKS.md` (Auto-generated suite tables)
-- `packages/jquery/docs/BENCHMARKS.md` (Auto-generated suite tables)
+- `packages/core/docs/BENCHMARKS.md` (Auto-generated results table)
+- `packages/jquery/docs/BENCHMARKS.md` (Auto-generated results table)
 
 ## Release Helper (`release-helper.js`)
 

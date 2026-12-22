@@ -1,4 +1,5 @@
-import { vi } from 'vitest';
+import { expect, vi } from 'vitest';
+import { batch } from '@/internal/scheduler';
 
 export function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -16,3 +17,14 @@ export async function flushPromiseHandlers(): Promise<void> {
 }
 
 export const silenceConsoleError = () => vi.spyOn(console, 'error').mockImplementation(() => {});
+
+export const silenceConsoleWarn = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+export const expectBatchRollback = (fn: () => void, message = 'rollback') => {
+  expect(() => {
+    batch(() => {
+      fn();
+      throw new Error(message);
+    });
+  }).toThrow(message);
+};

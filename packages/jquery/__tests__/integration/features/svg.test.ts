@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import $ from '@/index';
-import { setupDOMCleanup } from '../../utils/test-helpers';
+import { setupDOMCleanup } from '../../test-helpers';
 
 describe('SVG Support', () => {
   const SVG_NS = 'http://www.w3.org/2000/svg';

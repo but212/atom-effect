@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest';
-import { isPromise, mergeValues, shallowEqual } from '@/index';
+import { assertType, describe, expect, it } from 'vitest';
+import {
+  type Equal,
+  isPromise,
+  type Merge,
+  mergeValues,
+  type Prettify,
+  shallowEqual,
+  type UnionToIntersection,
+} from '@/index';
 
 const thenMethod = {
   then(resolve: () => void) {
@@ -113,5 +121,41 @@ describe('mergeValues', () => {
   it('should support custom reader strategies such as peek', () => {
     const source = { peek: () => ({ value: 1 }) };
     expect(mergeValues([source], (item) => item.peek())).toEqual({ value: 1 });
+  });
+});
+
+describe('Type Utilities', () => {
+  describe('Logic Primitives', () => {
+    it('Equal should detect exact identity', () => {
+      assertType<Equal<string, string>>(true);
+      assertType<Equal<string, number>>(false);
+      assertType<Equal<{ a: number }, { a: number }>>(true);
+
+      // Strict cases
+      assertType<Equal<ReturnType<typeof JSON.parse>, unknown>>(false);
+      assertType<Equal<{ readonly a: number }, { a: number }>>(false);
+    });
+  });
+
+  describe('Structural Utilities', () => {
+    it('UnionToIntersection should convert unions to intersections', () => {
+      type UnionType = { a: string } | { b: number };
+      type IntersectionType = { a: string } & { b: number };
+      assertType<Equal<UnionToIntersection<UnionType>, IntersectionType>>(true);
+    });
+
+    it('Prettify should resolve intersections into a single flat object', () => {
+      type IntersectedType = { a: string } & { b: number };
+      type PrettifiedType = Prettify<IntersectedType>;
+      // Even though IntersectedType and PrettifiedType are structurally the same,
+      // Prettify makes them a single object type.
+      assertType<Equal<PrettifiedType, { a: string; b: number }>>(true);
+    });
+
+    it('Merge should flatten unions into a single intersected object type', () => {
+      type UnionType = { a: string } | { b: number };
+      type MergedType = Merge<UnionType>;
+      assertType<Equal<MergedType, { a: string; b: number }>>(true);
+    });
   });
 });
