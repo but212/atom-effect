@@ -14,13 +14,11 @@ const rawResultFiles = [
   'core-state.txt',
   'jquery-macro.txt',
   'jquery-micro.txt',
-  'utils-all.txt',
 ];
 
 const documentationFiles = [
   'packages/core/docs/BENCHMARKS.md',
   'packages/jquery/docs/BENCHMARKS.md',
-  'packages/utils/docs/BENCHMARKS.md',
 ];
 
 const sampleBenchmarkOutput =

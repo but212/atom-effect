@@ -1,7 +1,7 @@
 /**
  * @file update-benchmarks.js
  * @description Automatically parses Vitest benchmark text outputs and surgically updates
- * the markdown documentation tables across the core, jquery, and utils packages.
+ * the markdown documentation tables across the core and jquery packages.
  *
  * To ensure structural integrity, it dynamically maps table headers to column indexes
  * and throws descriptive errors if expected headers are missing or mutated.
@@ -27,7 +27,6 @@ const RAW_RESULT_FILES = [
   'core-state.txt',
   'jquery-macro.txt',
   'jquery-micro.txt',
-  'utils-all.txt',
 ];
 
 /**

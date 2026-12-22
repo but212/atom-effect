@@ -22,9 +22,6 @@ jobs:
           - package: core
             type: state
             playwright: "false"
-          - package: utils
-            type: all
-            playwright: "false"
           - package: jquery
             type: micro
             playwright: "true"
@@ -83,23 +80,19 @@ jobs:
         run: |
           git diff --check -- \
             packages/core/docs/BENCHMARKS.md \
-            packages/jquery/docs/BENCHMARKS.md \
-            packages/utils/docs/BENCHMARKS.md
+            packages/jquery/docs/BENCHMARKS.md
           test -s packages/core/docs/BENCHMARKS.md
           test -s packages/jquery/docs/BENCHMARKS.md
-          test -s packages/utils/docs/BENCHMARKS.md
 
       - name: Create commit-ready benchmark documentation patch
         shell: bash
         run: |
           git diff --binary -- \
             packages/core/docs/BENCHMARKS.md \
-            packages/jquery/docs/BENCHMARKS.md \
-            packages/utils/docs/BENCHMARKS.md > benchmark-docs.patch
+            packages/jquery/docs/BENCHMARKS.md > benchmark-docs.patch
           git diff --stat -- \
             packages/core/docs/BENCHMARKS.md \
-            packages/jquery/docs/BENCHMARKS.md \
-            packages/utils/docs/BENCHMARKS.md > benchmark-docs-summary.txt
+            packages/jquery/docs/BENCHMARKS.md > benchmark-docs-summary.txt
 
       - name: Upload benchmark results
         uses: actions/upload-artifact@v7
@@ -108,6 +101,5 @@ jobs:
           path: |
             packages/core/docs/BENCHMARKS.md
             packages/jquery/docs/BENCHMARKS.md
-            packages/utils/docs/BENCHMARKS.md
             benchmark-docs.patch
             benchmark-docs-summary.txt

@@ -22,7 +22,6 @@ Ensure the raw benchmark logs are located at the root of the workspace, or pass 
 - `core-state.txt`
 - `jquery-macro.txt`
 - `jquery-micro.txt`
-- `utils-all.txt`
 
 ### Usage
 
@@ -45,7 +44,6 @@ node --test scripts/update-benchmarks.test.js
 
 - `packages/core/docs/BENCHMARKS.md` (Overview and detailed tables)
 - `packages/jquery/docs/BENCHMARKS.md` (Overview, highlights, and detailed tables)
-- `packages/utils/docs/BENCHMARKS.md` (Overview and detailed tables)
 
 ## Release Helper (`release-helper.js`)
 
