@@ -36,8 +36,6 @@ jobs:
 
       - name: Publish to NPM
         run: pnpm -r publish --no-git-checks --provenance --access public
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v3
