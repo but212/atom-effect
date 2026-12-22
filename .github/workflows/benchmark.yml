@@ -7,26 +7,15 @@ on:
 
 jobs:
   benchmark:
-    name: ${{ matrix.package }} (${{ matrix.type }})
+    name: ${{ matrix.package }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
         include:
           - package: core
-            type: micro
-            playwright: "false"
-          - package: core
-            type: macro
-            playwright: "false"
-          - package: core
-            type: state
             playwright: "false"
           - package: jquery
-            type: micro
-            playwright: "true"
-          - package: jquery
-            type: macro
             playwright: "true"
 
     steps:
@@ -43,13 +32,13 @@ jobs:
         working-directory: packages/${{ matrix.package }}
         run: |
           mkdir -p ../../results
-          pnpm bench:${{ matrix.type }} > ../../results/${{ matrix.package }}-${{ matrix.type }}.txt
+          pnpm bench > ../../results/${{ matrix.package }}.txt
 
       - name: Upload temporary result
         uses: actions/upload-artifact@v7
         with:
-          name: benchmark-raw-${{ matrix.package }}-${{ matrix.type }}
-          path: results/${{ matrix.package }}-${{ matrix.type }}.txt
+          name: benchmark-raw-${{ matrix.package }}
+          path: results/${{ matrix.package }}.txt
 
   collect-results:
     name: Collect Results

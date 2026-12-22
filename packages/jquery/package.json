@@ -42,8 +42,10 @@
     "lint": "biome check .",
     "lint:fix": "biome check --write .",
     "bench": "vitest bench --config vitest.bench.config.ts",
-    "bench:micro": "pnpm run bench __benchmarks__/micro",
-    "bench:macro": "pnpm run bench __benchmarks__/macro",
+    "bench:micro": "pnpm run bench __benchmarks__/micro.bench.ts",
+    "bench:patch": "pnpm run bench __benchmarks__/patch.bench.ts",
+    "bench:sanitize": "pnpm run bench __benchmarks__/sanitize.bench.ts",
+    "bench:macro": "pnpm run bench __benchmarks__/macro.bench.ts",
     "prepublishOnly": "pnpm run build"
   },
   "author": "but212",

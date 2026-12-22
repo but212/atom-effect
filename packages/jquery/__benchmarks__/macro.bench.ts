@@ -4,8 +4,8 @@
  */
 
 import { describe, test } from 'vitest';
-import $ from '../../dist';
-import { macroBenchOptions, withContainer } from '../utils/setup';
+import $ from '../dist';
+import { macroBenchOptions, withContainer } from './utils';
 
 // ============================================================================
 // 1. Todo App: Comprehensive Workflow (CRUD + Stats)

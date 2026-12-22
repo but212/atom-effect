@@ -1,6 +1,6 @@
 /**
  * @fileoverview Benchmark setup utilities for jQuery bindings
- * @description Common utilities, DOM helpers, and benchmark options
+ * @description Common utilities, DOM helpers, and benchmark options.
  */
 
 import $ from 'jquery';

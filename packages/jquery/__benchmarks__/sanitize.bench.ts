@@ -1,12 +1,11 @@
+/**
+ * @fileoverview Micro-benchmarks for HTML/URL/CSS sanitization helpers.
+ */
+
 import { describe, test } from 'vitest';
-// Internal module import: sanitize helpers and sanitizeCache are not re-exported from ../../dist.
-import {
-  isDangerousCssValue,
-  isDangerousUrl,
-  sanitizeCache,
-  sanitizeHtml,
-} from '../../src/sanitize';
-import { microBenchOptions } from '../utils/setup';
+// Internal module import: sanitize helpers and sanitizeCache are not re-exported from ../dist.
+import { isDangerousCssValue, isDangerousUrl, sanitizeCache, sanitizeHtml } from '../src/sanitize';
+import { microBenchOptions } from './utils';
 
 describe('Sanitize: Safe Content & Vulnerability checks', () => {
   const mediumSafeHtml =

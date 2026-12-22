@@ -1,6 +1,11 @@
+/**
+ * @fileoverview Micro-benchmarks for jQuery method override overhead (initAEJ patch mode).
+ * @description Isolated in its own file because initAEJ mutates global jQuery prototype methods.
+ */
+
 import { afterAll, describe, test } from 'vitest';
-import $, { initAEJ } from '../../dist';
-import { microBenchOptions, withContainer } from '../utils/setup';
+import $, { initAEJ } from '../dist';
+import { microBenchOptions, withContainer } from './utils';
 
 describe('Patch: jQuery method overrides overhead', () => {
   const cases = [
