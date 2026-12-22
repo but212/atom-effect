@@ -6,8 +6,7 @@ import {
 } from '@/core/effect-factory';
 import * as registry from '@/core/registry';
 import $ from '@/index';
-import { debug } from '@/utils/debug';
-import { createDeferred, setupDOMCleanup } from '../utils/test-helpers';
+import { createDeferred, setupDOMCleanup, silenceDebugError } from '../utils/test-helpers';
 
 describe('Effect Factory', () => {
   const { appendToBody } = setupDOMCleanup();
@@ -146,7 +145,7 @@ describe('Effect Factory', () => {
     it('Error Handling: reports promise rejections to the debug module', async () => {
       const error = new Error('async-fail');
       const rej = Promise.reject(error);
-      const errorSpy = vi.spyOn($.debug, 'error').mockImplementation(() => {});
+      const errorSpy = silenceDebugError();
 
       $(document.createElement('div')).atomText(rej);
 
@@ -155,7 +154,7 @@ describe('Effect Factory', () => {
     });
 
     it('handles updater error gracefully by logging error', () => {
-      const errorSpy = vi.spyOn($.debug, 'error').mockImplementation(() => {});
+      const errorSpy = silenceDebugError();
       $.debug.enabled = true;
       const element = document.createElement('div');
       registerReactiveEffect(
@@ -192,7 +191,7 @@ describe('Effect Factory', () => {
     });
 
     it('Isolation: a throwing source in atomBind does not block sibling bindings', async () => {
-      const errorSpy = vi.spyOn(debug, 'error').mockImplementation(() => {});
+      const errorSpy = silenceDebugError();
       const element = document.createElement('div');
       const shouldFail = $.atom(true);
       const title = $.atom('t1');

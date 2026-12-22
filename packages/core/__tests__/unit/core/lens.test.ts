@@ -1,3 +1,4 @@
+import { expectBatchRollback } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { FLAGS } from '@/constants';
 import {
@@ -6,7 +7,6 @@ import {
   atomLens,
   BRAND,
   BrandFlags,
-  batch,
   computed,
   effect,
   getPathValue,
@@ -241,9 +241,6 @@ describe('Lens System', () => {
       ['nullish root (undefined)', undefined, ['a'], undefined],
       ['missing object path', {}, ['a'], undefined],
       ['missing primitive prop', 'hello', ['invalidProp'], undefined],
-      ['forbidden __proto__', {}, ['__proto__'], undefined],
-      ['forbidden constructor', {}, ['constructor'], undefined],
-      ['forbidden prototype', {}, ['prototype'], undefined],
     ])('handles %s', (_desc, target, path, expected) => {
       expect(getPathValue(target, path)).toBe(expected);
     });
@@ -577,6 +574,13 @@ describe('Lens System', () => {
   });
 
   describe('security & prototype pollution', () => {
+    it.each(['__proto__', 'constructor', 'prototype'])(
+      'should block reading forbidden property %s on plain objects',
+      (key) => {
+        expect(getPathValue({}, [key])).toBeUndefined();
+      }
+    );
+
     it('should block prototype pollution attempts', () => {
       const store = atom({ data: {} });
       const malicious = ['__proto__.polluted', 'constructor.prototype.polluted'];
@@ -909,14 +913,11 @@ describe('Lens System', () => {
 
       const initialVersion = (countLens as unknown as ReactiveRecord).version;
 
-      expect(() => {
-        batch(() => {
-          root.value = { count: 1 };
-          expect(countLens.value).toBe(1);
-          expect(derived.value).toBe(10);
-          throw new Error('rollback');
-        });
-      }).toThrow('rollback');
+      expectBatchRollback(() => {
+        root.value = { count: 1 };
+        expect(countLens.value).toBe(1);
+        expect(derived.value).toBe(10);
+      });
 
       await aeNextTick();
 
@@ -944,12 +945,9 @@ describe('Lens System', () => {
       expect(countLens.value).toBe(0);
       expect((countLens as unknown as ReactiveRecord).flags & FLAGS.DIRTY).toBe(0);
 
-      expect(() => {
-        batch(() => {
-          root.value = { count: 1 };
-          throw new Error('rollback-unseen-dirty');
-        });
-      }).toThrow('rollback-unseen-dirty');
+      expectBatchRollback(() => {
+        root.value = { count: 1 };
+      }, 'rollback-unseen-dirty');
 
       expect(root.value.count).toBe(0);
       expect((countLens as unknown as ReactiveRecord).flags & FLAGS.DIRTY).toBe(0);

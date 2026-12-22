@@ -1,7 +1,7 @@
 import $ from 'jquery';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
 import { bindOn } from '@/bindings/chainable';
-import { setupDOMCleanup } from '../utils/test-helpers';
+import { setupDOMCleanup, silenceConsoleWarn } from '../utils/test-helpers';
 import '@/index';
 
 describe('Chainable Methods', () => {
@@ -483,7 +483,7 @@ describe('Chainable Methods', () => {
 
   describe('Safety & Robustness', () => {
     it('Security: atomAttr blocks dangerous attributes, srcdoc, style, and srcset', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const warnSpy = silenceConsoleWarn();
       const $div = appendToBody('<div>');
       const $iframe = appendToBody('<iframe>');
       const $img = appendToBody('<img>');
@@ -505,7 +505,7 @@ describe('Chainable Methods', () => {
     });
 
     it('Security: atomProp blocks dangerous properties, URLs, srcset, and style', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const warnSpy = silenceConsoleWarn();
       const $div = appendToBody('<div>');
       const $img = appendToBody('<img>');
       const $link1 = appendToBody('<a>');
@@ -529,7 +529,7 @@ describe('Chainable Methods', () => {
     });
 
     it('Guards & invalid arguments: warns on invalid usage and ignores null maps', () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const warnSpy = silenceConsoleWarn();
       const $div = $('<div>');
       const $input = $('<input>');
 
@@ -629,7 +629,7 @@ describe('Chainable Methods', () => {
     });
 
     it('atomAttr: filterSafeMap isolates caller mutations and handles __proto__ safely', async () => {
-      vi.spyOn(console, 'warn').mockImplementation(() => {});
+      silenceConsoleWarn();
       const a = $.atom('first');
       const b = $.atom('second');
       const attrs: Record<string, unknown> = { title: a };

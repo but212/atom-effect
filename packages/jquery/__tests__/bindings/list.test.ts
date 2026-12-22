@@ -3,7 +3,7 @@ import { injectKeyToHtml, type ListContext } from '@/bindings/list/dom';
 import { resolveEventTarget } from '@/bindings/list/index';
 import * as registry from '@/core/registry';
 import $ from '@/index';
-import { createDeferred, setupDOMCleanup } from '../utils/test-helpers';
+import { createDeferred, setupDOMCleanup, silenceConsoleWarn } from '../utils/test-helpers';
 
 describe('$.atomList (Integration)', () => {
   const EXPANDO = 'data-test-expando';
@@ -895,7 +895,7 @@ describe('$.atomList (Integration)', () => {
     });
 
     it('should not clobber head item event routing when duplicate keys are present at boundary during reconciliation', async () => {
-      const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const warnSpy = silenceConsoleWarn();
       const handler = vi.fn();
       const items = $.atom([
         { id: 'a', val: 'head' },
@@ -933,8 +933,6 @@ describe('$.atomList (Integration)', () => {
       expect(handler.mock.calls[0]?.[1]).toBe(0);
 
       expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('Duplicate key "a" at index 2'));
-
-      warnSpy.mockRestore();
     });
   });
 

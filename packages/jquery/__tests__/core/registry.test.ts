@@ -2,10 +2,15 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
 import * as registry from '@/core/registry';
 import $, { cleanup, disableAutoCleanup, enableAutoCleanup } from '@/index';
-import { setupDOMCleanup } from '../utils/test-helpers';
+import { setupDOMCleanup, silenceConsoleError, silenceDebugError } from '../utils/test-helpers';
 
 describe('Binding Registry', () => {
   const { appendToBody } = setupDOMCleanup();
+  const createShadowHost = (mode: ShadowRootMode = 'open', parent: ParentNode = document.body) => {
+    const host = parent.appendChild(document.createElement('div'));
+    const shadow = host.attachShadow({ mode });
+    return { host, shadow };
+  };
   beforeEach(() => {
     document.body.innerHTML = '';
     $.initAEJ({ patch: true, autoCleanup: true });
@@ -37,7 +42,7 @@ describe('Binding Registry', () => {
       {
         label: 'atomMount teardown',
         setup: ($el: JQuery) => {
-          const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+          const consoleSpy = silenceConsoleError();
           $el.atomText($.atom('test'));
           $el.atomMount(() => () => {
             throw new Error('cleanup error');
@@ -53,7 +58,7 @@ describe('Binding Registry', () => {
       {
         label: 'registry.onCleanup',
         setup: ($el: JQuery) => {
-          const debugSpy = vi.spyOn($.debug, 'error').mockImplementation(() => {});
+          const debugSpy = silenceDebugError();
           $.debug.enabled = true;
           registry.onCleanup($el[0] as HTMLElement, () => {
             throw new Error('cleanup failed');
@@ -68,7 +73,7 @@ describe('Binding Registry', () => {
       {
         label: 'registry.setTeardown',
         setup: ($el: JQuery) => {
-          const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+          const consoleSpy = silenceConsoleError();
           const task = vi.fn();
           const el = $el[0] as HTMLElement;
           registry.onCleanup(el, task);
@@ -98,7 +103,6 @@ describe('Binding Registry', () => {
           cleanupFn($element);
           verify($element, spy);
         } finally {
-          spy.mockRestore();
           $element.remove();
         }
       }
@@ -271,11 +275,9 @@ describe('Binding Registry', () => {
       $.initAEJ({ patch: false, autoCleanup: false });
       const source = $.atom('active');
       const roots = Array.from({ length: 2 }, () => {
-        const host = document.createElement('div');
-        appendToBody(host);
-        const root = host.attachShadow({ mode: 'open' });
-        enableAutoCleanup(root);
-        return root;
+        const { shadow } = createShadowHost('open');
+        enableAutoCleanup(shadow);
+        return shadow;
       });
       const children = roots.map((root) => {
         const child = document.createElement('span');
@@ -353,8 +355,7 @@ describe('Binding Registry', () => {
       'cleans a moved binding left inside the %s shadow root after reattachment',
       async (mode) => {
         const ancestor = document.body.appendChild(document.createElement('section'));
-        const host = ancestor.appendChild(document.createElement('div'));
-        const shadow = host.attachShadow({ mode });
+        const { shadow } = createShadowHost(mode, ancestor);
         const child = ancestor.appendChild(document.createElement('span'));
         const source = $.atom('bound');
         const $child = $(child).atomText(source);
@@ -379,8 +380,7 @@ describe('Binding Registry', () => {
     it.each([false, true])(
       'does not mutate a shadow host when an unbound node moves into it (detach: %s)',
       async (detachHost) => {
-        const host = document.body.appendChild(document.createElement('div'));
-        const shadow = host.attachShadow({ mode: 'closed' });
+        const { host, shadow } = createShadowHost('closed');
         const child = document.body.appendChild(document.createElement('span'));
         const onAttributeChange = vi.fn();
         const observer = new MutationObserver(onAttributeChange);
@@ -398,8 +398,7 @@ describe('Binding Registry', () => {
     );
 
     it('cleans a subtree moved natively into a closed shadow root when its host is removed', async () => {
-      const host = document.body.appendChild(document.createElement('div'));
-      const shadow = host.attachShadow({ mode: 'closed' });
+      const { host, shadow } = createShadowHost('closed');
       const subtree = document.body.appendChild(document.createElement('div'));
       const child = subtree.appendChild(document.createElement('span'));
       const source = $.atom('bound');
@@ -422,8 +421,7 @@ describe('Binding Registry', () => {
     });
 
     it('finds a moved binding in a closed shadow root amid unrelated removals', async () => {
-      const host = document.body.appendChild(document.createElement('div'));
-      const shadow = host.attachShadow({ mode: 'closed' });
+      const { host, shadow } = createShadowHost('closed');
       const child = document.body.appendChild(document.createElement('span'));
       const source = $.atom('bound');
       const $child = $(child).atomText(source);
@@ -441,8 +439,7 @@ describe('Binding Registry', () => {
     });
 
     it('finds a closed shadow root entered after an earlier detach indexed the removal', async () => {
-      const host = document.body.appendChild(document.createElement('div'));
-      const shadow = host.attachShadow({ mode: 'closed' });
+      const { host, shadow } = createShadowHost('closed');
       const sibling = document.body.appendChild(document.createElement('span'));
       const child = document.body.appendChild(document.createElement('span'));
       const parking = document.createElement('div');
@@ -580,8 +577,7 @@ describe('Binding Registry', () => {
       'disposes bindings inside a %s shadow root when a restored ancestor is removed',
       async (mode) => {
         const ancestor = document.body.appendChild(document.createElement('section'));
-        const host = ancestor.appendChild(document.createElement('div'));
-        const shadow = host.attachShadow({ mode });
+        const { shadow } = createShadowHost(mode, ancestor);
         enableAutoCleanup(shadow);
         const child = shadow.appendChild(document.createElement('span'));
         const source = $.atom('bound');
@@ -648,7 +644,6 @@ describe('Binding Registry', () => {
         await Promise.resolve();
         expect(source.subscriberCount()).toBe(children.length);
       } finally {
-        takeRecords.mockRestore();
         $children.atomUnbind();
       }
     });
@@ -669,7 +664,6 @@ describe('Binding Registry', () => {
         await Promise.resolve();
         expect(source.subscriberCount()).toBe(children.length);
       } finally {
-        removedNodes.mockRestore();
         $children.atomUnbind();
       }
     });
@@ -704,8 +698,6 @@ describe('Binding Registry', () => {
         await Promise.resolve();
         expect(source.subscriberCount()).toBe(count);
       } finally {
-        getRootNode.mockRestore();
-        contains.mockRestore();
         $children.atomUnbind();
       }
     });
@@ -997,47 +989,37 @@ describe('Binding Registry', () => {
       const removeListenerSpy = vi.spyOn(document, 'removeEventListener');
       const addListenerSpy = vi.spyOn(document, 'addEventListener');
 
-      try {
-        $.initAEJ({ autoCleanup: true });
+      $.initAEJ({ autoCleanup: true });
 
-        const stateAtom = $.atom('v1');
-        const earlyEl = document.createElement('div');
-        $(earlyEl).atomText(stateAtom);
+      const stateAtom = $.atom('v1');
+      const earlyEl = document.createElement('div');
+      $(earlyEl).atomText(stateAtom);
 
-        expect(addListenerSpy).toHaveBeenCalledWith('DOMContentLoaded', expect.any(Function));
-        const domContentLoadedCallback = addListenerSpy.mock.calls.find(
-          (call) => call[0] === 'DOMContentLoaded'
-        )?.[1] as (() => void) | undefined;
-        expect(domContentLoadedCallback).toBeDefined();
+      expect(addListenerSpy).toHaveBeenCalledWith('DOMContentLoaded', expect.any(Function));
+      const domContentLoadedCallback = addListenerSpy.mock.calls.find(
+        (call) => call[0] === 'DOMContentLoaded'
+      )?.[1] as (() => void) | undefined;
+      expect(domContentLoadedCallback).toBeDefined();
 
-        bodySpy.mockReturnValue(originalBody);
-        domContentLoadedCallback?.();
+      bodySpy.mockReturnValue(originalBody);
+      domContentLoadedCallback?.();
 
-        expect(removeListenerSpy).toHaveBeenCalledWith(
-          'DOMContentLoaded',
-          domContentLoadedCallback
-        );
+      expect(removeListenerSpy).toHaveBeenCalledWith('DOMContentLoaded', domContentLoadedCallback);
 
-        const $element = $('<span>').appendTo(document.body);
-        $element.atomText(stateAtom);
-        await $.nextTick();
+      const $element = $('<span>').appendTo(document.body);
+      $element.atomText(stateAtom);
+      await $.nextTick();
 
-        $element[0]?.remove();
-        await vi.waitFor(() => {
-          stateAtom.value = 'v2';
-          return $element.text() !== 'v2';
-        });
-      } finally {
-        bodySpy.mockRestore();
-        removeListenerSpy.mockRestore();
-        addListenerSpy.mockRestore();
-      }
+      $element[0]?.remove();
+      await vi.waitFor(() => {
+        stateAtom.value = 'v2';
+        return $element.text() !== 'v2';
+      });
     });
 
     it('should support automatic cleanup within Shadow DOM boundaries', async () => {
-      const $host = $('<div>').appendTo(document.body);
-      const shadow = $host[0]?.attachShadow({ mode: 'open' });
-      if (!shadow) throw new Error('Shadow root not available');
+      const { host, shadow } = createShadowHost('open');
+      const $host = $(host);
       $.initAEJ({ autoCleanup: { root: shadow } });
 
       const atom = $.atom('active');
@@ -1098,11 +1080,7 @@ describe('Binding Registry', () => {
 
     it('should clean up shadow DOM hosts that are descendants of the cleaned element', async () => {
       const $parent = $('<div>').appendTo(document.body);
-      const $host = $('<div>').appendTo($parent);
-      const hostEl = $host[0];
-      if (!hostEl) throw new Error('Host element not found');
-      const shadow = hostEl.attachShadow({ mode: 'open' });
-      if (!shadow) throw new Error('Shadow root not available');
+      const { shadow } = createShadowHost('open', $parent[0]);
 
       const $child = $('<span>').appendTo(shadow);
       const atom = $.atom('v1');
@@ -1120,9 +1098,8 @@ describe('Binding Registry', () => {
     });
 
     it('should release ShadowRoot auto-cleanup observer during cleanup', async () => {
-      const $host = $('<div>').appendTo(document.body);
-      const shadow = $host[0]?.attachShadow({ mode: 'open' });
-      if (!shadow) throw new Error('Shadow root not available');
+      const { host, shadow } = createShadowHost('open');
+      const $host = $(host);
       $.initAEJ({ autoCleanup: { root: shadow } });
 
       cleanup($host);

@@ -1,3 +1,4 @@
+import { silenceConsoleWarn } from '@tests/utils/test-helpers';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atom, computed, runtimeDebug as debug, effect } from '@/index';
 import type { DependencyId, ReactiveRecord } from '@/types';
@@ -19,7 +20,7 @@ describe('Debug System', () => {
   };
 
   beforeEach(() => {
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
+    silenceConsoleWarn();
 
     debug.isEnabled = true;
     debug.shouldWarnInfiniteLoop = true;

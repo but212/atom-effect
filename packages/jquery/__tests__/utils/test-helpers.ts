@@ -1,5 +1,12 @@
 import $ from 'jquery';
 import { afterEach, vi } from 'vitest';
+import { debug } from '@/utils/debug';
+
+export const silenceConsoleError = () => vi.spyOn(console, 'error').mockImplementation(() => {});
+
+export const silenceConsoleWarn = () => vi.spyOn(console, 'warn').mockImplementation(() => {});
+
+export const silenceDebugError = () => vi.spyOn(debug, 'error').mockImplementation(() => {});
 
 /**
  * Creates a deferred promise with an exposed `resolve` callback.

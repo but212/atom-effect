@@ -8,13 +8,13 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 | Unreleased | jQuery  | `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()` removed                                               |
 | Unreleased | Utils   | `Result.isErr()` and `SlotBuffer.dispose()` removed                                                                              |
 | v0.35.0    | jQuery  | `$.route`, `$.atomFetch`, `$.useAtomComponent`, `$.provideAtom`, `$.injectAtom` and their types removed                          |
-| v0.35.0 | jQuery  | `$.atomNav` removed                                                                                                              |
-| v0.35.0 | jQuery  | `$.atomLens`, `$.composeLens`, `$.lensFor`, `$.mergeLenses`, `$.mergeAtoms`, `$.isComputed`, `$.isEffect`, `$.untracked` removed |
-| v0.35.0 | Utils   | Most `Result` helpers and `isResult()` removed                                                                                   |
-| v0.34.0 | Core    | `AtomError.getChain()` and `AtomError.toJSON()` removed                                                                          |
-| v0.34.0 | jQuery  | Web Component setup and dependency injection reworked                                                                            |
-| v0.33.0 | Core    | Build output partitioned; `AtomErrorConstructor` and `AtomErrorJSON` relocated                                                   |
-| v0.33.0 | jQuery  | Core externalized in library builds; CDN entry point changed                                                                     |
+| v0.35.0    | jQuery  | `$.atomNav` removed                                                                                                              |
+| v0.35.0    | jQuery  | `$.atomLens`, `$.composeLens`, `$.lensFor`, `$.mergeLenses`, `$.mergeAtoms`, `$.isComputed`, `$.isEffect`, `$.untracked` removed |
+| v0.35.0    | Utils   | Most `Result` helpers and `isResult()` removed                                                                                   |
+| v0.34.0    | Core    | `AtomError.getChain()` and `AtomError.toJSON()` removed                                                                          |
+| v0.34.0    | jQuery  | Web Component setup and dependency injection reworked                                                                            |
+| v0.33.0    | Core    | Build output partitioned; `AtomErrorConstructor` and `AtomErrorJSON` relocated                                                   |
+| v0.33.0    | jQuery  | Core externalized in library builds; CDN entry point changed                                                                     |
 
 ---
 

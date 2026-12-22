@@ -2,7 +2,12 @@
  * @fileoverview Computed Behavior Tests
  */
 
-import { deferred, flushPromiseHandlers, silenceConsoleError } from '@tests/utils/test-helpers';
+import {
+  deferred,
+  expectBatchRollback,
+  flushPromiseHandlers,
+  silenceConsoleError,
+} from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { scheduler } from '@/core/scheduler';
 import {
@@ -10,7 +15,6 @@ import {
   AtomError,
   aeNextTick,
   atom,
-  batch,
   ComputedError,
   computed,
   effect,
@@ -408,12 +412,9 @@ describe('Computed', () => {
       expect(c.value).toBe(10);
       expect(runs).toBe(1);
 
-      expect(() => {
-        batch(() => {
-          c.invalidate();
-          throw new Error('rollback');
-        });
-      }).toThrow('rollback');
+      expectBatchRollback(() => {
+        c.invalidate();
+      });
 
       expect((c as unknown as { isDirty: boolean }).isDirty).toBe(false);
       expect(c.value).toBe(10);
@@ -756,14 +757,11 @@ describe('Computed', () => {
       const lazyComp = computed(() => source.value * 10);
       expect(source.subscriberCount()).toBe(0);
 
-      expect(() => {
-        batch(() => {
-          source.value = 1;
-          expect(lazyComp.value).toBe(10);
-          expect(source.subscriberCount()).toBe(1);
-          throw new Error('rollback-idle');
-        });
-      }).toThrow('rollback-idle');
+      expectBatchRollback(() => {
+        source.value = 1;
+        expect(lazyComp.value).toBe(10);
+        expect(source.subscriberCount()).toBe(1);
+      }, 'rollback-idle');
 
       expect(source.subscriberCount()).toBe(0);
       expect(lazyComp.state).toBe('idle');
@@ -776,15 +774,12 @@ describe('Computed', () => {
       expect(a.subscriberCount()).toBe(1);
       expect(b.subscriberCount()).toBe(0);
 
-      expect(() => {
-        batch(() => {
-          flag.value = true;
-          expect(branch.value).toBe(2);
-          expect(a.subscriberCount()).toBe(0);
-          expect(b.subscriberCount()).toBe(1);
-          throw new Error('rollback-branch');
-        });
-      }).toThrow('rollback-branch');
+      expectBatchRollback(() => {
+        flag.value = true;
+        expect(branch.value).toBe(2);
+        expect(a.subscriberCount()).toBe(0);
+        expect(b.subscriberCount()).toBe(1);
+      }, 'rollback-branch');
 
       expect(a.subscriberCount()).toBe(1);
       expect(b.subscriberCount()).toBe(0);

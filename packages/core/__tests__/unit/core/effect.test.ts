@@ -2,7 +2,12 @@
  * @fileoverview Effect Behavior Tests
  */
 
-import { deferred, flushPromiseHandlers, silenceConsoleError } from '@tests/utils/test-helpers';
+import {
+  deferred,
+  flushPromiseHandlers,
+  silenceConsoleError,
+  silenceConsoleWarn,
+} from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import {
   aeNextTick,
@@ -89,7 +94,7 @@ describe('Effect', () => {
     });
 
     it('handles errors when checking if computed dependencies are dirty', async () => {
-      const consoleWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleWarnSpy = silenceConsoleWarn();
       const someAtom = atom(0);
       let throwInComputed = false;
       const computedInstance = computed(() => {
@@ -870,7 +875,7 @@ describe('Effect', () => {
     });
 
     it('does not warn when a scheduled sync effect runs inside a flush', async () => {
-      const consoleSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleWarn();
       const source = atom(0);
       const effectInstance = effect(
         () => {

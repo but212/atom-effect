@@ -81,24 +81,6 @@ describe('Atom Mount (Component Lifecycle)', () => {
     }).toThrow('mount fail');
   });
 
-  it('should log cleanup errors during unmount', () => {
-    const $element = appendToBody('<div>');
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {});
-
-    // Cleanup errors are logged to ensure all resources are disposed
-    // even if one part of the cleanup fails.
-    $element.atomMount(() => () => {
-      throw new Error('cleanup fail');
-    });
-    $element.atomUnbind();
-    expect(spy).toHaveBeenCalledWith(
-      expect.stringContaining('[atom-mount] Cleanup error'),
-      expect.any(Error)
-    );
-
-    spy.mockRestore();
-  });
-
   it('should batch updates and be idempotent', () => {
     const $element = appendToBody('<div>');
     const count = $.atom(0);

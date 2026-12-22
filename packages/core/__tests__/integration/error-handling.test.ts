@@ -2,7 +2,7 @@
  * @fileoverview Consolidated error handling and propagation tests
  */
 
-import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
+import { deferred, flushPromiseHandlers, silenceConsoleError } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { aeNextTick, atom, computed, effect } from '@/index';
 
@@ -128,7 +128,7 @@ describe('Core - Error Handling and Propagation', () => {
 
   describe('Effect & Subscriber Isolation', () => {
     it('isolates crashing side-effects and wraps errors via onError safely', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const someAtom = atom(0);
       const goodWorker = vi.fn();
       const errHandler = vi.fn();

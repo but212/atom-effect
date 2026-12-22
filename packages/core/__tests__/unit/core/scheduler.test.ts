@@ -1,4 +1,10 @@
-import { deferred, flushPromiseHandlers, silenceConsoleError } from '@tests/utils/test-helpers';
+import {
+  deferred,
+  expectBatchRollback,
+  flushPromiseHandlers,
+  silenceConsoleError,
+  silenceConsoleWarn,
+} from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { SCHEDULER_STATE } from '@/constants';
 import { trackingContext } from '@/core/base';
@@ -78,7 +84,6 @@ describe('Scheduler Engine', () => {
 
       expect(nested).toHaveBeenCalledTimes(1);
       expect(queueMicrotaskSpy).not.toHaveBeenCalled();
-      queueMicrotaskSpy.mockRestore();
     });
   });
 
@@ -106,15 +111,6 @@ describe('Scheduler Engine', () => {
     });
 
     describe('batch rollback', () => {
-      const expectBatchRollback = (fn: () => void, message = 'rollback') => {
-        expect(() => {
-          batch(() => {
-            fn();
-            throw new Error(message);
-          });
-        }).toThrow(message);
-      };
-
       it('rolls back atom writes and recovers batching state when callback throws', () => {
         silenceConsoleError();
         const someAtom = atom(0);
@@ -654,7 +650,7 @@ describe('Scheduler Engine', () => {
     });
 
     it('warns on unbalanced endBatch calls', () => {
-      const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleWarn = silenceConsoleWarn();
       scheduler.endBatch();
       expect(consoleWarn).toHaveBeenCalled();
     });
@@ -709,13 +705,10 @@ describe('Scheduler Engine', () => {
       let callbackTick: Promise<void> | undefined;
       let sharedTick: Promise<void> | undefined;
 
-      expect(() => {
-        batch(() => {
-          callbackTick = aeNextTick(cb);
-          sharedTick = aeNextTick();
-          throw new Error('rollback');
-        });
-      }).toThrow('rollback');
+      expectBatchRollback(() => {
+        callbackTick = aeNextTick(cb);
+        sharedTick = aeNextTick();
+      });
 
       await expect(callbackTick).rejects.toThrow();
       expect(cb).not.toHaveBeenCalled();
@@ -927,7 +920,7 @@ describe('Scheduler Engine', () => {
       });
 
       it('startFlush returns false and console.warns when already active', () => {
-        const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+        const consoleWarn = silenceConsoleWarn();
         const first = scheduler.startFlush();
         expect(first).toBe(true);
 
@@ -955,7 +948,6 @@ describe('Scheduler Engine', () => {
 
       it('keeps sync effects alive and retries once after aggregate execution overflow', async () => {
         silenceConsoleError();
-        const originalOnOverflow = scheduler.onOverflow;
         const onOverflow = vi.fn();
         scheduler.onOverflow = onOverflow;
 
@@ -986,7 +978,6 @@ describe('Scheduler Engine', () => {
 
         effectInstance.dispose();
         source.dispose();
-        scheduler.onOverflow = originalOnOverflow;
       });
 
       it('flushSync preserves existing scheduler state bits', () => {

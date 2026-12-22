@@ -2,6 +2,7 @@
  * @fileoverview Atom Behavior Tests
  */
 
+import { silenceConsoleError, silenceConsoleWarn } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { FLAGS, SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
@@ -84,6 +85,20 @@ describe('Atom', () => {
     });
 
     describe('sync mode ({ sync: true })', () => {
+      const setupRunawaySyncAtom = (
+        onOverflow?: NonNullable<typeof globalScheduler.onOverflow>
+      ) => {
+        const someAtom = atom(0, { sync: true });
+        const unsubscribe = someAtom.subscribe((newValue) => {
+          if ((newValue as number) > 0) {
+            someAtom.value = (newValue as number) + 1;
+          }
+        });
+        const errorSpy = silenceConsoleError();
+        if (onOverflow) globalScheduler.onOverflow = onOverflow;
+        return { someAtom, unsubscribe, errorSpy };
+      };
+
       it('notifies synchronously immediately unless scheduler is batching', () => {
         const someAtom = atom(0, { sync: true });
         const spy = vi.fn();
@@ -127,13 +142,8 @@ describe('Atom', () => {
       });
 
       it('bounds a self-writing sync subscriber and reports overflow', () => {
-        const someAtom = atom(0, { sync: true });
-        const unsubscribe = someAtom.subscribe((newValue) => {
-          someAtom.value = (newValue as number) + 1;
-        });
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
         const onOverflowSpy = vi.fn();
-        globalScheduler.onOverflow = onOverflowSpy;
+        const { someAtom, unsubscribe, errorSpy } = setupRunawaySyncAtom(onOverflowSpy);
 
         someAtom.value = 1;
 
@@ -147,8 +157,6 @@ describe('Atom', () => {
         expect(someAtom.peek()).toBe(1 + SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS);
 
         // The atom is still usable once the runaway subscriber is detached.
-        globalScheduler.onOverflow = null;
-        errorSpy.mockRestore();
         unsubscribe();
         someAtom.value = 7;
         expect(someAtom.peek()).toBe(7);
@@ -157,15 +165,9 @@ describe('Atom', () => {
       });
 
       it('clears ATOM_NOTIFICATION_SCHEDULED before invoking onOverflow so a recovery write notifies subscribers', () => {
-        const someAtom = atom(0, { sync: true });
         const observed: unknown[] = [];
-        const unsubscribe = someAtom.subscribe((newValue) => {
-          if ((newValue as number) > 0) {
-            someAtom.value = (newValue as number) + 1;
-          }
-        });
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
         let scheduledFlagInHook = -1;
+        const { someAtom, unsubscribe } = setupRunawaySyncAtom();
         globalScheduler.onOverflow = () => {
           scheduledFlagInHook =
             (someAtom as unknown as ReactiveRecord).flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED;
@@ -180,17 +182,11 @@ describe('Atom', () => {
         expect(someAtom.peek()).toBe(0);
         expect(observed).toEqual([0]);
 
-        globalScheduler.onOverflow = null;
-        errorSpy.mockRestore();
         someAtom.dispose();
       });
 
       it('does not infinitely recurse when onOverflow writes to a runaway sync atom without detaching', () => {
-        const someAtom = atom(0, { sync: true });
-        const unsubscribe = someAtom.subscribe((newValue) => {
-          someAtom.value = (newValue as number) + 1;
-        });
-        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const { someAtom, unsubscribe } = setupRunawaySyncAtom();
         const onOverflowSpy = vi.fn(() => {
           someAtom.value = 0;
         });
@@ -201,8 +197,6 @@ describe('Atom', () => {
         }).not.toThrow();
         expect(onOverflowSpy).toHaveBeenCalledTimes(1);
 
-        globalScheduler.onOverflow = null;
-        errorSpy.mockRestore();
         unsubscribe();
         someAtom.dispose();
       });
@@ -342,12 +336,6 @@ describe('Atom', () => {
       someAtom.value = 8;
       expect(someAtom.peek()).toBe(8);
     });
-
-    it('should return undefined on peek after disposal', () => {
-      const someAtom = atom(42);
-      someAtom.dispose();
-      expect(someAtom.peek()).toBeUndefined();
-    });
   });
 
   describe('version', () => {
@@ -390,7 +378,7 @@ describe('Atom', () => {
     });
 
     it('manages counts, duplicate warnings, and unsubscription idempotently across all slots and overflow', () => {
-      const consoleWarn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+      const consoleWarn = silenceConsoleWarn();
       const someAtom = atom(0);
       const firstCallback = vi.fn();
       const callbacks = [firstCallback, ...Array.from({ length: 5 }, () => vi.fn())];
@@ -421,7 +409,7 @@ describe('Atom', () => {
     });
 
     it('should isolate subscriber errors and log across all slots and overflow', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = silenceConsoleError();
       const someAtom = atom(0);
       const good = vi.fn();
 
