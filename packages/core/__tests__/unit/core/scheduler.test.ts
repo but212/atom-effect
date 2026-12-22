@@ -703,6 +703,25 @@ describe('Scheduler Engine', () => {
       // Subsequent aeNextTick() must still create a fresh promise and resolve normally
       await expect(aeNextTick()).resolves.toBeUndefined();
     });
+
+    it('should drop callback and reset sharedNextTickPromise on batch rollback', async () => {
+      const cb = vi.fn();
+      let callbackTick: Promise<void> | undefined;
+      let sharedTick: Promise<void> | undefined;
+
+      expect(() => {
+        batch(() => {
+          callbackTick = aeNextTick(cb);
+          sharedTick = aeNextTick();
+          throw new Error('rollback');
+        });
+      }).toThrow('rollback');
+
+      await expect(callbackTick).rejects.toThrow();
+      expect(cb).not.toHaveBeenCalled();
+      await expect(sharedTick).resolves.toBeUndefined();
+      await expect(aeNextTick()).resolves.toBeUndefined();
+    });
   });
 
   describe('error isolation & recovery', () => {

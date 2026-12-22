@@ -202,7 +202,7 @@ export interface SchedulerJobObject extends Executable {
   /** Tracks the scheduler epoch in which this job was last added. */
   _nextEpoch?: number | undefined;
   /**
-   * Called when the scheduler discards this job for good (overflow with no retry left),
+   * Called when the scheduler discards this job for good (overflow with no retry left or batch rollback),
    * so the owner can release any "already queued" state it keeps.
    */
   _onDrop?(): void;

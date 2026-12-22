@@ -49,7 +49,7 @@ Async computeds operate as session-scoped state machines:
 
 ### 1.4 Node Lifecycle & Disposal
 
-- **Identity**: Each node gets a process-local 31-bit SMI `DependencyId`. Masking and rollover mean lifetime uniqueness and monotonicity are not guaranteed after rollover.
+- **Identity**: Each node gets a process-local strictly monotonic numeric `DependencyId` (`++nextNodeId`); no 31-bit SMI masking or rollover is applied.
 - **Disposal**: `.dispose()` severs graph references (subscriber slot buffers, dep maps) for immediate GC. Atoms and computeds release their stored values (`undefined`); computeds also release computation, equality, `pendingValue`, `errorFallback`, and error-handler state. A computed disposed mid-execution ignores dependencies read later in that execution.
 - **Effect cleanup**: Previous cleanup runs before each re-run and on disposal. A synchronous cleanup returned after self-disposal runs immediately; post-disposal reads do not subscribe. Stale async cleanups run immediately without overwriting newer sessions. Disposal releases effect and error-handler callbacks after any active execution finishes.
 - **Post-disposal reads**: Atom and computed `.value` and `.peek()` return `undefined`; atom writes are no-ops.
@@ -63,7 +63,7 @@ Direct exception model at execution boundaries:
 3. **`errorFallback` fallback**: Ordinary computation failures are caught internally, returning `errorFallback` (if set) and recording the error on `lastError` until a later successful recomputation. Circular-reference failures throw `ComputedError` unless `cyclePolicy: 'fallback'` is set. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
 
 - **Circularity**: `RECOMPUTING | CHECKING_DIRTY` flags detect self-referential derivation and throw `ComputedError`.
-- **`serializeError(error)`**: Serializes `Error` values and recursively copies object/array causes, replacing repeated object references with a circular-reference marker. Top-level non-`Error` inputs return unchanged; primitive causes are preserved.
+- **`serializeError(error)`**: Serializes `Error` values and recursively copies objects/arrays (including top-level non-`Error` objects/arrays), replacing active circular ancestor references with a `[Circular Reference]` marker; primitives, `null`, and `undefined` return unchanged.
 
 ### 1.6 Lenses & Structural Sharing
 

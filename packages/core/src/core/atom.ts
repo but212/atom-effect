@@ -143,7 +143,7 @@ const atomPrototype = {
     if (node._isEqual(node._value, newValue)) return;
 
     const oldValue = node._value;
-    if (scheduler.isBatching) {
+    if (scheduler.isBatching && !scheduler.hasRollback(node)) {
       const wasScheduled = (node.flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED) !== 0;
       const prevPending = node._pendingPreviousValue;
       scheduler.recordRollback(

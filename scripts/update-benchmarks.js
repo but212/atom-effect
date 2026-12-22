@@ -233,15 +233,6 @@ const OVERVIEW_SCHEMAS = [
       },
     },
   },
-  {
-    filePath: 'packages/utils/docs/BENCHMARKS.md',
-    headers: ['Category', 'Key Metric', 'Value'],
-    matchRow: (row) => `${row.Category} | ${row['Key Metric']}`,
-    mappings: {
-      '**SlotBuffer** | push (small)': { key: 'push (small)', format: 'hz' },
-      '**Result** | ok creation': { key: 'Result.ok creation', format: 'hz' },
-    },
-  },
 ];
 
 // Helper to update a table in place using a list of lines and a specific schema definition

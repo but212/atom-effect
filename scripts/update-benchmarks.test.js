@@ -101,26 +101,6 @@ const vitest5UpdateScenarios = [
     ],
   },
   {
-    name: 'updates utils documentation from Vitest 5 utils-all output',
-    prefix: 'atom-effect-benchmarks-utils-',
-    rawOutputs: {
-      'utils-all.txt': `
-    name                                   hz     min     max    mean     p75     p99    p995    p999     rme  samples
-    push (small, x100)             112,013.35  0.0082  0.7322  0.0091  0.0090  0.0101  0.0217  0.0627  ±0.34%   109517   fastest
-    push (large, x1000)             10,954.09  0.0858  0.3605  0.0923  0.0918  0.1580  0.2031  0.2769  ±0.30%    10832
-    has (x100)                      94,882.47  0.0098  0.2586  0.0106  0.0105  0.0118  0.0233  0.0370  ±0.17%    93936
-    Result.ok creation (x100)      105,249.16  0.0083  2.7353  0.0101  0.0095  0.0211  0.0270  0.1742  ±1.06%    99099   fastest
-  `,
-    },
-    docPath: 'packages/utils/docs/BENCHMARKS.md',
-    expectedMatches: [
-      /\| \*\*SlotBuffer\*\* \| push \(small\) \| 112\.0K ops\/sec \|/,
-      /\| \*\*Result\*\* \| ok creation \| 105\.2K ops\/sec \|/,
-      /\| push \(large, x10\) \| 10,954\.09 \| 0\.0923 \| 0\.1580 \|/,
-      /\| has \(x100\) \| 94,882\.47 \| 0\.0106 \| 0\.0118 \|/,
-    ],
-  },
-  {
     name: 'updates core lens overview and detailed rows from Vitest 5 output',
     prefix: 'atom-effect-benchmarks-lens-',
     rawOutputs: {

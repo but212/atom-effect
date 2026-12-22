@@ -519,7 +519,13 @@ class ReactiveScheduler {
           runRestores(frame.derived);
           if (frame.syncs.size > 0 && frame.preVersions.size > 0) {
             for (const sync of frame.syncs.values()) {
-              sync(frame.preVersions);
+              try {
+                sync(frame.preVersions);
+              } catch (err) {
+                if (restoreError === NO_RESTORE_ERROR) {
+                  restoreError = err;
+                }
+              }
             }
           }
         } else if (this.#rollbackFrames.length > 0) {
@@ -545,14 +551,16 @@ class ReactiveScheduler {
         jobCheckpoint < this.#activeJobBuffer.size
       ) {
         const items = this.#activeJobBuffer.items;
+        const dropped: SchedulerJob[] = [];
         for (let i = jobCheckpoint; i < this.#activeJobBuffer.size; i++) {
           const job = items[i];
           if (job !== undefined) {
-            job._nextEpoch = UNINITIALIZED_EPOCH;
             items[i] = undefined;
+            dropped.push(job);
           }
         }
         this.#activeJobBuffer.size = jobCheckpoint;
+        this.#dropJobs(dropped);
       }
 
       if (--this.#batchDepth === 0) {
@@ -683,7 +691,11 @@ export function aeNextTick(nextTickCallback?: () => void): Promise<void> {
           }
         },
         _onDrop() {
-          reject(new SchedulerError('Scheduled nextTick callback was dropped due to overflow.'));
+          reject(
+            new SchedulerError(
+              'Scheduled nextTick callback was dropped (overflow or batch rollback).'
+            )
+          );
         },
       });
     });

@@ -423,8 +423,8 @@ export function enableAutoCleanup(root: CleanupRoot): void {
   autoCleanupRoots.set(root, entry);
 }
 
-/** Disconnects an observed root when its node is explicitly cleaned up. @internal */
-export function cleanupObservedRoot(node: Node): void {
+/** Disconnects an observed root when its node is explicitly cleaned up. */
+function cleanupObservedRoot(node: Node): void {
   const observed = autoCleanupRoots.get(node);
   if (!observed) return;
   if (removalBatch) removalBatch.invalid = true;
