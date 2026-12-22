@@ -78,6 +78,14 @@
 
 ## [0.35.0]
 
+> [!IMPORTANT]
+> **Do not install `@but212/atom-effect@0.35.0`.** It depends on `@but212/atom-effect-utils@0.35.0`, which is not published to the npm registry, so `npm install` fails with a 404.
+> **Downgrade to `0.34.1`** instead. It installs cleanly with no dependencies:
+>
+> ```bash
+> npm install @but212/atom-effect@0.34.1
+> ```
+
 ### Core
 
 #### Fixed
