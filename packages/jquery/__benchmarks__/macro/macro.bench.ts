@@ -17,12 +17,6 @@ interface Todo {
   completed: boolean;
 }
 
-const createTodo = (id: number, completed = false): Todo => ({
-  id,
-  text: `Task ${id}`,
-  completed,
-});
-
 const setupTodoList = ($container: JQuery, initialTodos: Todo[] = []) => {
   const todos = $.atom<Todo[]>(initialTodos);
   const filter = $.atom<'all' | 'active' | 'completed'>('all');
@@ -56,7 +50,11 @@ const runTodoWorkflow = (itemCount: number, toggleCount: number, deleteCount: nu
       );
 
     // 1. Add
-    todos.value = Array.from({ length: itemCount }, (_, index) => createTodo(index + 1));
+    todos.value = Array.from({ length: itemCount }, (_, index) => ({
+      id: index + 1,
+      text: `Task ${index + 1}`,
+      completed: false,
+    }));
     // 2. Toggle
     todos.value = todos.value.map((todo, index) =>
       index < toggleCount ? { ...todo, completed: true } : todo
@@ -85,7 +83,11 @@ describe('Macro: Todo App Scenarios', () => {
         withContainer(($container) => {
           const { filter } = setupTodoList(
             $container,
-            Array.from({ length: 500 }, (_, index) => createTodo(index + 1, index % 2 === 0))
+            Array.from({ length: 500 }, (_, index) => ({
+              id: index + 1,
+              text: `Task ${index + 1}`,
+              completed: index % 2 === 0,
+            }))
           );
 
           for (let index = 0; index < 10; index++) {

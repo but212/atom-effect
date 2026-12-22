@@ -214,14 +214,13 @@ describe('Bindings: Two-way & Unified', () => {
           const text = $.atom('hello');
           const isActive = $.atom(true);
           const width = $.atom(100);
-          for (let i = 0; i < 100; i++) {
-            $('<div></div>')
-              .appendTo($container)
+          mountMany($container, '<div></div>', 100, ($el) => {
+            $el
               .atomText(text)
               .atomClass('active', isActive)
               .atomCss('width', width, 'px')
               .atomShow(isActive);
-          }
+          });
         })
       ),
       bench(
@@ -230,16 +229,14 @@ describe('Bindings: Two-way & Unified', () => {
           const text = $.atom('hello');
           const isActive = $.atom(true);
           const width = $.atom(100);
-          for (let i = 0; i < 100; i++) {
-            $('<div></div>')
-              .appendTo($container)
-              .atomBind({
-                text,
-                class: { active: isActive },
-                css: { width: [width, 'px'] },
-                show: isActive,
-              });
-          }
+          mountMany($container, '<div></div>', 100, ($el) => {
+            $el.atomBind({
+              text,
+              class: { active: isActive },
+              css: { width: [width, 'px'] },
+              show: isActive,
+            });
+          });
         })
       ),
       bench(
@@ -252,9 +249,7 @@ describe('Bindings: Two-way & Unified', () => {
             'cls-d': $.atom(false),
             'cls-e': $.atom(true),
           };
-          for (let i = 0; i < 20; i++) {
-            $('<div></div>').appendTo($container).atomClass(classMap);
-          }
+          mountMany($container, '<div></div>', 20, ($el) => $el.atomClass(classMap));
         })
       ),
       microBenchOptions
@@ -323,9 +318,7 @@ describe('Effect Factory: Asynchronous Updates', () => {
       'Asynchronous path updates (10 elements x 20 async flushes)',
       withContainer(async ($container) => {
         const value = $.atom<string | Promise<string>>('async-value');
-        for (let i = 0; i < 10; i++) {
-          $('<span></span>').appendTo($container).atomText(value);
-        }
+        mountMany($container, '<span></span>', 10, ($el) => $el.atomText(value));
         for (let i = 0; i < 20; i++) {
           value.value = Promise.resolve(`async-${i}`);
           await $.nextTick();
