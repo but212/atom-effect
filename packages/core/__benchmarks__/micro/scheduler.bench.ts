@@ -8,29 +8,22 @@ import { describe, test } from 'vitest';
 import { aeNextTick, atom, computed, untracked } from '../../dist';
 import { asyncParallelBenchOptions, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
-const repeats = REPEATS;
-const _keep = keep;
-const _aeNextTick = aeNextTick;
-const _atom = atom;
-const _computed = computed;
-const _untracked = untracked;
-
 describe('Scheduler: aeNextTick', () => {
   test('parallel microtask comparison', async ({ bench }) => {
-    const promises = new Array<Promise<void>>(repeats);
+    const promises = new Array<Promise<void>>(REPEATS);
 
     const asyncParallelCases = [
       {
-        name: `baseline: schedule ${repeats} native microtasks`,
+        name: `baseline: schedule ${REPEATS} native microtasks`,
         schedule: () => Promise.resolve(),
       },
-      { name: `schedule ${repeats} microtasks`, schedule: () => _aeNextTick() },
+      { name: `schedule ${REPEATS} microtasks`, schedule: () => aeNextTick() },
     ];
 
     await bench.compare(
       ...asyncParallelCases.map(({ name, schedule }) =>
         bench(`${name} (parallel)`, async () => {
-          for (let i = 0; i < repeats; i++) {
+          for (let i = 0; i < REPEATS; i++) {
             promises[i] = schedule();
           }
           await Promise.all(promises);
@@ -43,30 +36,30 @@ describe('Scheduler: aeNextTick', () => {
 
 describe('Scheduler: untracked context', () => {
   test('untracked context comparison', async ({ bench }) => {
-    const someAtom = _atom(0);
+    const someAtom = atom(0);
     // Pre-creating computed avoids creation/disposal overhead in the hot path
-    const computedInstance = _computed(() => {
+    const computedInstance = computed(() => {
       let sum = 0;
-      for (let i = 0; i < repeats; i++) sum += someAtom.value;
+      for (let i = 0; i < REPEATS; i++) sum += someAtom.value;
       return sum;
     });
 
     await bench.compare(
-      bench(`tracked read inside computed (x${repeats})`, () => {
+      bench(`tracked read inside computed (x${REPEATS})`, () => {
         someAtom.value++; // Force re-computation
-        _keep(computedInstance.value);
+        keep(computedInstance.value);
       }),
-      bench(`untracked(() => read) (x${repeats})`, () => {
+      bench(`untracked(() => read) (x${REPEATS})`, () => {
         let sum = 0;
-        _untracked(() => {
-          for (let i = 0; i < repeats; i++) sum += someAtom.value;
+        untracked(() => {
+          for (let i = 0; i < REPEATS; i++) sum += someAtom.value;
         });
-        _keep(sum);
+        keep(sum);
       }),
-      bench(`peek() read — no context (x${repeats})`, () => {
+      bench(`peek() read — no context (x${REPEATS})`, () => {
         let sum = 0;
-        for (let i = 0; i < repeats; i++) sum += someAtom.peek();
-        _keep(sum);
+        for (let i = 0; i < REPEATS; i++) sum += someAtom.peek();
+        keep(sum);
       }),
       microBenchOptions
     );

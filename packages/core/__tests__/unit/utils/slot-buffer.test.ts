@@ -17,10 +17,7 @@ describe('SlotBuffer', () => {
     });
 
     it('clear() should reset state completely', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (const num of [1, 2, 3, 4, 5]) {
-        slotBuffer.push(num);
-      }
+      const slotBuffer = filledBuffer(5);
       expect(slotBuffer.size).toBe(5);
 
       slotBuffer.clear();
@@ -78,10 +75,7 @@ describe('SlotBuffer', () => {
     });
 
     it('push() should append contiguously after unlocked remove compacts immediately', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (const num of [0, 1, 2]) {
-        slotBuffer.push(num);
-      }
+      const slotBuffer = filledBuffer(3);
       slotBuffer.remove(1); // Unlocked remove compacts immediately [0, 2]
       expect(slotBuffer.size).toBe(2);
       expect(slotBuffer.length).toBe(2);
@@ -166,9 +160,7 @@ describe('SlotBuffer', () => {
     });
 
     it('remove() should shrink physical capacity when tail items are removed', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(0);
-      slotBuffer.push(1);
+      const slotBuffer = filledBuffer(2);
 
       slotBuffer.remove(1); // Removed from tail
       expect(slotBuffer.at(1)).toBeNull();
@@ -306,13 +298,11 @@ describe('SlotBuffer', () => {
     });
 
     it('compact() should be a no-op if no holes exist', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(1);
-      slotBuffer.push(2);
+      const slotBuffer = filledBuffer(2);
 
       slotBuffer.compact();
-      expect(slotBuffer.at(0)).toBe(1);
-      expect(slotBuffer.at(1)).toBe(2);
+      expect(slotBuffer.at(0)).toBe(0);
+      expect(slotBuffer.at(1)).toBe(1);
     });
 
     it('compact() should correctly compact fast-lane gaps without data corruption', () => {
@@ -335,9 +325,7 @@ describe('SlotBuffer', () => {
     });
 
     it('compact() should clear the buffer completely when compacting a buffer with no items left', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(1);
-      slotBuffer.push(2);
+      const slotBuffer = filledBuffer(2);
       slotBuffer.lock();
       slotBuffer.setAt(0, null);
       slotBuffer.setAt(1, null);
@@ -518,13 +506,11 @@ describe('SlotBuffer', () => {
     });
 
     it('should handle nested locks', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(1);
-      slotBuffer.push(2);
+      const slotBuffer = filledBuffer(2);
 
       slotBuffer.lock();
       slotBuffer.lock();
-      slotBuffer.remove(1); // [null, 2] with pending compact
+      slotBuffer.remove(0); // [null, 1] with pending compact
 
       slotBuffer.unlock();
       expect(slotBuffer.isLocked).toBe(true); // Still one lock left
@@ -533,7 +519,7 @@ describe('SlotBuffer', () => {
 
       slotBuffer.unlock();
       expect(slotBuffer.isLocked).toBe(false);
-      expect(slotBuffer.at(0)).toBe(2); // Compacted only after final unlock
+      expect(slotBuffer.at(0)).toBe(1); // Compacted only after final unlock
       expect(slotBuffer.length).toBe(1);
     });
 

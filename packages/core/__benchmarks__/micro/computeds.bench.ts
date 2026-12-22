@@ -7,50 +7,45 @@ import { describe, test } from 'vitest';
 import { atom, computed } from '../../dist';
 import { keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
-const repeats = REPEATS;
-const _keep = keep;
-const _atom = atom;
-const _computed = computed;
-
 describe('Computeds: Reactive Logic', () => {
   test('creation comparison', async ({ bench }) => {
     await bench.compare(
-      bench(`baseline: raw function creation (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`baseline: raw function creation (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           const aPlain = { value: 0 };
           const bPlain = { value: 1 };
           const cPlain = { value: 2 };
-          _keep(() => aPlain.value + bPlain.value + cPlain.value);
+          keep(() => aPlain.value + bPlain.value + cPlain.value);
         }
       }),
-      bench(`creation: flat computed (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          const firstAtom = _atom(0);
-          const secondAtom = _atom(1);
-          const thirdAtom = _atom(2);
-          _keep(_computed(() => firstAtom.value + secondAtom.value + thirdAtom.value));
+      bench(`creation: flat computed (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          const firstAtom = atom(0);
+          const secondAtom = atom(1);
+          const thirdAtom = atom(2);
+          keep(computed(() => firstAtom.value + secondAtom.value + thirdAtom.value));
         }
       }),
       bench('creation: chained computed (10 levels)', () => {
-        const someAtom = _atom(0);
-        let current = _computed(() => someAtom.value);
+        const someAtom = atom(0);
+        let current = computed(() => someAtom.value);
         for (let i = 0; i < 9; i++) {
           const previousComputed = current;
-          current = _computed(() => previousComputed.value + 1);
+          current = computed(() => previousComputed.value + 1);
         }
-        _keep(current.value);
+        keep(current.value);
       }),
       microBenchOptions
     );
   });
 
   test('evaluation and caching comparison', async ({ bench }) => {
-    const source = _atom(0);
+    const source = atom(0);
     const chain10 = (() => {
-      let curr = _computed(() => source.value);
+      let curr = computed(() => source.value);
       for (let i = 0; i < 9; i++) {
         const previousComputed = curr;
-        curr = _computed(() => previousComputed.value + 1);
+        curr = computed(() => previousComputed.value + 1);
       }
       return curr;
     })();
@@ -67,35 +62,35 @@ describe('Computeds: Reactive Logic', () => {
     const rawComp9 = () => rawComp8() + 1;
     const chain10RawComp = () => rawComp9() + 1;
 
-    const singleComputed = _computed(() => source.value + 1);
+    const singleComputed = computed(() => source.value + 1);
 
     await bench.compare(
-      bench(`baseline: raw chained function evaluation (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`baseline: raw chained function evaluation (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           rawSource.value++;
-          _keep(chain10RawComp());
-          _keep(chain10RawComp());
+          keep(chain10RawComp());
+          keep(chain10RawComp());
         }
       }),
-      bench(`recomputation & cache: single level (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`recomputation & cache: single level (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           source.value++;
-          _keep(singleComputed.value); // Recompute
-          _keep(singleComputed.value); // Cache hit
+          keep(singleComputed.value); // Recompute
+          keep(singleComputed.value); // Cache hit
         }
       }),
-      bench(`recomputation & cache (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`recomputation & cache (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           source.value++;
-          _keep(chain10.value); // Recompute
-          _keep(chain10.value); // Cache hit
+          keep(chain10.value); // Recompute
+          keep(chain10.value); // Cache hit
         }
       }),
-      bench(`creation + first evaluation (lazy, x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          const someAtom = _atom(i);
-          const computedInstance = _computed(() => someAtom.value * 2);
-          _keep(computedInstance.value);
+      bench(`creation + first evaluation (lazy, x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          const someAtom = atom(i);
+          const computedInstance = computed(() => someAtom.value * 2);
+          keep(computedInstance.value);
         }
       }),
       microBenchOptions
@@ -105,8 +100,8 @@ describe('Computeds: Reactive Logic', () => {
 
 describe('Computeds: Read Methods (.value vs .peek())', () => {
   test('read methods comparison', async ({ bench }) => {
-    const someAtom = _atom(42);
-    const computedInstance = _computed(() => someAtom.value + 1);
+    const someAtom = atom(42);
+    const computedInstance = computed(() => someAtom.value + 1);
     let unsubscribeCallback: () => void;
     const rawFn = () => 43;
 
@@ -119,7 +114,7 @@ describe('Computeds: Read Methods (.value vs .peek())', () => {
     await bench.compare(
       ...readCases.map(({ name, read }) =>
         bench(
-          `${name} (x${repeats})`,
+          `${name} (x${REPEATS})`,
           {
             beforeAll: () => {
               unsubscribeCallback = computedInstance.subscribe(() => {});
@@ -130,8 +125,8 @@ describe('Computeds: Read Methods (.value vs .peek())', () => {
           },
           () => {
             let sum = 0;
-            for (let i = 0; i < repeats; i++) sum += read();
-            _keep(sum);
+            for (let i = 0; i < REPEATS; i++) sum += read();
+            keep(sum);
           }
         )
       ),
@@ -147,18 +142,18 @@ describe('Computeds: Asynchronous Flows', () => {
     let asyncUnsub: () => void;
 
     await bench.compare(
-      bench(`creation: async computed (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          const computedInstance = _computed(async () => 42, { defaultValue: 0 });
-          _keep(computedInstance);
+      bench(`creation: async computed (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          const computedInstance = computed(async () => 42, { pendingValue: 0 });
+          keep(computedInstance);
           computedInstance.dispose();
         }
       }),
       bench(
-        `read: resolved value & state (x${repeats})`,
+        `read: resolved value & state (x${REPEATS})`,
         {
           beforeAll: () => {
-            resolvedAsync = _computed(async () => 42, { defaultValue: 0 });
+            resolvedAsync = computed(async () => 42, { pendingValue: 0 });
             resolvedUnsub = resolvedAsync.subscribe(() => {});
             resolvedAsync.value; // trigger evaluation
           },
@@ -168,9 +163,9 @@ describe('Computeds: Asynchronous Flows', () => {
           },
         },
         () => {
-          for (let i = 0; i < repeats; i++) {
-            _keep(resolvedAsync.value);
-            _keep(resolvedAsync.state);
+          for (let i = 0; i < REPEATS; i++) {
+            keep(resolvedAsync.value);
+            keep(resolvedAsync.state);
           }
         }
       ),
@@ -179,16 +174,16 @@ describe('Computeds: Asynchronous Flows', () => {
         const promise = new Promise<number>((r) => {
           resolve = r;
         });
-        const computedInstance = _computed(() => promise, { defaultValue: 0 });
+        const computedInstance = computed(() => promise, { pendingValue: 0 });
         asyncUnsub = computedInstance.subscribe(() => {});
 
         try {
-          _keep(computedInstance.value); // trigger calculation, transitions to pending
+          keep(computedInstance.value); // trigger calculation, transitions to pending
           resolve(42);
 
           await promise; // wait for promise to settle
           await Promise.resolve(); // wait for computed microtask to resolve
-          _keep(computedInstance.value); // read resolved value
+          keep(computedInstance.value); // read resolved value
         } finally {
           asyncUnsub();
           computedInstance.dispose();
