@@ -4,69 +4,32 @@
  */
 
 import { describe, test } from 'vitest';
-import { atom, batch, computed, effect } from '../../dist';
-import { benchEffectOptions, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
+import { atom, batch, computed } from '../../dist';
+import { createActiveEffectHooks, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
 describe('Batching: Basic Operations', () => {
   test('basic batch operations', async ({ bench }) => {
-    const atoms = Array.from({ length: REPEATS }, (_, i) => atom(i));
-    let activeEffects: any[] = [];
-
     const firstAtom = atom(0);
     const secondAtom = atom(0);
     const sum = computed(() => firstAtom.value + secondAtom.value);
     const doubled = computed(() => sum.value * 2);
 
-    await bench.compare(
-      bench(
-        `batch update ${REPEATS} atoms: active (x${REPEATS})`,
-        {
-          beforeAll: () => {
-            activeEffects = atoms.map((someAtom) =>
-              effect(() => keep(someAtom.value), benchEffectOptions)
-            );
-          },
-          afterAll: () => {
-            for (const effectInstance of activeEffects) effectInstance.dispose();
-            activeEffects = [];
-          },
-        },
-        () => {
-          batch(() => {
-            for (const someAtom of atoms) someAtom.value++;
-          });
-        }
-      ),
-      bench(`batched computed chain update (x${REPEATS})`, () => {
-        for (let i = 0; i < REPEATS; i++) {
-          batch(() => {
-            firstAtom.value++;
-            secondAtom.value++;
-          });
-          keep(doubled.value);
-        }
-      }),
-      microBenchOptions
-    );
+    await bench(`batched computed chain update (x${REPEATS})`, () => {
+      for (let i = 0; i < REPEATS; i++) {
+        batch(() => {
+          firstAtom.value++;
+          secondAtom.value++;
+        });
+        keep(doubled.value);
+      }
+    }).run(microBenchOptions);
   });
 });
 
 describe('Batching: Nesting Overhead', () => {
   test('nesting overhead comparison', async ({ bench }) => {
     const atoms = Array.from({ length: REPEATS }, (_, i) => atom(i));
-    let activeEffects: any[] = [];
-
-    const hookOptions = {
-      beforeAll: () => {
-        activeEffects = atoms.map((someAtom) =>
-          effect(() => keep(someAtom.value), benchEffectOptions)
-        );
-      },
-      afterAll: () => {
-        for (const effectInstance of activeEffects) effectInstance.dispose();
-        activeEffects = [];
-      },
-    };
+    const hookOptions = createActiveEffectHooks(atoms);
 
     await bench.compare(
       bench(`unbatched ${REPEATS} writes`, hookOptions, () => {

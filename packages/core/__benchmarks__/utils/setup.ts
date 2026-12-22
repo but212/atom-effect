@@ -4,7 +4,7 @@
  */
 
 import type { BenchRunOptions as BenchOptions } from 'vitest';
-import { runtimeDebug } from '../../dist/';
+import { computed, effect, runtimeDebug } from '../../dist/';
 
 /**
  * Benchmark configuration and diagnostic overrides.
@@ -95,50 +95,32 @@ export function keep(value: unknown): void {
   }
 }
 
-export interface TodoItem {
-  id: number;
-  text: string;
-  completed: boolean;
-}
-
-export interface DataGridRow {
-  id: number;
-  name: string;
-  department: string;
-}
-
-export const SIZES = { small: 10, medium: 100, large: 1000 } as const;
-export type SizeKey = keyof typeof SIZES;
-
 /**
- * Generate data grid rows for benchmarking
+ * Creates beforeAll/afterAll hooks that attach an effect reading each atom's value.
  */
-export function generateGridData(rows: number): DataGridRow[] {
-  const departments = ['Engineering', 'Sales', 'Marketing', 'HR', 'Finance'];
-  const names = ['Alice', 'Bob', 'Charlie', 'David', 'Eve', 'Frank', 'Grace', 'Henry'];
-
-  return Array.from({ length: rows }, (_, i) => ({
-    id: i + 1,
-    name: `${names[i % names.length]} ${Math.floor(i / names.length)}`,
-    department: departments[i % departments.length] ?? 'Engineering',
-  }));
+export function createActiveEffectHooks(atoms: readonly { readonly value: unknown }[]) {
+  let activeEffects: Array<{ dispose(): void }> = [];
+  return {
+    beforeAll: () => {
+      activeEffects = atoms.map((someAtom) =>
+        effect(() => keep(someAtom.value), benchEffectOptions)
+      );
+    },
+    afterAll: () => {
+      for (const effectInstance of activeEffects) effectInstance.dispose();
+      activeEffects = [];
+    },
+  };
 }
 
 /**
- * Generate todo items for benchmarking
+ * Builds a linear computed chain of the given depth over a numeric source.
  */
-export function generateTodosBySizeKey(size: SizeKey): TodoItem[] {
-  return Array.from({ length: SIZES[size] }, (_, i) => ({
-    id: i + 1,
-    text: `Todo item ${i + 1}`,
-    completed: i % 3 === 0,
-  }));
-}
-
-/**
- * Generate a corpus of searchable strings for search-as-you-type benchmarks.
- */
-export function generateSearchCorpus(size: SizeKey): string[] {
-  const words = ['apple', 'banana', 'cherry', 'date', 'elderberry', 'fig', 'grape', 'honeydew'];
-  return Array.from({ length: SIZES[size] }, (_, i) => `${words[i % words.length]} item ${i}`);
+export function buildComputedChain(source: { readonly value: number }, depth: number) {
+  let current = computed(() => source.value);
+  for (let i = 1; i < depth; i++) {
+    const previousComputed = current;
+    current = computed(() => previousComputed.value + 1);
+  }
+  return current;
 }

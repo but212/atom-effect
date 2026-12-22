@@ -36,36 +36,6 @@ export const createContainer = (): JQuery => {
 };
 
 /**
- * Cleans up a container: unbinds all atom bindings and removes from DOM.
- */
-export const cleanupContainer = ($container: JQuery): void => {
-  $container.atomUnbind().remove();
-};
-
-/**
- * Builds a breadth-first DOM tree of `<div>` elements under `container`.
- */
-export const buildDeepTree = (
-  container: HTMLElement,
-  depth: number,
-  breadth: number,
-  onNode?: (node: HTMLElement, depthIndex: number, breadthIndex: number) => void
-): void => {
-  let currentLevel: HTMLElement[] = [container];
-  for (let depthIndex = 0; depthIndex < depth; depthIndex++) {
-    const nextLevel: HTMLElement[] = [];
-    for (const parent of currentLevel) {
-      for (let breadthIndex = 0; breadthIndex < breadth; breadthIndex++) {
-        const child = parent.appendChild(document.createElement('div'));
-        nextLevel.push(child);
-        onNode?.(child, depthIndex, breadthIndex);
-      }
-    }
-    currentLevel = nextLevel;
-  }
-};
-
-/**
  * Wraps a benchmark function to automatically handle container creation and cleanup.
  */
 export const withContainer = (benchmarkFunction: ($container: JQuery) => void | Promise<void>) => {
@@ -74,11 +44,11 @@ export const withContainer = (benchmarkFunction: ($container: JQuery) => void | 
     try {
       const result = benchmarkFunction($container);
       if (result instanceof Promise) {
-        return result.finally(() => cleanupContainer($container));
+        return result.finally(() => $container.atomUnbind().remove());
       }
-      cleanupContainer($container);
+      $container.atomUnbind().remove();
     } catch (error) {
-      cleanupContainer($container);
+      $container.atomUnbind().remove();
       throw error;
     }
   };

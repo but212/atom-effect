@@ -4,8 +4,8 @@
  */
 
 import { describe, test } from 'vitest';
-import { atom, effect, untracked } from '../../dist';
-import { benchEffectOptions, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
+import { atom, untracked } from '../../dist';
+import { createActiveEffectHooks, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
 describe('Atoms: Core Operations', () => {
   const creationCases = [
@@ -32,7 +32,7 @@ describe('Atoms: Core Operations', () => {
   test('read/write operations', async ({ bench }) => {
     const plainObjects = Array.from({ length: REPEATS }, (_, i) => ({ value: i }));
     const atoms = Array.from({ length: REPEATS }, (_, i) => atom(i));
-    let activeEffects: any[] = [];
+    const hookOptions = createActiveEffectHooks(atoms);
 
     await bench.compare(
       bench(`baseline: plain object read/write (x${REPEATS})`, () => {
@@ -43,49 +43,21 @@ describe('Atoms: Core Operations', () => {
         }
         keep(sum);
       }),
-      bench(
-        `read/write performance: active (x${REPEATS})`,
-        {
-          beforeAll: () => {
-            activeEffects = atoms.map((someAtom) =>
-              effect(() => keep(someAtom.value), benchEffectOptions)
-            );
-          },
-          afterAll: () => {
-            for (const effectInstance of activeEffects) effectInstance.dispose();
-            activeEffects = [];
-          },
-        },
-        () => {
+      bench(`read/write performance: active (x${REPEATS})`, hookOptions, () => {
+        let sum = 0;
+        for (const someAtom of atoms) {
+          someAtom.value++;
+          sum += someAtom.value;
+        }
+        keep(sum);
+      }),
+      bench(`untracked read: active (x${REPEATS})`, hookOptions, () => {
+        untracked(() => {
           let sum = 0;
-          for (const someAtom of atoms) {
-            someAtom.value++;
-            sum += someAtom.value;
-          }
+          for (const someAtom of atoms) sum += someAtom.value;
           keep(sum);
-        }
-      ),
-      bench(
-        `untracked read: active (x${REPEATS})`,
-        {
-          beforeAll: () => {
-            activeEffects = atoms.map((someAtom) =>
-              effect(() => keep(someAtom.value), benchEffectOptions)
-            );
-          },
-          afterAll: () => {
-            for (const effectInstance of activeEffects) effectInstance.dispose();
-            activeEffects = [];
-          },
-        },
-        () => {
-          untracked(() => {
-            let sum = 0;
-            for (const someAtom of atoms) sum += someAtom.value;
-            keep(sum);
-          });
-        }
-      ),
+        });
+      }),
       microBenchOptions
     );
   });

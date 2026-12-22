@@ -4,12 +4,7 @@
 
 import { describe, test } from 'vitest';
 import $ from '../../dist';
-import {
-  cleanupContainer,
-  createContainer,
-  microBenchOptions,
-  withContainer,
-} from '../utils/setup';
+import { createContainer, microBenchOptions, withContainer } from '../utils/setup';
 
 interface ListItem {
   id: number;
@@ -93,7 +88,7 @@ describe('List Diffing: Isolated Reconciliation (Pre-mounted 1000 items)', () =>
       },
       afterAll: () => {
         if ($container) {
-          cleanupContainer($container);
+          $container.atomUnbind().remove();
           $container = undefined;
         }
       },

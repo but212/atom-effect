@@ -6,6 +6,17 @@ import { describe, test } from 'vitest';
 import $ from '../../dist';
 import { microBenchOptions, withContainer } from '../utils/setup';
 
+const mountMany = (
+  $container: JQuery,
+  markup: string,
+  count: number,
+  bind: ($element: JQuery) => void
+): void => {
+  for (let i = 0; i < count; i++) {
+    bind($(markup).appendTo($container));
+  }
+};
+
 describe('Bindings: One-way & Baselines', () => {
   test('one-way bindings and baselines comparison', async ({ bench }) => {
     await bench.compare(
@@ -31,18 +42,14 @@ describe('Bindings: One-way & Baselines', () => {
         'atom-effect: create 100 text bindings (atomText)',
         withContainer(($container) => {
           const source = $.atom('hello');
-          for (let i = 0; i < 100; i++) {
-            $('<span></span>').appendTo($container).atomText(source);
-          }
+          mountMany($container, '<span></span>', 100, ($el) => $el.atomText(source));
         })
       ),
       bench(
         'atom-effect: create 100 HTML bindings (atomHtml)',
         withContainer(($container) => {
           const source = $.atom('<em>hello</em>');
-          for (let i = 0; i < 100; i++) {
-            $('<div></div>').appendTo($container).atomHtml(source);
-          }
+          mountMany($container, '<div></div>', 100, ($el) => $el.atomHtml(source));
         })
       ),
       bench(
@@ -75,9 +82,7 @@ describe('Bindings: One-way & Baselines', () => {
         'atom-effect: update text (100 elements x 50 updates)',
         withContainer(($container) => {
           const source = $.atom('initial');
-          for (let i = 0; i < 100; i++) {
-            $('<span></span>').appendTo($container).atomText(source);
-          }
+          mountMany($container, '<span></span>', 100, ($el) => $el.atomText(source));
           for (let i = 0; i < 50; i++) {
             source.value = `update-${i}`;
           }
@@ -87,9 +92,7 @@ describe('Bindings: One-way & Baselines', () => {
         'atom-effect: update html (100 elements x 20 updates)',
         withContainer(($container) => {
           const source = $.atom('<em>initial</em>');
-          for (let i = 0; i < 100; i++) {
-            $('<div></div>').appendTo($container).atomHtml(source);
-          }
+          mountMany($container, '<div></div>', 100, ($el) => $el.atomHtml(source));
           for (let i = 0; i < 20; i++) {
             source.value = `<strong>update-${i}</strong>`;
           }
@@ -99,9 +102,7 @@ describe('Bindings: One-way & Baselines', () => {
         'atom-effect: toggle class (100 elements x 100 toggles)',
         withContainer(($container) => {
           const condition = $.atom(false);
-          for (let i = 0; i < 100; i++) {
-            $('<div></div>').appendTo($container).atomClass('active', condition);
-          }
+          mountMany($container, '<div></div>', 100, ($el) => $el.atomClass('active', condition));
           for (let i = 0; i < 100; i++) {
             condition.value = !condition.value;
           }
@@ -111,9 +112,7 @@ describe('Bindings: One-way & Baselines', () => {
         'atom-effect: update CSS (100 elements x 50 updates)',
         withContainer(($container) => {
           const width = $.atom(100);
-          for (let i = 0; i < 100; i++) {
-            $('<div></div>').appendTo($container).atomCss('width', width, 'px');
-          }
+          mountMany($container, '<div></div>', 100, ($el) => $el.atomCss('width', width, 'px'));
           for (let i = 0; i < 50; i++) {
             width.value = 100 + i;
           }
@@ -123,9 +122,7 @@ describe('Bindings: One-way & Baselines', () => {
         'atom-effect: toggle visibility (100 elements x 50 toggles)',
         withContainer(($container) => {
           const visible = $.atom(true);
-          for (let i = 0; i < 100; i++) {
-            $('<div></div>').appendTo($container).atomShow(visible);
-          }
+          mountMany($container, '<div></div>', 100, ($el) => $el.atomShow(visible));
           for (let i = 0; i < 50; i++) {
             visible.value = !visible.value;
           }
@@ -150,9 +147,7 @@ describe('Bindings: Two-way & Unified', () => {
           name,
           withContainer(($container) => {
             const source = $.atom('initial');
-            for (let i = 0; i < 100; i++) {
-              $(markup).appendTo($container).atomVal(source);
-            }
+            mountMany($container, markup, 100, ($el) => $el.atomVal(source));
             for (const value of valueUpdates100) {
               source.value = value;
             }
@@ -163,9 +158,7 @@ describe('Bindings: Two-way & Unified', () => {
         'checkbox toggle (100 elements x 100 toggles)',
         withContainer(($container) => {
           const checked = $.atom(false);
-          for (let i = 0; i < 100; i++) {
-            $('<input type="checkbox">').appendTo($container).atomChecked(checked);
-          }
+          mountMany($container, '<input type="checkbox">', 100, ($el) => $el.atomChecked(checked));
           for (let i = 0; i < 100; i++) {
             checked.value = !checked.value;
           }
@@ -175,11 +168,12 @@ describe('Bindings: Two-way & Unified', () => {
         'select single option (100 selects x 100 updates)',
         withContainer(($container) => {
           const source = $.atom('opt-1');
-          for (let i = 0; i < 100; i++) {
-            $('<select><option value="opt-1">O1</option><option value="opt-2">O2</option></select>')
-              .appendTo($container)
-              .atomVal(source);
-          }
+          mountMany(
+            $container,
+            '<select><option value="opt-1">O1</option><option value="opt-2">O2</option></select>',
+            100,
+            ($el) => $el.atomVal(source)
+          );
           for (let i = 0; i < 100; i++) {
             source.value = i % 2 === 0 ? 'opt-2' : 'opt-1';
           }
@@ -189,13 +183,12 @@ describe('Bindings: Two-way & Unified', () => {
         'select multiple options (100 selects x 50 updates)',
         withContainer(($container) => {
           const source = $.atom<string[]>(['opt-1']);
-          for (let i = 0; i < 100; i++) {
-            $(
-              '<select multiple><option value="opt-1">O1</option><option value="opt-2">O2</option><option value="opt-3">O3</option></select>'
-            )
-              .appendTo($container)
-              .atomVal(source);
-          }
+          mountMany(
+            $container,
+            '<select multiple><option value="opt-1">O1</option><option value="opt-2">O2</option><option value="opt-3">O3</option></select>',
+            100,
+            ($el) => $el.atomVal(source)
+          );
           for (let i = 0; i < 50; i++) {
             source.value = i % 2 === 0 ? ['opt-1', 'opt-3'] : ['opt-2'];
           }

@@ -5,7 +5,7 @@
 
 import { describe, test } from 'vitest';
 import { atom, computed } from '../../dist';
-import { keep, microBenchOptions, REPEATS } from '../utils/setup.js';
+import { buildComputedChain, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
 describe('Computeds: Reactive Logic', () => {
   test('creation comparison', async ({ bench }) => {
@@ -28,12 +28,7 @@ describe('Computeds: Reactive Logic', () => {
       }),
       bench('creation: chained computed (10 levels)', () => {
         const someAtom = atom(0);
-        let current = computed(() => someAtom.value);
-        for (let i = 0; i < 9; i++) {
-          const previousComputed = current;
-          current = computed(() => previousComputed.value + 1);
-        }
-        keep(current.value);
+        keep(buildComputedChain(someAtom, 10).value);
       }),
       microBenchOptions
     );
@@ -41,14 +36,7 @@ describe('Computeds: Reactive Logic', () => {
 
   test('evaluation and caching comparison', async ({ bench }) => {
     const source = atom(0);
-    const chain10 = (() => {
-      let curr = computed(() => source.value);
-      for (let i = 0; i < 9; i++) {
-        const previousComputed = curr;
-        curr = computed(() => previousComputed.value + 1);
-      }
-      return curr;
-    })();
+    const chain10 = buildComputedChain(source, 10);
 
     const rawSource = { value: 0 };
     const rawComp1 = () => rawSource.value;
@@ -84,13 +72,6 @@ describe('Computeds: Reactive Logic', () => {
           source.value++;
           keep(chain10.value); // Recompute
           keep(chain10.value); // Cache hit
-        }
-      }),
-      bench(`creation + first evaluation (lazy, x${REPEATS})`, () => {
-        for (let i = 0; i < REPEATS; i++) {
-          const someAtom = atom(i);
-          const computedInstance = computed(() => someAtom.value * 2);
-          keep(computedInstance.value);
         }
       }),
       microBenchOptions
