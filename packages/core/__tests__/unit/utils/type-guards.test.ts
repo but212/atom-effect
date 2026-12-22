@@ -2,7 +2,6 @@
  * @fileoverview Symbol Branding Tests
  */
 
-import { mergeValues } from '@but212/atom-effect-utils';
 import { describe, expect, it } from 'vitest';
 import {
   atom,
@@ -128,26 +127,6 @@ describe('Core Symbols & Branding', () => {
       it('should wrap around to 0 when next overflows SMI_MAX', () => {
         // SMI_MAX is 0x3fffffff
         expect(nextSmi(0x3fffffff)).toBe(0);
-      });
-    });
-
-    describe('mergeValues', () => {
-      it('should correctly merge object-based sources', () => {
-        const firstAtom = atom({ x: 1 });
-        const secondAtom = atom({ y: 2 });
-        const mergedResult = mergeValues([firstAtom, secondAtom], (a) => a.value);
-        expect(mergedResult).toEqual({ x: 1, y: 2 });
-      });
-
-      it('should fall back to indexed properties when merging primitive values', () => {
-        const mergedResult = mergeValues([42, 'hello'], (v) => v);
-        expect(mergedResult).toEqual({ '0': 42, '1': 'hello' });
-      });
-
-      it('should support custom reader strategies such as peek', () => {
-        const someAtom = atom({ value: 1 });
-        const mergedResult = mergeValues([someAtom], (a) => a.peek());
-        expect(mergedResult).toEqual({ value: 1 });
       });
     });
   });

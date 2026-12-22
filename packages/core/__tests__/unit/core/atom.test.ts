@@ -5,7 +5,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
-import type { Dependency } from '@/types';
+import type { ReactiveRecord } from '@/types';
 
 describe('Atom', () => {
   describe('atom() constructor', () => {
@@ -241,7 +241,7 @@ describe('Atom', () => {
   describe('version', () => {
     it('increments on change and stays unchanged on same-value assignment', () => {
       const someAtom = atom(0);
-      const node = someAtom as unknown as Dependency;
+      const node = someAtom as unknown as ReactiveRecord;
       const initialVersion = node.version;
 
       someAtom.value = 1;

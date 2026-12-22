@@ -4,7 +4,7 @@
  */
 
 import { describe, expect, it } from 'vitest';
-import { aeNextTick, atom, ComputedError, computed } from '@/index';
+import { aeNextTick, atom, ComputedError, computed, effect } from '@/index';
 
 describe('Dependency Graph Safety', () => {
   describe('Cycle Detection', () => {
@@ -80,13 +80,21 @@ describe('Dependency Graph Safety', () => {
       const computedC = computed(() => someAtom.value * 3);
       const computedD = computed(() => computedB.value + computedC.value);
 
-      expect(computedD.value).toBe(5);
+      const observed: number[] = [];
+      const stop = effect(() => {
+        observed.push(computedD.value);
+      });
+      await aeNextTick();
+      expect(observed).toEqual([5]);
+      observed.length = 0;
 
       someAtom.value = 2;
       await aeNextTick();
 
-      // Glitch would be D=7 (4+3) or D=8 (2+6) — must be 10
+      // Glitch would observe D=7 (4+3) or D=8 (2+6) — must emit only 10 once
+      expect(observed).toEqual([10]);
       expect(computedD.value).toBe(10);
+      stop.dispose();
     });
   });
 });

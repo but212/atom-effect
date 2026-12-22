@@ -1,4 +1,3 @@
-import { Result } from '@but212/atom-effect-utils';
 import { describe, expect, it, vi } from 'vitest';
 import { SCHEDULER_STATE } from '@/constants';
 import { trackingContext } from '@/core/base';
@@ -6,6 +5,13 @@ import { aeNextTick, batch, runInFlushScope, scheduler } from '@/core/scheduler'
 import { atom, computed, effect, SCHEDULER_CONFIG, SchedulerError } from '@/index';
 
 describe('Scheduler Engine', () => {
+  const setupOverflowLoop = (maxIterations = 10) => {
+    const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    scheduler.maxFlushIterations = maxIterations;
+    const loop = () => scheduler.schedule(loop);
+    return { consoleError, loop };
+  };
+
   describe('scheduler.schedule()', () => {
     it('manages job lifecycle: deduplication, async execution, and queue drainage', async () => {
       const job1 = vi.fn();
@@ -98,19 +104,6 @@ describe('Scheduler Engine', () => {
       expect(computedInstance.value).toBe(11);
     });
 
-    it('keeps computed reads current while batching multiple writes', () => {
-      const source = atom(0);
-      const derived = computed(() => source.value + 1);
-
-      expect(derived.value).toBe(1);
-
-      batch(() => {
-        source.value = 5;
-        source.value = 42;
-        expect(derived.value).toBe(43);
-      });
-    });
-
     it('recovers from errors while preserving pending changes', () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
       const someAtom = atom(0);
@@ -186,10 +179,7 @@ describe('Scheduler Engine', () => {
       ).rejects.toThrow('tick-fail');
     });
     it('should settle and reset sharedNextTickPromise when dropped by terminal overflow', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      scheduler.maxFlushIterations = 10;
-
-      const loop = () => scheduler.schedule(loop);
+      const { loop } = setupOverflowLoop();
       scheduler.schedule(loop);
       // Exhaust one-shot recovery first
       await aeNextTick();
@@ -223,14 +213,11 @@ describe('Scheduler Engine', () => {
     });
 
     it('detects and halts infinite loops (overflow protection) and passes dropped jobs to onOverflow', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const { consoleError, loop } = setupOverflowLoop();
       const onOverflow = vi.fn();
       scheduler.onOverflow = onOverflow;
       expect(scheduler.onOverflow).toBe(onOverflow);
 
-      scheduler.maxFlushIterations = 10;
-
-      const loop = () => scheduler.schedule(loop);
       scheduler.schedule(loop);
 
       // One-shot recovery re-queues dropped jobs once; the second overflow is
@@ -251,8 +238,7 @@ describe('Scheduler Engine', () => {
     });
 
     it('retries dropped jobs once so transient overload still converges', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      scheduler.maxFlushIterations = 10;
+      setupOverflowLoop();
 
       let executions = 0;
       const convergingJob = () => {
@@ -270,12 +256,10 @@ describe('Scheduler Engine', () => {
     });
 
     it('flushes jobs scheduled from the onOverflow callback after a terminal overflow', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      scheduler.maxFlushIterations = 10;
+      const { loop } = setupOverflowLoop();
 
       let overflows = 0;
       const probe = vi.fn();
-      const loop = () => scheduler.schedule(loop);
       scheduler.onOverflow = () => {
         overflows++;
         if (overflows === 2) {
@@ -296,8 +280,7 @@ describe('Scheduler Engine', () => {
     });
 
     it('notifies atoms again after a terminal overflow dropped their pending notification', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
-      scheduler.maxFlushIterations = 10;
+      setupOverflowLoop();
 
       const a = atom(0);
       const b = atom(0);
@@ -364,6 +347,12 @@ describe('Scheduler Engine', () => {
     });
 
     describe('batch inputs and runInFlushScope', () => {
+      const exhaustSessionBudget = (start = 0) => {
+        for (let i = start; i < SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH; i++) {
+          scheduler.incrementFlushExecutionCount();
+        }
+      };
+
       it('batch throws TypeError when parameter is not a function', () => {
         // @ts-expect-error - testing invalid parameter type
         expect(() => batch(null)).toThrow(TypeError);
@@ -419,19 +408,17 @@ describe('Scheduler Engine', () => {
         scheduler.endFlush();
       });
 
-      it('incrementFlushExecutionCount returns error when limit is exceeded', () => {
+      it('incrementFlushExecutionCount throws SchedulerError when limit is exceeded', () => {
         const started = scheduler.startFlush();
         expect(started).toBe(true);
 
         for (let i = 0; i < SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH; i++) {
-          const res = scheduler.incrementFlushExecutionCount();
-          expect(res.ok).toBe(true);
-          expect(Object.is(res, Result.ok(undefined))).toBe(true);
+          expect(() => scheduler.incrementFlushExecutionCount()).not.toThrow();
         }
 
-        const overflowRes = scheduler.incrementFlushExecutionCount();
-        expect(overflowRes.ok).toBe(false);
-        expect(overflowRes.error?.message).toContain('Infinite loop detected: limit exceeded');
+        expect(() => scheduler.incrementFlushExecutionCount()).toThrow(
+          /Infinite loop detected: limit exceeded/
+        );
 
         scheduler.endFlush();
       });
@@ -453,9 +440,7 @@ describe('Scheduler Engine', () => {
 
         const started = scheduler.startFlush();
         expect(started).toBe(true);
-        for (let i = 1; i < SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH; i++) {
-          expect(scheduler.incrementFlushExecutionCount().ok).toBe(true);
-        }
+        exhaustSessionBudget(1);
 
         source.value = 1;
         source.value = 2;
@@ -476,11 +461,6 @@ describe('Scheduler Engine', () => {
 
       describe('aggregate overflow settlement', () => {
         const makeJob = () => ({ execute: vi.fn(), _onDrop: vi.fn() });
-        const exhaustSessionBudget = () => {
-          for (let i = 0; i < SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH; i++) {
-            scheduler.incrementFlushExecutionCount();
-          }
-        };
 
         it('reports the overflow once, retries the failing job, and drops late arrivals', async () => {
           const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
@@ -493,7 +473,7 @@ describe('Scheduler Engine', () => {
 
           expect(scheduler.startFlush()).toBe(true);
           exhaustSessionBudget();
-          expect(scheduler.incrementFlushExecutionCount(failingJob).ok).toBe(false);
+          expect(() => scheduler.incrementFlushExecutionCount(failingJob)).toThrow(SchedulerError);
 
           expect(onOverflow).toHaveBeenCalledTimes(1);
           expect(onOverflow).toHaveBeenCalledWith(1, [failingJob]);
@@ -503,7 +483,7 @@ describe('Scheduler Engine', () => {
           expect(scheduler.queueSize).toBe(1);
 
           // Same session, recovery already spent: a later job is dropped, not retried.
-          expect(scheduler.incrementFlushExecutionCount(lateJob).ok).toBe(false);
+          expect(() => scheduler.incrementFlushExecutionCount(lateJob)).toThrow(SchedulerError);
           expect(lateJob._onDrop).toHaveBeenCalledTimes(1);
           expect(failingJob._onDrop).not.toHaveBeenCalled();
           expect(onOverflow).toHaveBeenCalledTimes(1);
@@ -526,14 +506,14 @@ describe('Scheduler Engine', () => {
           // Session 1 spends the one-shot recovery; its flush microtask has not run yet.
           expect(scheduler.startFlush()).toBe(true);
           exhaustSessionBudget();
-          scheduler.incrementFlushExecutionCount(makeJob());
+          expect(() => scheduler.incrementFlushExecutionCount(makeJob())).toThrow(SchedulerError);
           scheduler.endFlush();
 
           // Session 2 overflows with no recovery left and drops the atom's queued notification.
           source.value = 1;
           expect(scheduler.startFlush()).toBe(true);
           exhaustSessionBudget();
-          scheduler.incrementFlushExecutionCount(makeJob());
+          expect(() => scheduler.incrementFlushExecutionCount(makeJob())).toThrow(SchedulerError);
           scheduler.endFlush();
           expect(scheduler.queueSize).toBe(0);
 

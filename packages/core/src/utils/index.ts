@@ -36,4 +36,5 @@ export {
   setDeepValueTrusted,
 } from './optics';
 export { generateId, nextSmi } from './primitives';
+export { SlotBuffer } from './slot-buffer';
 export { isAtom, isComputed, isEffect, isWritable } from './type-guards';

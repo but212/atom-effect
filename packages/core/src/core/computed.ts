@@ -11,7 +11,7 @@
  * transitions, version-aware resolution, and shared `tracker.ts` primitives.
  */
 
-import { isPromise, mergeValues, type SlotBuffer } from '@but212/atom-effect-utils';
+import { isPromise, mergeValues } from '@but212/atom-effect-utils';
 import {
   AsyncState,
   BRAND,
@@ -38,6 +38,7 @@ import type {
   DependencyId,
   DependencyLink,
   MergedDependencyValue,
+  ReactiveRecord,
   SubscribableNode,
   Subscriber,
   SubscriberTarget,
@@ -50,15 +51,10 @@ import {
   invokeErrorHandler,
   isSystemError,
   nextSmi,
+  type SlotBuffer,
   wrapError,
 } from '@/utils';
-import {
-  collectTrackedErrors,
-  isDepsDirty,
-  runTracked,
-  trackDependency,
-  truncateDepsFrom,
-} from './tracker';
+import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from './tracker';
 
 const STATE_MASKS = {
   CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
@@ -69,9 +65,10 @@ const STATE_MASKS = {
 
 interface ComputedRecord<T>
   extends ComputedAtom<T>,
+    ReactiveRecord<T>,
     Omit<Subscriber, 'isComputed'>,
     SubscribableNode<T>,
-    TrackerNode {
+    Omit<TrackerNode, 'isComputed'> {
   readonly isDirty: boolean;
   flags: number;
   readonly id: DependencyId;
@@ -251,6 +248,42 @@ function disposeComputed<T>(node: ComputedRecord<T>): void {
   node._error = null;
 }
 
+function collectTrackedErrors(startNode: ComputedRecord<unknown>, stopOnFirst: boolean): Error[] {
+  type ErrorWalkNode = ReactiveRecord & { _depSlots?: TrackerNode['_depSlots'] };
+  const collected: Error[] = [];
+  const seen = new Set<number>();
+
+  const walk = (node: ErrorWalkNode): boolean => {
+    if (seen.has(node.id)) return false;
+    seen.add(node.id);
+
+    if (node._error) {
+      collected.push(node._error);
+      if (stopOnFirst) return true;
+    }
+
+    const slots = node._depSlots;
+    if (slots) {
+      const slotsLength = slots.length;
+      for (let i = 0; i < slotsLength; i++) {
+        const dependency = slots.at(i)?.node;
+        if (dependency?.isComputed && walk(dependency as ErrorWalkNode)) return true;
+      }
+    }
+    return false;
+  };
+
+  walk(startNode);
+  return collected;
+}
+
+function trackComputedRead(node: ComputedRecord<unknown>): void {
+  const ctx = trackingContext.current;
+  if (ctx && ctx !== node && (node.flags & FLAGS.DISPOSED) === 0) {
+    ctx.addDependency(node);
+  }
+}
+
 const computedPrototype = {
   isComputed: true,
 
@@ -262,21 +295,27 @@ const computedPrototype = {
   },
   get isRejected(): boolean {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     return (node.flags & FLAGS.ASYNC_MASK) === FLAGS.REJECTED;
   },
   get value(): unknown {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
-    if ((node.flags & STATE_MASKS.STABLE_MASK) === FLAGS.RESOLVED) return node._value;
-    return checkComputedValueState(node);
+    if ((node.flags & STATE_MASKS.STABLE_MASK) === FLAGS.RESOLVED) {
+      trackComputedRead(node);
+      return node._value;
+    }
+    try {
+      return checkComputedValueState(node);
+    } finally {
+      trackComputedRead(node);
+    }
   },
   peek<T>(this: ComputedRecord<T>): T {
     return this._value;
   },
   get state(): AsyncStateType {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     const asyncState = node.flags & FLAGS.ASYNC_MASK;
     if (asyncState === FLAGS.RESOLVED) return AsyncState.RESOLVED;
     if (asyncState === FLAGS.PENDING) return AsyncState.PENDING;
@@ -285,7 +324,7 @@ const computedPrototype = {
   },
   get hasError(): boolean {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     if (node._error) return true;
     if (!node._depSlots?.length) return false;
     return untracked(() => collectTrackedErrors(node, true).length > 0);
@@ -295,7 +334,7 @@ const computedPrototype = {
   },
   get errors(): readonly Error[] {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     if (!node._depSlots?.length) {
       return node._error ? Object.freeze([node._error]) : EMPTY_ERROR_ARRAY;
     }
@@ -303,17 +342,17 @@ const computedPrototype = {
   },
   get lastError(): Error | null {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     return node._error;
   },
   get isPending(): boolean {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     return (node.flags & FLAGS.ASYNC_MASK) === FLAGS.PENDING;
   },
   get isResolved(): boolean {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     return (node.flags & FLAGS.ASYNC_MASK) === FLAGS.RESOLVED;
   },
   subscribe<T>(this: ComputedRecord<T>, listener: SubscriberTarget<T>): () => void {
@@ -330,7 +369,7 @@ const computedPrototype = {
   dispose(this: ComputedRecord<unknown>): void {
     disposeComputed(this);
   },
-  addDependency(this: ComputedRecord<unknown>, dependency: Dependency): void {
+  addDependency(this: ComputedRecord<unknown>, dependency: ReactiveRecord): void {
     if ((this.flags & FLAGS.DISPOSED) !== 0) return;
     trackDependency(this, dependency, this);
   },

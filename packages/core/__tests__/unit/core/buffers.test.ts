@@ -2,19 +2,19 @@
  * @fileoverview Tracker Dependency Buffer Tests
  */
 
-import { SlotBuffer } from '@but212/atom-effect-utils';
 import { describe, expect, it, vi } from 'vitest';
 import { trackingContext } from '@/core/base';
 import { isDepsDirty, startTracking, trackDependency, truncateDepsFrom } from '@/core/tracker';
-import { atom, type Dependency } from '@/index';
-import type { DependencyLink, TrackerNode } from '@/types';
+import { atom } from '@/index';
+import type { DependencyLink, ReactiveRecord, TrackerNode } from '@/types';
+import { SlotBuffer } from '@/utils/slot-buffer';
 
 function createTestTracker(): TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } {
   const tracker: TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } = {
     _depSlots: null,
     _trackEpoch: 0,
     _trackCount: 0,
-    addDependency(dependency: Dependency): void {
+    addDependency(dependency: ReactiveRecord): void {
       trackDependency(tracker, dependency, () => {});
     },
     ensureDepSlots(): SlotBuffer<DependencyLink> {
@@ -26,21 +26,21 @@ function createTestTracker(): TrackerNode & { ensureDepSlots(): SlotBuffer<Depen
 }
 
 const createLink = (
-  node: Dependency,
+  node: ReactiveRecord,
   version: number,
   unsubscribeCallback: () => void = vi.fn()
 ): DependencyLink => ({ node, version, unsubscribeCallback });
 
 describe('ReactiveTracker Dependency Buffer', () => {
-  const createMockDep = (id: number): Dependency => {
-    const mock: Partial<Dependency> = {
+  const createMockDep = (id: number): ReactiveRecord => {
+    const mock: Partial<ReactiveRecord> = {
       id,
       version: 1,
       flags: 0,
       _lastSeenEpoch: -1,
       subscribe: vi.fn(() => vi.fn()),
     };
-    return mock as Dependency;
+    return mock as ReactiveRecord;
   };
 
   describe('trackDependency() link reuse & swapping', () => {
@@ -80,12 +80,12 @@ describe('ReactiveTracker Dependency Buffer', () => {
       const subscribe = vi.spyOn(first, 'subscribe');
 
       startTracking(tracker);
-      tracker.addDependency(first);
+      tracker.addDependency(first as unknown as ReactiveRecord);
       truncateDepsFrom(tracker, tracker._trackCount);
 
       startTracking(tracker);
-      tracker.addDependency(second);
-      tracker.addDependency(first);
+      tracker.addDependency(second as unknown as ReactiveRecord);
+      tracker.addDependency(first as unknown as ReactiveRecord);
       truncateDepsFrom(tracker, tracker._trackCount);
 
       expect(subscribe).toHaveBeenCalledTimes(1);
@@ -165,38 +165,37 @@ describe('ReactiveTracker Dependency Buffer', () => {
   });
 
   describe('isDepsDirty()', () => {
-    it('should not swallow system-level exceptions (e.g. RangeError)', () => {
-      const tracker = createTestTracker();
-
-      const systemErrorDep: Partial<Dependency> = {
-        id: 998,
+    const createComputedDep = (id: number, readValue: () => unknown): ReactiveRecord => {
+      const mock: Partial<ReactiveRecord> = {
+        id,
         version: 1,
         isComputed: true,
         get value() {
-          throw new RangeError('Maximum call stack size exceeded');
+          return readValue();
         },
         subscribe: vi.fn(() => vi.fn()),
       };
+      return mock as ReactiveRecord;
+    };
 
-      tracker.ensureDepSlots().push(createLink(systemErrorDep as Dependency, 1));
+    it('should not swallow system-level exceptions (e.g. RangeError)', () => {
+      const tracker = createTestTracker();
+      const systemErrorDep = createComputedDep(998, () => {
+        throw new RangeError('Maximum call stack size exceeded');
+      });
+
+      tracker.ensureDepSlots().push(createLink(systemErrorDep, 1));
 
       expect(() => isDepsDirty(tracker, true)).toThrow(RangeError);
     });
 
     it('should mark buffer as dirty on non-system errors thrown during computed dependency evaluation', () => {
       const tracker = createTestTracker();
+      const customErrorDep = createComputedDep(999, () => {
+        throw new Error('Custom computation error');
+      });
 
-      const customErrorDep: Partial<Dependency> = {
-        id: 999,
-        version: 1,
-        isComputed: true,
-        get value() {
-          throw new Error('Custom computation error');
-        },
-        subscribe: vi.fn(() => vi.fn()),
-      };
-
-      tracker.ensureDepSlots().push(createLink(customErrorDep as Dependency, 1));
+      tracker.ensureDepSlots().push(createLink(customErrorDep, 1));
 
       expect(isDepsDirty(tracker, true)).toBe(true);
     });
@@ -204,16 +203,8 @@ describe('ReactiveTracker Dependency Buffer', () => {
     it('runs untracked if trackingContext.current is active during dirty check', () => {
       const tracker = createTestTracker();
       const depValSpy = vi.fn(() => 42);
-      const computedDep: Partial<Dependency> = {
-        id: 100,
-        version: 1,
-        isComputed: true,
-        get value() {
-          return depValSpy();
-        },
-        subscribe: vi.fn(() => vi.fn()),
-      };
-      tracker.ensureDepSlots().push(createLink(computedDep as Dependency, 1));
+      const computedDep = createComputedDep(100, depValSpy);
+      tracker.ensureDepSlots().push(createLink(computedDep, 1));
 
       const mockContext = {
         addDependency: vi.fn(),

@@ -6,24 +6,32 @@
 
 import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
-import { AsyncState, aeNextTick, atom, computed } from '@/index';
+import { AsyncState, aeNextTick, atom, computed, type WritableAtom } from '@/index';
+
+function createControlledAsyncComputed(
+  source: WritableAtom<number>,
+  defaultValue: number,
+  onError?: (error: unknown) => void
+) {
+  const requests: Array<ReturnType<typeof deferred<void>>> = [];
+  const computedInstance = computed<number>(
+    async () => {
+      const value = source.value;
+      const request = deferred<void>();
+      requests.push(request);
+      await request.promise;
+      return value;
+    },
+    onError ? { defaultValue, onError } : { defaultValue }
+  );
+  return { computedInstance, requests };
+}
 
 describe('Async Drift Constraint & Recovery', () => {
   it('discards stale results when dependencies mutate mid-flight', async () => {
     const source = atom(0);
     const onError = vi.fn();
-    const requests: Array<ReturnType<typeof deferred<void>>> = [];
-
-    const computedInstance = computed(
-      async () => {
-        const value = source.value;
-        const request = deferred<void>();
-        requests.push(request);
-        await request.promise;
-        return value;
-      },
-      { defaultValue: -99, onError }
-    );
+    const { computedInstance, requests } = createControlledAsyncComputed(source, -99, onError);
 
     expect(computedInstance.value).toBe(-99);
     source.value = 1;
@@ -51,18 +59,7 @@ describe('Async Drift Constraint & Recovery', () => {
 
   it('starts a fresh session after a prior drift cycle', async () => {
     const source = atom(0);
-    const requests: Array<ReturnType<typeof deferred<void>>> = [];
-
-    const computedInstance = computed(
-      async () => {
-        const value = source.value;
-        const request = deferred<void>();
-        requests.push(request);
-        await request.promise;
-        return value;
-      },
-      { defaultValue: -1 }
-    );
+    const { computedInstance, requests } = createControlledAsyncComputed(source, -1);
 
     expect(computedInstance.value).toBe(-1);
     source.value = 1;
@@ -104,17 +101,7 @@ describe('Async Drift Constraint & Recovery', () => {
 
   it('discards a pending async result after a subscriber changes a dependency', async () => {
     const source = atom(0, { sync: true });
-    const requests: Array<ReturnType<typeof deferred<void>>> = [];
-    const computedInstance = computed(
-      async () => {
-        const value = source.value;
-        const request = deferred<void>();
-        requests.push(request);
-        await request.promise;
-        return value;
-      },
-      { defaultValue: -1 }
-    );
+    const { computedInstance, requests } = createControlledAsyncComputed(source, -1);
     let reentered = false;
     computedInstance.subscribe(() => {
       if (!reentered && requests.length === 1 && computedInstance.isPending) {

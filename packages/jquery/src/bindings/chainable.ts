@@ -25,13 +25,8 @@ import type {
   BindingOptions,
   ComponentFn,
   CssBindings,
-  CssValue,
   PrimitiveValue,
-  ValOptions,
-  WritableAtom,
 } from '@/types';
-import { atomEachElement } from '@/utils';
-import { debug } from '@/utils/debug';
 import {
   filterSafeBindingMap,
   isDangerousCssValue,
@@ -39,7 +34,7 @@ import {
   sanitizeHtml,
 } from '@/utils/sanitize';
 
-function bindText<T = unknown>(
+export function bindText<T = unknown>(
   element: HTMLElement,
   value: AsyncReactiveValue<T>,
   formatter?: (value: T) => string
@@ -57,7 +52,7 @@ function bindText<T = unknown>(
   );
 }
 
-function bindHtml(element: HTMLElement, value: AsyncReactiveValue<string>): void {
+export function bindHtml(element: HTMLElement, value: AsyncReactiveValue<string>): void {
   let prevHtml: string | null = null;
 
   registerReactiveEffect(
@@ -75,7 +70,7 @@ function bindHtml(element: HTMLElement, value: AsyncReactiveValue<string>): void
   );
 }
 
-function bindClass(
+export function bindClass(
   element: HTMLElement,
   classMap: Record<string, AsyncReactiveValue<boolean>>
 ): void {
@@ -117,7 +112,7 @@ function bindClass(
   );
 }
 
-function bindCss(element: HTMLElement, cssMap: CssBindings): void {
+export function bindCss(element: HTMLElement, cssMap: CssBindings): void {
   const { style } = element;
   const reactiveMap = new Map<string, AsyncReactiveValue<unknown>>();
   const descriptors: { property: string; kebab: string; unit: string }[] = [];
@@ -187,7 +182,7 @@ function bindSafeMap<T, V>(
   );
 }
 
-function bindAttr(
+export function bindAttr(
   element: HTMLElement,
   attrMap: Record<string, AsyncReactiveValue<PrimitiveValue>>
 ): void {
@@ -215,7 +210,7 @@ function bindAttr(
   );
 }
 
-function bindProp(
+export function bindProp(
   element: HTMLElement,
   propMap: Record<string, AsyncReactiveValue<unknown>>
 ): void {
@@ -231,7 +226,7 @@ function bindProp(
   );
 }
 
-function bindVisibility(
+export function bindVisibility(
   element: HTMLElement,
   condition: AsyncReactiveValue<boolean>,
   invert: boolean
@@ -281,153 +276,59 @@ export function bindOn(
   }
 }
 
-$.fn.atomText = function <T>(
-  source: AsyncReactiveValue<T>,
-  formatter?: (rawValue: T) => string
-): JQuery {
-  return atomEachElement(this, (element) => bindText(element, source, formatter));
-};
-
-$.fn.atomHtml = function (source: AsyncReactiveValue<string>): JQuery {
-  return atomEachElement(this, (element) => bindHtml(element, source));
-};
-
-/** Normalizes `(key, value)` or `map` arguments and applies a map binding across a jQuery collection. @internal */
-function bindKeyMap<V>(
-  $collection: JQuery,
-  keyOrMap: string | Record<string, V>,
-  value: V | undefined,
-  errorMessage: string,
-  bind: (element: HTMLElement, map: Record<string, V>) => void
-): JQuery {
-  const map =
-    typeof keyOrMap === 'string'
-      ? value === undefined
-        ? null
-        : { [keyOrMap]: value }
-      : keyOrMap || null;
-  if (!map) {
-    debug.warn('[atom-binding]', errorMessage);
-    return $collection;
-  }
-  return atomEachElement($collection, (element) => bind(element, map));
-}
-
-$.fn.atomClass = function (
-  this: JQuery,
-  classNameOrMap: string | Record<string, AsyncReactiveValue<boolean>>,
-  condition?: AsyncReactiveValue<boolean>
-): JQuery {
-  return bindKeyMap(this, classNameOrMap, condition, '[atomClass] condition required.', bindClass);
-};
-
-$.fn.atomAttr = function (
-  this: JQuery,
-  nameOrMap: string | Record<string, AsyncReactiveValue<PrimitiveValue>>,
-  source?: AsyncReactiveValue<PrimitiveValue>
-): JQuery {
-  return bindKeyMap(this, nameOrMap, source, '[atomAttr] source required.', bindAttr);
-};
-
-$.fn.atomProp = function (
-  this: JQuery,
-  nameOrMap: string | Record<string, AsyncReactiveValue<unknown>>,
-  source?: AsyncReactiveValue<unknown>
-): JQuery {
-  return bindKeyMap(this, nameOrMap, source, '[atomProp] source required.', bindProp);
-};
-
-$.fn.atomCss = function (
-  this: JQuery,
-  propOrMap: string | CssBindings,
-  source?: CssValue,
-  unit?: string
-): JQuery {
-  const resolvedValue: CssValue | undefined =
-    source !== undefined && unit !== undefined
-      ? [source as AsyncReactiveValue<number>, String(unit)]
-      : source;
-  return bindKeyMap(this, propOrMap, resolvedValue, '[atomCss] source required.', bindCss);
-};
-
-$.fn.atomShow = function (condition: AsyncReactiveValue<boolean>): JQuery {
-  return atomEachElement(this, (element) => bindVisibility(element, condition, false));
-};
-
-$.fn.atomHide = function (condition: AsyncReactiveValue<boolean>): JQuery {
-  return atomEachElement(this, (element) => bindVisibility(element, condition, true));
-};
-
-$.fn.atomVal = function <T>(atom: WritableAtom<T>, options: ValOptions<T> = {}): JQuery {
-  return atomEachElement(this, (element) => createInputBinding(element, atom, options));
-};
-
-$.fn.atomChecked = function (atom: WritableAtom<boolean>): JQuery {
-  return atomEachElement(this, (element) => bindChecked(element, atom));
-};
-
-$.fn.atomOn = function (event: string, handler: ((event: JQuery.Event) => void) | false): JQuery {
-  return atomEachElement(this, (element) => bindOn(element, event, handler));
-};
-
-$.fn.atomBind = function <T, TText>(this: JQuery, options: BindingOptions<T, TText>): JQuery {
-  if (!Object.values(options).some((v) => v !== undefined)) {
-    return this;
-  }
-
-  return atomEachElement(this, (element) => {
-    withBatchedEffects(element, () => {
-      if (options.text !== undefined) {
-        const [source, formatter] =
-          Array.isArray(options.text) &&
-          (options.text.length === 1 ||
-            (options.text.length === 2 &&
-              (options.text[1] == null || typeof options.text[1] === 'function')))
-            ? (options.text as [
-                AsyncReactiveValue<unknown>,
-                (((v: unknown) => string) | null | undefined)?,
-              ])
-            : [options.text as AsyncReactiveValue<unknown>, undefined];
-        bindText(element, source, formatter || undefined);
-      }
-      if (options.html !== undefined) bindHtml(element, options.html);
-      if (options.class !== undefined) bindClass(element, options.class);
-      if (options.css !== undefined) bindCss(element, options.css);
-      if (options.attr !== undefined) bindAttr(element, options.attr);
-      if (options.prop !== undefined) bindProp(element, options.prop);
-      if (options.show !== undefined) bindVisibility(element, options.show, false);
-      if (options.hide !== undefined) bindVisibility(element, options.hide, true);
-    });
-
-    if (options.val !== undefined) {
-      const [atom, valueOptions] = Array.isArray(options.val)
-        ? [options.val[0], options.val[1] ?? undefined]
-        : [options.val, undefined];
-      createInputBinding(element, atom, valueOptions);
+/** Applies declarative multi-aspect reactive bindings to a single element. @internal */
+export function bindElementOptions<T, TText>(
+  element: HTMLElement,
+  options: BindingOptions<T, TText>
+): void {
+  withBatchedEffects(element, () => {
+    if (options.text !== undefined) {
+      const [source, formatter] =
+        Array.isArray(options.text) &&
+        (options.text.length === 1 ||
+          (options.text.length === 2 &&
+            (options.text[1] == null || typeof options.text[1] === 'function')))
+          ? (options.text as [
+              AsyncReactiveValue<unknown>,
+              (((v: unknown) => string) | null | undefined)?,
+            ])
+          : [options.text as AsyncReactiveValue<unknown>, undefined];
+      bindText(element, source, formatter || undefined);
     }
-    if (options.checked !== undefined) bindChecked(element, options.checked);
-    if (options.on !== undefined) bindOn(element, options.on);
+    if (options.html !== undefined) bindHtml(element, options.html);
+    if (options.class !== undefined) bindClass(element, options.class);
+    if (options.css !== undefined) bindCss(element, options.css);
+    if (options.attr !== undefined) bindAttr(element, options.attr);
+    if (options.prop !== undefined) bindProp(element, options.prop);
+    if (options.show !== undefined) bindVisibility(element, options.show, false);
+    if (options.hide !== undefined) bindVisibility(element, options.hide, true);
   });
-};
 
-$.fn.atomUnbind = function (this: JQuery): JQuery {
-  return atomEachElement(this, (element) => cleanupTree(element));
-};
-
-$.fn.atomUnmount = $.fn.atomUnbind;
+  if (options.val !== undefined) {
+    const [atom, valueOptions] = Array.isArray(options.val)
+      ? [options.val[0], options.val[1] ?? undefined]
+      : [options.val, undefined];
+    createInputBinding(element, atom, valueOptions);
+  }
+  if (options.checked !== undefined) bindChecked(element, options.checked);
+  if (options.on !== undefined) bindOn(element, options.on);
+}
 
 /** Shared read-only default props to prevent cross-element mutation across collections. */
 const EMPTY_PROPS = Object.freeze({});
 
-$.fn.atomMount = function <P>(this: JQuery, component: ComponentFn<P>, props?: P): JQuery {
+/** Mounts a reactive component onto a single element and registers its teardown. @internal */
+export function mountComponent<P>(
+  element: HTMLElement,
+  component: ComponentFn<P>,
+  props?: P
+): void {
   const resolvedProps = props ?? (EMPTY_PROPS as P);
-  return atomEachElement(this, (element) => {
-    cleanupTree(element);
+  cleanupTree(element);
 
-    const mountResult = untracked(() => batch(() => component($(element), resolvedProps)));
-    const teardown = typeof mountResult === 'function' ? mountResult : mountResult?.unmount;
-    if (teardown) {
-      setTeardown(element, teardown);
-    }
-  });
-};
+  const mountResult = untracked(() => batch(() => component($(element), resolvedProps)));
+  const teardown = typeof mountResult === 'function' ? mountResult : mountResult?.unmount;
+  if (teardown) {
+    setTeardown(element, teardown);
+  }
+}

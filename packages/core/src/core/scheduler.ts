@@ -12,7 +12,6 @@
  * V8 de-optimization in high-frequency hot paths.
  */
 
-import { Result } from '@but212/atom-effect-utils';
 import {
   ERROR_CODES,
   ERROR_MESSAGES,
@@ -25,8 +24,6 @@ import type { JobBuffer, SchedulerJob } from '@/types';
 import { nextSmi, SchedulerError } from '@/utils';
 
 import { resetTrackingContext } from './base';
-
-const RESULT_OK: Result<void, Error> = Result.ok(undefined);
 
 /**
  * Role: Central orchestrator for the reactive task lifecycle.
@@ -285,11 +282,7 @@ class ReactiveScheduler {
     if (handled !== null) {
       if (handled.has(job)) return;
       handled.add(job);
-      if (this.#overflowRetryUsed) {
-        this.#dropJobs([job]);
-      } else {
-        this.#requeue(job);
-      }
+      this.#dropJobs([job]);
       return;
     }
 
@@ -340,16 +333,16 @@ class ReactiveScheduler {
   }
 
   /** @internal - Tracks the number of jobs executed in the current cycle. */
-  incrementFlushExecutionCount(job?: SchedulerJob): Result<void, Error> {
-    if (!this.#isSessionActive) return RESULT_OK;
+  incrementFlushExecutionCount(job?: SchedulerJob): void {
+    if (!this.#isSessionActive) return;
     const count = ++this.#sessionExecutionCount;
-    if (count <= SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH) return RESULT_OK;
+    if (count <= SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH) return;
 
     const error = new SchedulerError(`${LOG_PREFIX} Infinite loop detected: limit exceeded.`, {
       code: ERROR_CODES.AGGREGATE_EXECUTION_LIMIT,
     });
     if (job) this.#handleAggregateExecutionOverflow(job);
-    return Result.err(error);
+    throw error;
   }
 
   flushQueues(): void {
@@ -367,13 +360,12 @@ class ReactiveScheduler {
    * microtask flush if the system is currently idle.
    */
   schedule(schedulerJob: SchedulerJob): void {
-    if (IS_DEV) {
-      if (
-        typeof schedulerJob !== 'function' &&
-        (!schedulerJob || typeof schedulerJob.execute !== 'function')
-      ) {
-        throw new SchedulerError(ERROR_MESSAGES.SCHEDULER_CALLBACK_MUST_BE_FUNCTION);
-      }
+    if (
+      IS_DEV &&
+      typeof schedulerJob !== 'function' &&
+      (!schedulerJob || typeof schedulerJob.execute !== 'function')
+    ) {
+      throw new SchedulerError(ERROR_MESSAGES.SCHEDULER_CALLBACK_MUST_BE_FUNCTION);
     }
 
     if (schedulerJob._nextEpoch === this.#epoch) return;
@@ -465,6 +457,14 @@ export function runInFlushScope<T>(callback: () => T): T {
   } finally {
     if (started) scheduler.endFlush();
   }
+}
+
+/**
+ * Returns true if the error represents a scheduler aggregate execution budget overflow.
+ * @internal
+ */
+export function isSchedulerOverflowError(error: unknown): boolean {
+  return error instanceof SchedulerError && error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT;
 }
 
 let sharedNextTickPromise: Promise<void> | null = null;

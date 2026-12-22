@@ -11,16 +11,9 @@
  * across intermediate and terminal nodes in the reactive graph.
  */
 
-import { SlotBuffer } from '@but212/atom-effect-utils';
 import { FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type {
-  Dependency,
-  DependencyId,
-  DependencyLink,
-  SubscriberTarget,
-  TrackerNode,
-} from '@/types';
-import { debug, isSystemError, nextSmi } from '@/utils';
+import type { DependencyLink, ReactiveRecord, SubscriberTarget, TrackerNode } from '@/types';
+import { debug, isSystemError, nextSmi, SlotBuffer } from '@/utils';
 import { trackingContext } from './base';
 
 let trackingSessionEpoch = 0;
@@ -39,7 +32,7 @@ export function startTracking(node: TrackerNode): number {
 
 function claimExisting(
   slots: SlotBuffer<DependencyLink> | null,
-  dependency: Dependency,
+  dependency: ReactiveRecord,
   trackIndex: number
 ): boolean {
   if (!slots || slots.length <= trackIndex) return false;
@@ -69,7 +62,7 @@ function claimExisting(
  */
 export function trackDependency(
   node: TrackerNode,
-  dependency: Dependency,
+  dependency: ReactiveRecord,
   notifyTarget: SubscriberTarget<unknown>
 ): void {
   const trackEpoch = node._trackEpoch;
@@ -183,41 +176,4 @@ export function runTracked<R>(node: TrackerNode, fn: () => R): R {
 
   truncateDepsFrom(node, node._trackCount);
   return result;
-}
-
-/**
- * Crawls the tracked dependency sub-graph to collect upstream errors,
- * tracking visited nodes to handle diamond dependencies.
- * @internal
- */
-export function collectTrackedErrors(
-  startNode: TrackerNode & { readonly id: DependencyId; _error?: Error | null },
-  stopOnFirst: boolean
-): Error[] {
-  type ErrorWalkNode = TrackerNode & { readonly id: DependencyId; _error?: Error | null };
-  const collected: Error[] = [];
-  const seen = new Set<number>();
-
-  const walk = (node: ErrorWalkNode): boolean => {
-    if (seen.has(node.id)) return false;
-    seen.add(node.id);
-
-    if (node._error) {
-      collected.push(node._error);
-      if (stopOnFirst) return true;
-    }
-
-    const slots = node._depSlots;
-    if (slots) {
-      const slotsLength = slots.length;
-      for (let i = 0; i < slotsLength; i++) {
-        const dependency = slots.at(i)?.node;
-        if (dependency?.isComputed && walk(dependency as unknown as ErrorWalkNode)) return true;
-      }
-    }
-    return false;
-  };
-
-  walk(startNode);
-  return collected;
 }

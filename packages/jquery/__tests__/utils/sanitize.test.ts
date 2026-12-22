@@ -395,6 +395,21 @@ describe('Atom-Effect: Security Specification', () => {
       expect(() => withoutDocument.sanitizeHtml('<p>Hello</p>')).toThrow(TypeError);
       expect(withoutDocument.sanitizeCache.has('<p>Hello</p>')).toBe(false);
     });
+
+    it('should block dangerous url() values containing semicolons inside style attributes', () => {
+      sanitizeCache.clear();
+      const svgPayload =
+        '<div style="background:url(data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+); color: red"></div>';
+      const svgResult = sanitizeHtml(svgPayload);
+      expect(svgResult).not.toContain('data:image/svg+xml');
+      expect(svgResult).toContain('color: red');
+
+      const vbsResult = sanitizeHtml('<div style="background:url(vbscript:msgbox(1);)"></div>');
+      expect(vbsResult).not.toContain('vbscript:');
+
+      const jsResult = sanitizeHtml('<div style="background:url(javascript :alert(1);)"></div>');
+      expect(jsResult).not.toContain('javascript');
+    });
   });
 
   describe('sanitizeCache FIFO eviction strategy', () => {

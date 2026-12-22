@@ -6,8 +6,9 @@
  * Consolidates all base, reactive, API, internal, error, debug, and scheduler types.
  */
 
-import type { Merge, SlotBuffer } from '@but212/atom-effect-utils';
+import type { Merge } from '@but212/atom-effect-utils';
 import type { AsyncState, BRAND } from '@/constants';
+import type { SlotBuffer } from '@/utils/slot-buffer';
 
 /**
  * A process-local numeric identifier for reactive nodes.
@@ -38,25 +39,9 @@ export interface Disposable {
 export type AsyncStateType = (typeof AsyncState)[keyof typeof AsyncState];
 
 /**
- * Represents any source of state that can be observed by subscribers.
+ * Public reactive dependency contract observed by subscribers.
  */
 export interface Dependency<T = unknown> {
-  /** @internal */
-  readonly [BRAND]?: number;
-  /** @internal */
-  readonly id: DependencyId;
-  /** @internal */
-  version: number;
-  /** @internal */
-  flags: number;
-  /** @internal */
-  _lastSeenEpoch: number;
-  /** @internal */
-  _error?: Error | null;
-  /** @internal */
-  readonly isComputed: boolean;
-  /** @internal */
-  readonly hasError: boolean;
   /**
    * Establishes a link between this dependency and a subscriber.
    * Returns a cleanup handle to sever the connection.
@@ -66,6 +51,21 @@ export interface Dependency<T = unknown> {
   peek(): T;
   /** The current value of the node. */
   readonly value: T;
+}
+
+/**
+ * Internal reactive node record contract shared by engine modules.
+ * @internal
+ */
+export interface ReactiveRecord<T = unknown> extends Dependency<T> {
+  readonly [BRAND]?: number;
+  readonly id: DependencyId;
+  version: number;
+  flags: number;
+  _lastSeenEpoch: number;
+  _error?: Error | null;
+  readonly isComputed: boolean;
+  readonly hasError: boolean;
 }
 
 /**
@@ -156,7 +156,7 @@ export interface EffectObject extends Disposable {
  */
 export interface DependencyLink {
   /** The dependency node being observed. */
-  node: Dependency;
+  node: ReactiveRecord;
   /** The version of the node when the link was established. */
   version: number;
   /** The unsubscription cleanup function. */
@@ -196,8 +196,10 @@ export interface TrackerNode extends DependencySubscriber {
  * @internal
  */
 export interface DependencySubscriber {
+  /** Whether this subscriber pulls synchronously (computed) rather than pushing asynchronously (effect). */
+  readonly isComputed?: boolean;
   /** Records a dependency in the current computation's tracking buffer. */
-  addDependency(dependency: Dependency): void;
+  addDependency(dependency: ReactiveRecord): void;
 }
 
 /**

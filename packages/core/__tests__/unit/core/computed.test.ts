@@ -15,6 +15,7 @@ import {
   isComputed,
   mergeAtoms,
 } from '@/index';
+import type { ReactiveRecord } from '@/types';
 
 describe('Computed', () => {
   describe('computed() constructor', () => {
@@ -245,13 +246,14 @@ describe('Computed', () => {
         equal: (a, b) => a.value === b.value,
       });
 
+      const node = computedInstance as unknown as ReactiveRecord;
       computedInstance.value;
-      const firstVersion = computedInstance.version;
+      const firstVersion = node.version;
 
       source.value = 2;
       await aeNextTick();
       computedInstance.value;
-      const secondVersion = computedInstance.version;
+      const secondVersion = node.version;
 
       expect(computationCallback).toHaveBeenCalledTimes(2);
       expect(secondVersion).toBe(firstVersion);
@@ -260,20 +262,21 @@ describe('Computed', () => {
     it('bumps version only on resolution with changed value', () => {
       const source = atom(0);
       const computedInstance = computed(() => Math.floor(source.value / 10));
+      const node = computedInstance as unknown as ReactiveRecord;
       computedInstance.value;
-      const initialVersion = computedInstance.version;
+      const initialVersion = node.version;
 
       computedInstance.invalidate();
-      expect(computedInstance.version).toBe(initialVersion);
+      expect(node.version).toBe(initialVersion);
 
       source.value = 5;
       computedInstance.value;
-      expect(computedInstance.version).toBe(initialVersion);
+      expect(node.version).toBe(initialVersion);
 
       source.value = 99;
       computedInstance.invalidate();
       computedInstance.value;
-      expect(computedInstance.version).toBeGreaterThan(initialVersion);
+      expect(node.version).toBeGreaterThan(initialVersion);
     });
 
     it('bumps version when recovering from an error to the previously cached value', () => {
@@ -287,14 +290,15 @@ describe('Computed', () => {
         { defaultValue: -1 }
       );
 
+      const node = computedInstance as unknown as ReactiveRecord;
       computedInstance.value;
       shouldFail.value = true;
       computedInstance.value;
-      const rejectedVersion = computedInstance.version;
+      const rejectedVersion = node.version;
 
       shouldFail.value = false;
       expect(computedInstance.value).toBe(7);
-      expect(computedInstance.version).toBeGreaterThan(rejectedVersion);
+      expect(node.version).toBeGreaterThan(rejectedVersion);
     });
   });
 
@@ -475,6 +479,36 @@ describe('Computed', () => {
       shouldOverflow = false;
       target.invalidate();
       expect(target.value).toBe(42);
+    });
+
+    it('should not subscribe to itself on self-referential circular read', () => {
+      const self: ReturnType<typeof computed<number>> = computed(() => self.value);
+
+      expect(() => self.value).toThrow(ComputedError);
+      expect(self.subscriberCount()).toBe(0);
+    });
+
+    it('should skip tracking disposed or self-referenced computed metadata getters', () => {
+      const disposed = computed(() => 1);
+      disposed.dispose();
+
+      const reader = computed(() => {
+        void disposed.isRejected;
+        void disposed.state;
+        void disposed.hasError;
+        void disposed.errors;
+        void disposed.lastError;
+        void disposed.isPending;
+        void disposed.isResolved;
+        return 'ok';
+      });
+      expect(reader.value).toBe('ok');
+      expect(disposed.subscriberCount()).toBe(0);
+      reader.dispose();
+
+      const self: ReturnType<typeof computed<boolean>> = computed(() => self.hasError);
+      expect(self.value).toBe(false);
+      expect(self.subscriberCount()).toBe(0);
     });
 
     it('should recover from system error (ReferenceError) and maintain tracking context integrity', async () => {
@@ -721,15 +755,16 @@ describe('Computed', () => {
         onError: onErrorSpy,
       });
 
+      const node = computedInstance as unknown as ReactiveRecord;
       expect(computedInstance.value).toBe('loading');
-      const initialVersion = computedInstance.version;
+      const initialVersion = node.version;
 
       request.reject(new Error('async_failure'));
       await flushPromiseHandlers();
 
       expect(computedInstance.isRejected).toBe(true);
-      expect(computedInstance.hasError).toBe(true);
-      expect(computedInstance.version).toBeGreaterThan(initialVersion);
+      expect(node.hasError).toBe(true);
+      expect(node.version).toBeGreaterThan(initialVersion);
       expect(onErrorSpy).toHaveBeenCalled();
     });
 
@@ -807,6 +842,38 @@ describe('Computed', () => {
 
       expect(computedInstance.value).toBe(1);
       expect(source.subscriberCount()).toBe(0);
+    });
+
+    it('should preserve early cutoff on first lazy read inside an effect and skip tracking when disposed', async () => {
+      const source = atom(1);
+      const isPositive = computed(() => source.value > 0);
+      let runs = 0;
+
+      const fx = effect(() => {
+        runs++;
+        void isPositive.value;
+      });
+      expect(runs).toBe(1);
+
+      source.value = 2;
+      await aeNextTick();
+      expect(runs).toBe(1);
+      fx.dispose();
+
+      const disposedComputed = computed(() => {
+        throw new Error('boom');
+      });
+      disposedComputed.dispose();
+      const reader = computed(() => {
+        try {
+          return disposedComputed.value;
+        } catch {
+          return 'fallback';
+        }
+      });
+      expect(reader.value).toBe('fallback');
+      expect(disposedComputed.subscriberCount()).toBe(0);
+      reader.dispose();
     });
 
     it('should maintain chain reactivity and cleanup on dispose', async () => {

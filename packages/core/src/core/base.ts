@@ -11,7 +11,6 @@
  * tracking and notification logic to ensure architectural purity.
  */
 
-import { SlotBuffer } from '@but212/atom-effect-utils';
 import { ERROR_MESSAGES, FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
 import type {
   DependencySubscriber,
@@ -19,7 +18,7 @@ import type {
   SubscribableNode,
   SubscriberTarget,
 } from '@/types';
-import { AtomError, wrapError } from '@/utils';
+import { AtomError, SlotBuffer, wrapError } from '@/utils';
 
 /**
  * Role: Global singleton orchestrating the current reactive tracking state.

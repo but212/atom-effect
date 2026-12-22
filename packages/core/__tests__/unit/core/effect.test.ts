@@ -2,7 +2,6 @@
  * @fileoverview Effect Behavior Tests
  */
 
-import { Result } from '@but212/atom-effect-utils';
 import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import {
@@ -188,23 +187,20 @@ describe('Effect', () => {
       effectA.dispose();
     });
 
-    it('should return Result.ok(false) from prepareExecution when executing re-entrantly', () => {
+    it('should ignore re-entrant execute() calls while already executing', () => {
       const someAtom = atom(0, { sync: true });
-      let effectInstance: unknown;
+      let effectInstance: { execute: () => void } | undefined;
       let executions = 0;
       effectInstance = effect(
         () => {
           executions++;
           someAtom.value;
           if (executions === 2) {
-            const executionResult = (
-              effectInstance as { execute: () => Result<void, Error> }
-            ).execute();
-            expect(executionResult.ok).toBe(true);
+            expect(() => effectInstance?.execute()).not.toThrow();
           }
         },
         { sync: true }
-      );
+      ) as unknown as { execute: () => void };
 
       someAtom.value = 1;
       expect(executions).toBe(2);
@@ -391,6 +387,16 @@ describe('Effect', () => {
       await aeNextTick();
       expect(runs).toBe(1);
     });
+
+    it('releases onError callback reference upon disposal', () => {
+      const onError = vi.fn();
+      const effectInstance = effect(() => {}, { onError });
+      effectInstance.dispose();
+
+      expect(
+        (effectInstance as unknown as { _onErrorCallback: unknown })._onErrorCallback
+      ).toBeNull();
+    });
   });
 
   describe('errors & safeguards', () => {
@@ -519,7 +525,7 @@ describe('Effect', () => {
       effectInstance.dispose();
     });
 
-    it('runs execute(false) when dependencies drop to zero via branch switching', async () => {
+    it('runs execute() when dependencies drop to zero via branch switching', async () => {
       let trackDep = true;
       const dep = atom(1);
       const effectInstance = effect(() => {
@@ -535,7 +541,7 @@ describe('Effect', () => {
       expect(dep.subscriberCount()).toBe(0);
 
       const countBefore = effectInstance.executionCount;
-      (effectInstance as unknown as { execute: (checkDeps?: boolean) => void }).execute(false);
+      (effectInstance as unknown as { execute: () => void }).execute();
       expect(effectInstance.executionCount).toBe(countBefore + 1);
       effectInstance.dispose();
     });
@@ -907,11 +913,11 @@ describe('Effect', () => {
       expect(effectInstance.executionCount).toBe(4);
     });
 
-    it('disposes effect and returns error if global scheduler flush execution count limit is exceeded', async () => {
+    it('disposes effect and throws if global scheduler flush execution count limit is exceeded', async () => {
       vi.spyOn(console, 'error').mockImplementation(() => {});
-      vi.spyOn(globalScheduler, 'incrementFlushExecutionCount').mockReturnValue(
-        Result.err(new Error('Global flush limit exceeded'))
-      );
+      vi.spyOn(globalScheduler, 'incrementFlushExecutionCount').mockImplementation(() => {
+        throw new Error('Global flush limit exceeded');
+      });
 
       const someAtom = atom(0);
       expect(() => {
@@ -919,6 +925,26 @@ describe('Effect', () => {
           someAtom.value;
         });
       }).toThrow('Global flush limit exceeded');
+    });
+
+    it('defers sync effect execution until batch completes', () => {
+      const source = atom(0, { sync: true });
+      const seen: number[] = [];
+      const fx = effect(
+        () => {
+          seen.push(source.value);
+        },
+        { sync: true }
+      );
+
+      batch(() => {
+        source.value = 1;
+        source.value = 2;
+        expect(seen).toEqual([0]);
+      });
+
+      expect(seen).toEqual([0, 2]);
+      fx.dispose();
     });
 
     it('disposes effect when executions per second limit is exceeded', async () => {

@@ -42,10 +42,10 @@ Async computeds operate as session-scoped state machines:
 
 - **Default**: Computed invalidation is synchronous; atom subscriber notifications and default effect executions defer to a microtask flush, coalescing multiple synchronous writes into one downstream pass.
 - **`batch(fn)`**: Groups updates into one notification cycle; supports nesting (outermost flushes last) and commits state even if `fn` throws.
-- **`sync: true`**: Option on `atom` and `effect` for synchronous delivery, bypassing microtask batching.
+- **`sync: true`**: Option on `atom` and `effect` for synchronous delivery, bypassing microtask batching (inside `batch()`, `{ sync: true }` effects defer to `scheduler.schedule()` until the batch flushes).
 - **Execution budget**: Effects enforce `maxExecutionsPerFlush` (default 100) independently and dispose on overflow. The scheduler separately enforces its aggregate per-flush limit: overflow calls `scheduler.onOverflow(droppedCount, droppedJobs)` without disposing effects, giving dropped jobs one retry. If the retry also overflows, recovery stays disabled until a clean drain, and unretried dropped jobs invoke optional `_onDrop()` (atoms clear queued-notification state) so later writes schedule normally.
 - **Flush-session isolation**: Flush-session identity is tracked independently from the queue's deduplication epoch, so entering a synchronous effect scope cannot invalidate same-cycle scheduling.
-- **Synchronous notification budget**: Self-writing `{ sync: true }` atom cascades cap at `SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS` rounds (default 1000); overflow drops the pending notification and reports `SchedulerError`.
+- **Synchronous notification budget**: Self-writing `{ sync: true }` atom cascades cap at `scheduler.maxFlushIterations` rounds (default 1000); overflow drops the pending notification and reports `SchedulerError`.
 
 ### 1.4 Node Lifecycle & Disposal
 
@@ -56,12 +56,11 @@ Async computeds operate as session-scoped state machines:
 
 ### 1.5 Error Handling Model
 
-Hybrid model avoiding `try-catch` overhead in hot paths:
+Direct exception model at execution boundaries:
 
-1. **Internal monadic propagation**: Effect budget checks and `executeEffectResult()` return `Result<void, Error>`, while `Executable.execute()` is uniformly `void` across all nodes and scheduler jobs. Argument validation at boundaries (`.subscribe()`, `scheduler.schedule()` in `IS_DEV`) throws `AtomError` / `SchedulerError` directly.
-2. **Synchronous boundary unwrapping**: Effect execution boundaries (`effect()`, `run()`) call `Result.unwrap`, throwing `EffectError` or `SchedulerError`.
-3. **Asynchronous scheduler isolation**: Failed flush jobs are wrapped in `SchedulerError` and logged — never unhandled rejections.
-4. **`defaultValue` fallback**: Ordinary computation and circular-reference failures are caught internally, returning `defaultValue` and recording the error on `errors`/`hasError` until a later successful recomputation. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
+1. **Direct boundary throws**: Argument validation (`.subscribe()`, `scheduler.schedule()`, and `batch()` in `IS_DEV`) and budget/overflow checks (`validateEffectBudget()`, `scheduler.incrementFlushExecutionCount()`) throw `AtomError` / `EffectError` / `SchedulerError` (or `TypeError` in `batch()`) directly, while `Executable.execute()` is uniformly `void` across all nodes and scheduler jobs.
+2. **Asynchronous scheduler isolation**: Failed flush jobs are wrapped in `SchedulerError` and logged — never unhandled rejections.
+3. **`defaultValue` fallback**: Ordinary computation and circular-reference failures are caught internally, returning `defaultValue` and recording the error on `errors`/`hasError` until a later successful recomputation. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
 
 - **Circularity**: `RECOMPUTING` flag detects self-referential derivation and throws `ComputedError`.
 - **`serializeError(error)`**: Serializes `Error` values and recursively copies object/array causes, replacing repeated object references with a circular-reference marker. Top-level non-`Error` inputs return unchanged; primitive causes are preserved.
@@ -79,8 +78,16 @@ Hybrid model avoiding `try-catch` overhead in hot paths:
 ### 1.7 State Composition
 
 - **Object nodes only**: Merging primitive-valued nodes via `mergeAtoms` / `mergeLenses` causes a type/runtime mismatch (static type `string`, runtime index-keyed object) — a type-only divergence, not a runtime safety guarantee.
-- **Write propagation**: `merged.value = v` writes `v` **in its entirety** to every underlying lens in one `batch` (not partitioned by path); each lens must accept the whole merged object.
-- **Sub-path writes over a merged root are rejected**: A lens rooted at a merged lens reads normally, but assigning to it throws because a merged root cannot partition a sub-path write; write to the underlying sources instead.
+- **Write propagation**: `merged.value = v` partitions updates by key ownership (last-object-wins per key, or source index for primitives) and writes only changed sources inside a single `batch`.
+- **Sub-path writes over a merged root**: A lens rooted at a merged lens reads normally and routes sub-path writes through the merged root's key-ownership write handler to the owning source.
+
+### 1.8 `SlotBuffer<T>`
+
+Ordered collection in `packages/core/src/utils/slot-buffer.ts` with V8 hidden-class stability for reactive dependency tracking:
+
+- **Fast lane**: `#fastSlot0`–`#fastSlot3` inline slots (indices 0–3) avoid array allocation; indices ≥ 4 overflow to an array.
+- **Lock-deferred compaction**: Unlocked `remove()` compacts immediately (`length === size`); locked removals (during `forEach`/`some`) mask slots as `null` and defer `compact()` until lock count reaches zero.
+- **Iteration safety**: Traversal is not snapshot-isolated; callbacks should not rely on added/removed items being visited in the current pass.
 
 ## 2. jQuery Bindings — `@but212/atom-effect-jquery`
 
@@ -175,13 +182,3 @@ Requires **jQuery 4.0.0+** (modern browser security primitives, avoids legacy XS
 - **Disposal tracking**: Pending async resolutions register cleanup hooks with the lifecycle registry and discard after disposal; patched `.detach()` preserves pending updates with the binding.
 - **Execution isolation**: Updaters run in `untracked` to avoid capturing secondary dependencies during DOM writes.
 - **Binding isolation**: Bindings in `atomBind` share one effect, but each source reads and applies independently; a throwing source logs via `debug.error` without blocking sibling bindings.
-
-## 3. Utilities — `@but212/atom-effect-utils`
-
-### 3.1 `SlotBuffer<T>`
-
-Ordered collection with V8 hidden-class stability for reactive dependency tracking:
-
-- **Fast lane**: `#fastSlot0`–`#fastSlot3` inline slots (indices 0–3) avoid array allocation; indices ≥ 4 overflow to an array.
-- **Lock-deferred compaction**: Unlocked `remove()` compacts immediately (`length === size`); locked removals (during `forEach`/`some`) mask slots as `null` and defer `compact()` until lock count reaches zero.
-- **Iteration safety**: Traversal is not snapshot-isolated; callbacks should not rely on added/removed items being visited in the current pass.

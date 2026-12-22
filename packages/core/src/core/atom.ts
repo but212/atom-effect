@@ -11,14 +11,12 @@
  * as data sources for Computeds, DerivedWritables, and Effects.
  */
 
-import type { SlotBuffer } from '@but212/atom-effect-utils';
 import {
   BRAND,
   BrandFlags,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
-  SCHEDULER_CONFIG,
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
@@ -26,20 +24,21 @@ import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/ba
 import type {
   AtomOptions,
   DependencyId,
+  ReactiveRecord,
   SchedulerJobObject,
   SubscribableNode,
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
-import { AtomError, debug, generateId, nextSmi, SchedulerError } from '@/utils';
+import { AtomError, debug, generateId, nextSmi, SchedulerError, type SlotBuffer } from '@/utils';
 import { scheduler } from './scheduler';
 
-interface AtomRecord<T> extends WritableAtom<T>, SchedulerJobObject, SubscribableNode<T> {
-  flags: number;
-  version: number;
-  _lastSeenEpoch: number;
+interface AtomRecord<T>
+  extends WritableAtom<T>,
+    Omit<ReactiveRecord<T>, 'value'>,
+    SchedulerJobObject,
+    SubscribableNode<T> {
   _nextEpoch: number | undefined;
-  readonly id: DependencyId;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
   readonly [BRAND]: number;
   _value: T;
@@ -84,7 +83,7 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
 
   // SAFETY: never re-enters itself. `nodeNotifySubscribers` holds `slots.lock()`, so a
   // write-back from inside a subscriber takes `scheduler.schedule` instead of recursing.
-  const maxRounds = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+  const maxRounds = scheduler.maxFlushIterations;
   let flushRounds = 0;
 
   while ((node.flags & MASK) === SCHED) {

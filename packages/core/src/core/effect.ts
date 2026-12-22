@@ -7,12 +7,11 @@
  * budgets and automated resource cleanup.
  */
 
-import { isPromise, Result, type SlotBuffer } from '@but212/atom-effect-utils';
+import { isPromise } from '@but212/atom-effect-utils';
 import {
   BRAND,
   BrandFlags,
   DEBUG_CONFIG,
-  ERROR_CODES,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
@@ -20,12 +19,12 @@ import {
   UNINITIALIZED_EPOCH,
 } from '@/constants';
 import type {
-  Dependency,
   DependencyId,
   DependencyLink,
   EffectFunction,
   EffectObject,
   EffectOptions,
+  ReactiveRecord,
   Subscriber,
   TrackerNode,
 } from '@/types';
@@ -34,11 +33,11 @@ import {
   EffectError,
   generateId,
   invokeErrorHandler,
-  SchedulerError,
+  type SlotBuffer,
   wrapError,
 } from '@/utils';
 import { isSessionStale } from './base';
-import { runInFlushScope, scheduler } from './scheduler';
+import { isSchedulerOverflowError, runInFlushScope, scheduler } from './scheduler';
 import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from './tracker';
 
 interface EffectRecord extends EffectObject, Subscriber, TrackerNode {
@@ -90,10 +89,7 @@ function execEffectCleanup(node: EffectRecord): void {
 
 function releaseEffectCallback(node: EffectRecord): void {
   (node as { _effectCallback: EffectFunction | null })._effectCallback = null;
-}
-
-function isAggregateExecutionLimit(error: unknown): boolean {
-  return error instanceof SchedulerError && error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT;
+  node._onErrorCallback = null;
 }
 
 function handleEffectAsyncResult(
@@ -154,7 +150,7 @@ function validateEffectBudget(node: EffectRecord): void {
     throw error;
   }
 
-  Result.unwrap(scheduler.incrementFlushExecutionCount(node));
+  scheduler.incrementFlushExecutionCount(node);
   node._totalExecutionCount++;
 
   if (IS_DEV) {
@@ -179,7 +175,7 @@ function validateEffectBudget(node: EffectRecord): void {
   }
 }
 
-function executeEffectResult(node: EffectRecord, force = false): void {
+function runEffect(node: EffectRecord, force = false): void {
   const flags = node.flags;
   if ((flags & (FLAGS.DISPOSED | FLAGS.EFFECT_EXECUTING)) !== 0) {
     return;
@@ -233,14 +229,14 @@ const effectPrototype = {
     if ((this.flags & FLAGS.DISPOSED) !== 0) {
       throw new EffectError(ERROR_MESSAGES.EFFECT_DISPOSED);
     }
-    runInFlushScope(() => executeEffectResult(this, true));
+    runInFlushScope(() => runEffect(this, true));
   },
 
   dispose(this: EffectRecord): void {
     disposeEffect(this);
   },
 
-  addDependency(this: EffectRecord, dependency: Dependency): void {
+  addDependency(this: EffectRecord, dependency: ReactiveRecord): void {
     if ((this.flags & FLAGS.EFFECT_EXECUTING) === 0 || (this.flags & FLAGS.DISPOSED) !== 0) {
       return;
     }
@@ -249,18 +245,18 @@ const effectPrototype = {
 
   execute(this: EffectRecord): void {
     try {
-      executeEffectResult(this, false);
+      runEffect(this, false);
     } catch (error) {
-      if (!isAggregateExecutionLimit(error)) throw error;
+      if (!isSchedulerOverflowError(error)) throw error;
     }
   },
 
   onNotify(this: EffectRecord): void {
-    if (this._sync) {
+    if (this._sync && !scheduler.isBatching) {
       try {
-        runInFlushScope(() => executeEffectResult(this, false));
+        runInFlushScope(() => runEffect(this, false));
       } catch (error) {
-        if (!isAggregateExecutionLimit(error)) console.error(error);
+        if (!isSchedulerOverflowError(error)) console.error(error);
       }
     } else {
       scheduler.schedule(this);
@@ -308,6 +304,6 @@ export function effect(effectCallback: EffectFunction, options?: EffectOptions):
     throw new EffectError(ERROR_MESSAGES.EFFECT_MUST_BE_FUNCTION);
   }
   const effectInstance = createEffectRecord(effectCallback, options);
-  runInFlushScope(() => executeEffectResult(effectInstance, false));
+  runInFlushScope(() => runEffect(effectInstance, false));
   return effectInstance;
 }

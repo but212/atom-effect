@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { atom, computed, runtimeDebug as debug, effect } from '@/index';
-import type { DependencyId } from '@/types';
+import type { DependencyId, ReactiveRecord } from '@/types';
 
 type DebugNode = Parameters<typeof debug.registerNode>[0];
 
@@ -113,7 +113,7 @@ describe('Debug System', () => {
       const namedAtom = track(atom(0, { name: 'Loop_Atom' }));
 
       for (let i = 0; i <= 101; i++) {
-        debug.trackUpdate(namedAtom.id);
+        debug.trackUpdate((namedAtom as unknown as ReactiveRecord).id);
       }
 
       expect(warnSpy).toHaveBeenCalledTimes(1);
@@ -128,8 +128,8 @@ describe('Debug System', () => {
       const activeAtom = track(atom(1, { name: 'Active_Node' }));
       const disposedAtom = track(atom(2, { name: 'Disposed_Node' }));
 
-      debug.registerNode(activeAtom);
-      debug.registerNode(disposedAtom);
+      debug.registerNode(activeAtom as unknown as DebugNode);
+      debug.registerNode(disposedAtom as unknown as DebugNode);
       disposedAtom.dispose();
 
       const graph = debug.dumpGraph();
@@ -160,7 +160,7 @@ describe('Debug System', () => {
     it('should not include garbage-collected nodes in dumpGraph even when trackGraph is false', () => {
       debug.shouldTrackGraph = false;
       const node = track(atom(1, { name: 'GCed_Node' }));
-      debug.registerNode(node);
+      debug.registerNode(node as unknown as DebugNode);
 
       expect(debug.dumpGraph().some((e) => e.name === 'GCed_Node')).toBe(true);
 
@@ -171,7 +171,7 @@ describe('Debug System', () => {
 
     it('should return empty graph if debug is disabled', () => {
       const node = track(atom(1, { name: 'Active_Node' }));
-      debug.registerNode(node);
+      debug.registerNode(node as unknown as DebugNode);
 
       debug.isEnabled = false;
       expect(debug.dumpGraph()).toEqual([]);
@@ -180,8 +180,8 @@ describe('Debug System', () => {
     it('should not register nodes when debug is disabled', () => {
       debug.isEnabled = false;
       const node = track(atom(1, { name: 'Ignored_Node' }));
-      const id = node.id;
-      debug.registerNode(node);
+      const id = (node as unknown as ReactiveRecord).id;
+      debug.registerNode(node as unknown as DebugNode);
 
       debug.isEnabled = true;
       expect(debug.dumpGraph().some((e) => e.id === id)).toBe(false);
