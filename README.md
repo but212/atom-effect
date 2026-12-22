@@ -10,8 +10,8 @@ A high-performance monorepo for reactive state management with asynchronous orch
 
 | Package | Version | Role | Description |
 | :--- | :--- | :--- | :--- |
-| [@but212/atom-effect](./packages/core/README.md) | `0.35.0` | Core Engine | Core reactive primitives: `atom`, `computed`, and `effect`. |
-| [@but212/atom-effect-jquery](./packages/jquery/README.md) | `0.35.0` | Adapter | Reactive DOM bindings and form synchronization for jQuery. |
+| [@but212/atom-effect](./packages/core/README.md) | `0.36.0` | Core Engine | Core reactive primitives: `atom`, `computed`, and `effect`. |
+| [@but212/atom-effect-jquery](./packages/jquery/README.md) | `0.36.0` | Adapter | Reactive DOM bindings and form synchronization for jQuery. |
 
 ## Development
 

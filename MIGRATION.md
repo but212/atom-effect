@@ -4,9 +4,9 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 
 | Version    | Package | Breaking change                                                                                                                  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
-| Unreleased | Core    | `globalScheduler.schedule()` returns `void`; `IS_DEV` static evaluation; `composeLens` and error `_tag` removed                  |
-| Unreleased | jQuery  | `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()` removed                                               |
-| Unreleased | Utils   | `Result.isErr()` and `SlotBuffer.dispose()` removed                                                                              |
+| v0.36.0    | Core    | `globalScheduler.schedule()` returns `void`; `IS_DEV` static evaluation; `composeLens` and error `_tag` removed                  |
+| v0.36.0    | jQuery  | `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()` removed                                               |
+| v0.36.0    | Utils   | `Result.isErr()` and `SlotBuffer.dispose()` removed                                                                              |
 | v0.35.0    | jQuery  | `$.route`, `$.atomFetch`, `$.useAtomComponent`, `$.provideAtom`, `$.injectAtom` and their types removed                          |
 | v0.35.0    | jQuery  | `$.atomNav` removed                                                                                                              |
 | v0.35.0    | jQuery  | `$.atomLens`, `$.composeLens`, `$.lensFor`, `$.mergeLenses`, `$.mergeAtoms`, `$.isComputed`, `$.isEffect`, `$.untracked` removed |
@@ -18,7 +18,7 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 
 ---
 
-## Unreleased
+## 1. v0.36.0
 
 ### Core: Scheduler, `IS_DEV`, `composeLens`, and error `_tag` changes
 
@@ -31,6 +31,7 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 ### jQuery: `atomForm` and form-binding APIs removed
 
 - `.atomForm()`, `atomBind({ form })`, `FormOptions`, and `refreshFormBinding()` are removed; use `.atomVal()` and `.atomChecked()` for two-way form control bindings.
+- The deprecated `DisposableWritableAtom` type alias is removed; use `WritableAtom`.
 
 ### Utils: `Result.isErr()` and `SlotBuffer.dispose()` removed
 
@@ -39,9 +40,9 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 
 ---
 
-## 1. v0.35.0
+## 2. v0.35.0
 
-### 1.1 jQuery: `route`, `fetch`, and Web Component features removed
+### 2.1 jQuery: `route`, `fetch`, and Web Component features removed
 
 `@but212/atom-effect-jquery` no longer ships these APIs or their types:
 
@@ -70,7 +71,7 @@ const user = $.computed(async () => (await fetch(`/api/users/${userId.value}`)).
 - **Routing, Custom Elements, context injection:** use a dedicated router or native Custom Element APIs, and share state by importing atoms.
 - **Staying on the old behavior:** pin `@but212/atom-effect-jquery@0.34.1`.
 
-### 1.2 jQuery: `$.atomNav` removed
+### 2.2 jQuery: `$.atomNav` removed
 
 `$.atomNav` (PJAX navigation), its `AtomNav` / `AtomNavOptions` types, and the internal `navCoordinator` are removed.
 
@@ -85,7 +86,7 @@ const page = $.computed(async () => (await fetch(`/fragments/${path.value}`)).te
 $('#app-root').atomHtml(page);
 ```
 
-### 1.3 jQuery: `$` namespace reduction
+### 2.3 jQuery: `$` namespace reduction
 
 `$.atomLens`, `$.composeLens`, `$.lensFor`, `$.mergeLenses`, `$.mergeAtoms`, `$.isComputed`, `$.isEffect`, and `$.untracked` are no longer exposed on `$`.
 
@@ -97,7 +98,7 @@ Import them from `@but212/atom-effect`. CDN users load the core UMD bundle and r
 import { atomLens, mergeAtoms, untracked } from '@but212/atom-effect';
 ```
 
-### 1.4 Utils: `Result` reduction
+### 2.4 Utils: `Result` reduction
 
 `Result` now exposes only `ok`, `err`, `isErr`, `unwrap`, and `tryCatch`. Removed: `isOk`, `match`, `expect`, `unwrapOr`, `unwrapOrElse`, `map`, `mapErr`, `andThen`, `tryAsync`, `equals`, `all`, `fromPredicate`, `fromThrowable`, and `isResult()` with its runtime brand symbols.
 
@@ -121,19 +122,19 @@ const value = r.ok ? r.value : fallback;
 
 `@but212/atom-effect-utils` now publishes `dist` only; import from the package entry point, not from source paths.
 
-### 1.5 Behavior changes without API removal
+### 2.5 Behavior changes without API removal
 
-- **Core`getErrorMetadata`:** plain objects with a `_tag` ending in `Error` are no longer special-cased. They report `name: 'Unexpected error'`, `recoverable: true`, and no `code`. `AtomError` subclasses are unaffected.
-- **Core`{ sync: true }` atoms:** a subscriber that writes back to its own atom now reports a `SchedulerError` and drops the pending notification instead of cycling forever.
+- **Core `getErrorMetadata`:** plain objects with a `_tag` ending in `Error` are no longer special-cased. They report `name: 'Unexpected error'`, `recoverable: true`, and no `code`. `AtomError` subclasses are unaffected.
+- **Core `{ sync: true }` atoms:** a subscriber that writes back to its own atom now reports a `SchedulerError` and drops the pending notification instead of cycling forever.
 - **Core lenses:** a sub-path write through a lens rooted at a merged lens now throws (reads are unchanged). Write the whole value to the merged lens, or write to the owning source atom.
-- **jQuery`atomList`:** `onRemove` runs once per removed item. It previously ran twice for items whose key left the list.
-- **jQuery`atomForm`:** a field write in a multi-atom form mutates only the source atom that owns the path (the last source defining it, falling back to the first). An empty source array is rejected with a named error at the binding boundary.
+- **jQuery `atomList`:** `onRemove` runs once per removed item. It previously ran twice for items whose key left the list.
+- **jQuery `atomForm`:** a field write in a multi-atom form mutates only the source atom that owns the path (the last source defining it, falling back to the first). An empty source array is rejected with a named error at the binding boundary.
 
 ---
 
-## 2. v0.34.0
+## 3. v0.34.0
 
-### 2.1 Core: `AtomError` instance methods removed
+### 3.1 Core: `AtomError` instance methods removed
 
 `AtomError.getChain()` and `AtomError.toJSON()` (deprecated in v0.33.0) are removed.
 
@@ -155,10 +156,10 @@ const chain = getErrorChain(error);
 const json = serializeError(error);
 ```
 
-### 2.2 jQuery: Web Component setup and dependency injection
+### 3.2 jQuery: Web Component setup and dependency injection
 
 > [!NOTE]
-> These APIs were themselves removed in the v0.35.0 changes (see [1.1](#11-jquery-route-fetch-and-web-component-features-removed)). This section applies only if you stay on v0.34.x.
+> These APIs were themselves removed in the v0.35.0 changes (see [2.1](#21-jquery-route-fetch-and-web-component-features-removed)). This section applies only if you stay on v0.34.x.
 
 - **Explicit setup:** the engine no longer triggers `setup()` for components with static properties (`aejStyles`, `aejBind`, ...). Call `this.aej.setup()` in `connectedCallback()`.
 - **Stateless DI:** `injectAtom` and `provideAtom` resolve contexts by walking `parentNode` and `ShadowRoot.host` instead of `aej:context-request` events. Consumers must be structural DOM descendants of their providers.
@@ -197,9 +198,9 @@ if (themeProxy && themeProxy.value !== null) {
 
 ---
 
-## 3. v0.33.0
+## 4. v0.33.0
 
-### 3.1 Core: ES2022 target
+### 4.1 Core: ES2022 target
 
 The library targets **ES2022** and uses private class fields (`#`).
 
@@ -207,7 +208,7 @@ The library targets **ES2022** and uses private class fields (`#`).
 
 Run on an ES2022-capable environment (Node 16.11+, Chrome 91+, Safari 15+). If you transpile with Babel or SWC, set the target to ES2022 or higher.
 
-### 3.2 Core: error types and deprecations
+### 4.2 Core: error types and deprecations
 
 - `AtomErrorConstructor` and `AtomErrorJSON` moved to the core types module. `AtomErrorJSON` is exported from the package entry point. `AtomErrorConstructor` is not re-exported there; do not import it from the entry point.
 
@@ -215,9 +216,9 @@ Run on an ES2022-capable environment (Node 16.11+, Chrome 91+, Safari 15+). If y
 import type { AtomErrorJSON } from '@but212/atom-effect';
 ```
 
-- `AtomError.getChain()` and `AtomError.toJSON()` were deprecated here and removed in [v0.34.0](#21-core-atomerror-instance-methods-removed). Migrate to `getErrorChain()` and `serializeError()` now.
+- `AtomError.getChain()` and `AtomError.toJSON()` were deprecated here and removed in [v0.34.0](#31-core-atomerror-instance-methods-removed). Migrate to `getErrorChain()` and `serializeError()` now.
 
-### 3.3 Build output partitioned
+### 4.3 Build output partitioned
 
 The build is split into `types`, `lib` (ESM/CJS), and `bundle` (UMD) targets. Direct `dist/` file references may break.
 
@@ -229,7 +230,7 @@ Use the documented entry points only. Do not import from internal paths such as 
 import { atom, computed } from '@but212/atom-effect';
 ```
 
-### 3.4 jQuery: core externalized
+### 4.4 jQuery: core externalized
 
 `@but212/atom-effect` is externalized in the ESM and CJS builds of `@but212/atom-effect-jquery`.
 
@@ -237,7 +238,7 @@ import { atom, computed } from '@but212/atom-effect';
 
 Make sure `@but212/atom-effect` is installed in your project.
 
-### 3.5 jQuery: CDN entry point
+### 4.5 jQuery: CDN entry point
 
 The CDN entry point is now the explicit UMD bundle path.
 
