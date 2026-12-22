@@ -45,7 +45,7 @@ Async computeds operate as session-scoped state machines:
 - **`sync: true`**: Option on `atom` and `effect` for synchronous delivery, bypassing microtask batching (inside `batch()`, `{ sync: true }` effects defer to `scheduler.schedule()` until the batch flushes).
 - **Execution budget**: Effects enforce `maxExecutionsPerFlush` (default 100) independently and dispose on overflow. The scheduler separately enforces its aggregate per-flush limit: overflow calls `scheduler.onOverflow(droppedCount, droppedJobs)` without disposing effects, giving dropped jobs one retry. If the retry also overflows, recovery stays disabled until a clean drain, and unretried dropped jobs invoke optional `_onDrop()` (atoms clear queued-notification state) so later writes schedule normally.
 - **Flush-session isolation**: Flush-session identity is tracked independently from the queue's deduplication epoch, so entering a synchronous effect scope cannot invalidate same-cycle scheduling.
-- **Synchronous notification budget**: Self-writing `{ sync: true }` atom cascades cap at `scheduler.maxFlushIterations` rounds (default 1000); overflow drops the pending notification and reports `SchedulerError`.
+- **Synchronous notification budget**: Self-writing `{ sync: true }` atom cascades cap at `scheduler.maxFlushIterations` rounds (default 1000); overflow clears the pending notification, reports `SchedulerError`, and invokes `scheduler.onOverflow(1, [atom])` without retry (with re-entrancy suppression so overflow writes cannot recurse into the hook).
 
 ### 1.4 Node Lifecycle & Disposal
 

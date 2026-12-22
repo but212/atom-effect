@@ -3,7 +3,7 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { SCHEDULER_CONFIG } from '@/constants';
+import { FLAGS, SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
 import type { ReactiveRecord } from '@/types';
 
@@ -132,6 +132,8 @@ describe('Atom', () => {
           someAtom.value = (newValue as number) + 1;
         });
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const onOverflowSpy = vi.fn();
+        globalScheduler.onOverflow = onOverflowSpy;
 
         someAtom.value = 1;
 
@@ -140,15 +142,89 @@ describe('Atom', () => {
         expect(String(errorSpy.mock.calls[0]?.[0])).toMatch(
           /Maximum flush iterations \(\d+\) exceeded during synchronous atom notification/
         );
+        expect(onOverflowSpy).toHaveBeenCalledTimes(1);
+        expect(onOverflowSpy).toHaveBeenCalledWith(1, [someAtom]);
         expect(someAtom.peek()).toBe(1 + SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS);
 
         // The atom is still usable once the runaway subscriber is detached.
+        globalScheduler.onOverflow = null;
         errorSpy.mockRestore();
         unsubscribe();
         someAtom.value = 7;
         expect(someAtom.peek()).toBe(7);
 
         someAtom.dispose();
+      });
+
+      it('clears ATOM_NOTIFICATION_SCHEDULED before invoking onOverflow so a recovery write notifies subscribers', () => {
+        const someAtom = atom(0, { sync: true });
+        const observed: unknown[] = [];
+        const unsubscribe = someAtom.subscribe((newValue) => {
+          if ((newValue as number) > 0) {
+            someAtom.value = (newValue as number) + 1;
+          }
+        });
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        let scheduledFlagInHook = -1;
+        globalScheduler.onOverflow = () => {
+          scheduledFlagInHook =
+            (someAtom as unknown as ReactiveRecord).flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+          unsubscribe();
+          someAtom.subscribe((v) => observed.push(v));
+          someAtom.value = 0;
+        };
+
+        someAtom.value = 1;
+
+        expect(scheduledFlagInHook).toBe(0);
+        expect(someAtom.peek()).toBe(0);
+        expect(observed).toEqual([0]);
+
+        globalScheduler.onOverflow = null;
+        errorSpy.mockRestore();
+        someAtom.dispose();
+      });
+
+      it('does not infinitely recurse when onOverflow writes to a runaway sync atom without detaching', () => {
+        const someAtom = atom(0, { sync: true });
+        const unsubscribe = someAtom.subscribe((newValue) => {
+          someAtom.value = (newValue as number) + 1;
+        });
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const onOverflowSpy = vi.fn(() => {
+          someAtom.value = 0;
+        });
+        globalScheduler.onOverflow = onOverflowSpy;
+
+        expect(() => {
+          someAtom.value = 1;
+        }).not.toThrow();
+        expect(onOverflowSpy).toHaveBeenCalledTimes(1);
+
+        globalScheduler.onOverflow = null;
+        errorSpy.mockRestore();
+        unsubscribe();
+        someAtom.dispose();
+      });
+
+      it('clears ATOM_NOTIFICATION_SCHEDULED without queuing an empty job when the last computed subscriber unsubscribes during dirty propagation', () => {
+        const source = atom(0);
+        let unsub: (() => void) | undefined;
+        unsub = source.subscribe({
+          isComputed: true,
+          execute: () => {
+            unsub?.();
+          },
+        });
+
+        const queueBefore = globalScheduler.queueSize;
+        source.value = 1;
+
+        expect(source.subscriberCount()).toBe(0);
+        expect(
+          (source as unknown as ReactiveRecord).flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED
+        ).toBe(0);
+        expect(globalScheduler.queueSize).toBe(queueBefore);
       });
 
       it('should handle unsubscription safely during the notification loop (Re-entry)', () => {

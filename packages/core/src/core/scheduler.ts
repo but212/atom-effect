@@ -26,6 +26,34 @@ import { nextSmi, SchedulerError } from '@/utils';
 
 import { trackingContext } from './base';
 
+const NO_RESTORE_ERROR = Symbol('no-restore-error');
+
+interface RollbackFrame {
+  atoms: Map<object, () => void>;
+  derived: Map<object, () => void>;
+  preVersions: Map<object, number>;
+  syncs: Map<object, (preVersions: ReadonlyMap<object, number>) => void>;
+}
+
+function createRollbackFrame(): RollbackFrame {
+  return { atoms: new Map(), derived: new Map(), preVersions: new Map(), syncs: new Map() };
+}
+
+function mergeBucketInto(
+  source: Map<object, () => void>,
+  targetBucket: Map<object, () => void>,
+  parent: RollbackFrame,
+  sourcePreVersions: Map<object, number>
+): void {
+  for (const [target, restore] of source) {
+    if (!parent.atoms.has(target) && !parent.derived.has(target)) {
+      targetBucket.set(target, restore);
+      const preVersion = sourcePreVersions.get(target);
+      if (preVersion !== undefined) parent.preVersions.set(target, preVersion);
+    }
+  }
+}
+
 /**
  * Role: Central orchestrator for the reactive task lifecycle.
  *
@@ -47,17 +75,13 @@ class ReactiveScheduler {
 
   #onOverflowCallback: ((droppedCount: number, droppedJobs: SchedulerJob[]) => void) | null = null;
   #overflowRetryUsed = false;
+  #inSyncOverflow = false;
   /** Jobs discarded by the aggregate overflow of the current flush session; null until one occurs. */
   #aggregateOverflow: Set<SchedulerJob> | null = null;
   #processingJobs: (SchedulerJob | undefined)[] | null = null;
   #processingIndex = -1;
   #isDraining = false;
-  #rollbackFrames: Array<{
-    atoms: Map<object, () => void>;
-    derived: Map<object, () => void>;
-    preVersions: Map<object, number>;
-    syncs: Array<(preVersions: ReadonlyMap<object, number>) => void>;
-  } | null> = [];
+  #rollbackFrames: Array<RollbackFrame | null> = [];
   #postRollbackCallbacks: Array<() => void> = [];
   #jobBufferCheckpoints: number[] = [];
 
@@ -397,6 +421,21 @@ class ReactiveScheduler {
     }
   }
 
+  /** @internal - Reports overflow from synchronous atom flush loops through the shared overflow hook. */
+  reportSyncOverflow(job: SchedulerJob, error: SchedulerError): void {
+    console.error(error);
+    if (this.#onOverflowCallback && !this.#inSyncOverflow) {
+      this.#inSyncOverflow = true;
+      try {
+        this.#onOverflowCallback(1, [job]);
+      } catch {
+        /* Suppress */
+      } finally {
+        this.#inSyncOverflow = false;
+      }
+    }
+  }
+
   /** @internal - Returns true if a rollback action is already recorded for the current batch frame. */
   hasRollback(target: object): boolean {
     const idx = this.#rollbackFrames.length - 1;
@@ -419,20 +458,22 @@ class ReactiveScheduler {
   ): void {
     const idx = this.#rollbackFrames.length - 1;
     if (idx < 0) return;
+
     let frame = this.#rollbackFrames[idx];
     if (!frame) {
-      frame = { atoms: new Map(), derived: new Map(), preVersions: new Map(), syncs: [] };
+      frame = createRollbackFrame();
       this.#rollbackFrames[idx] = frame;
     }
+
+    if (frame.atoms.has(target) || frame.derived.has(target)) return;
+
     const bucket = isDerived ? frame.derived : frame.atoms;
-    if (!frame.atoms.has(target) && !frame.derived.has(target)) {
-      bucket.set(target, restore);
-      if (preVersion !== undefined) {
-        frame.preVersions.set(target, preVersion);
-      }
-      if (onPostRestore) {
-        frame.syncs.push(onPostRestore);
-      }
+    bucket.set(target, restore);
+    if (preVersion !== undefined) {
+      frame.preVersions.set(target, preVersion);
+    }
+    if (onPostRestore) {
+      frame.syncs.set(target, onPostRestore);
     }
   }
 
@@ -455,17 +496,16 @@ class ReactiveScheduler {
 
     const frame = this.#rollbackFrames.pop();
     const jobCheckpoint = this.#jobBufferCheckpoints.pop();
-    let restoreError: unknown;
-    let hasRestoreError = false;
+    let restoreError: unknown = NO_RESTORE_ERROR;
+
     const runRestores = (bucket: Map<object, () => void>): void => {
       const restores = Array.from(bucket.values());
       for (let i = restores.length - 1; i >= 0; i--) {
         try {
           restores[i]?.();
         } catch (err) {
-          if (!hasRestoreError) {
+          if (restoreError === NO_RESTORE_ERROR) {
             restoreError = err;
-            hasRestoreError = true;
           }
         }
       }
@@ -477,35 +517,24 @@ class ReactiveScheduler {
           // Restore value-bearing atoms before derived/computed dependency rebuilds.
           runRestores(frame.atoms);
           runRestores(frame.derived);
-          if (frame.syncs.length > 0 && frame.preVersions.size > 0) {
-            for (let i = 0; i < frame.syncs.length; i++) {
-              frame.syncs[i]?.(frame.preVersions);
+          if (frame.syncs.size > 0 && frame.preVersions.size > 0) {
+            for (const sync of frame.syncs.values()) {
+              sync(frame.preVersions);
             }
           }
         } else if (this.#rollbackFrames.length > 0) {
           const parentIdx = this.#rollbackFrames.length - 1;
           let parent = this.#rollbackFrames[parentIdx];
           if (!parent) {
-            parent = { atoms: new Map(), derived: new Map(), preVersions: new Map(), syncs: [] };
+            parent = createRollbackFrame();
             this.#rollbackFrames[parentIdx] = parent;
           }
-          for (const [target, restore] of frame.atoms) {
-            if (!parent.atoms.has(target) && !parent.derived.has(target)) {
-              parent.atoms.set(target, restore);
-              const preVersion = frame.preVersions.get(target);
-              if (preVersion !== undefined) parent.preVersions.set(target, preVersion);
+          mergeBucketInto(frame.atoms, parent.atoms, parent, frame.preVersions);
+          mergeBucketInto(frame.derived, parent.derived, parent, frame.preVersions);
+          for (const [target, sync] of frame.syncs) {
+            if (!parent.syncs.has(target)) {
+              parent.syncs.set(target, sync);
             }
-          }
-          for (const [target, restore] of frame.derived) {
-            if (!parent.atoms.has(target) && !parent.derived.has(target)) {
-              parent.derived.set(target, restore);
-              const preVersion = frame.preVersions.get(target);
-              if (preVersion !== undefined) parent.preVersions.set(target, preVersion);
-            }
-          }
-          for (let i = 0; i < frame.syncs.length; i++) {
-            const sync = frame.syncs[i];
-            if (sync) parent.syncs.push(sync);
           }
         }
       }
@@ -534,9 +563,8 @@ class ReactiveScheduler {
             try {
               callbacks[i]?.();
             } catch (err) {
-              if (!hasRestoreError) {
+              if (restoreError === NO_RESTORE_ERROR) {
                 restoreError = err;
-                hasRestoreError = true;
               }
             }
           }
@@ -550,7 +578,7 @@ class ReactiveScheduler {
       }
     }
 
-    if (hasRestoreError) throw restoreError;
+    if (restoreError !== NO_RESTORE_ERROR) throw restoreError;
   }
 }
 

@@ -191,6 +191,7 @@ export function nodeNotifySubscribers<T>(
         }
       }
 
+      // Lazy clear for plain sources whose child lens demoted its mutable `isComputed` flag in place.
       if (!hasComputed && slots.length === slotsLength) {
         node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
       }

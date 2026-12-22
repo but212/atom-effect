@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { FLAGS } from '@/constants';
 import { nodeNotifySubscribers, trackingContext, untracked } from '@/core/base';
 import { aeNextTick, atom, computed, effect } from '@/index';
 import type { DependencySubscriber, SubscribableNode } from '@/types';
@@ -192,13 +193,13 @@ describe('BaseEngine (base.ts)', () => {
 
         const unsub1 = source.subscribe(computedSub1);
         const unsub2 = source.subscribe(computedSub2);
-        expect((source as unknown as { flags: number }).flags & 2).not.toBe(0);
+        expect((source as unknown as { flags: number }).flags & FLAGS.HAS_COMPUTED_SUB).not.toBe(0);
 
         unsub1();
-        expect((source as unknown as { flags: number }).flags & 2).not.toBe(0);
+        expect((source as unknown as { flags: number }).flags & FLAGS.HAS_COMPUTED_SUB).not.toBe(0);
 
         unsub2();
-        expect((source as unknown as { flags: number }).flags & 2).toBe(0);
+        expect((source as unknown as { flags: number }).flags & FLAGS.HAS_COMPUTED_SUB).toBe(0);
       });
     });
   });

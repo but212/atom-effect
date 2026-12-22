@@ -68,6 +68,10 @@ function scheduleAtomNotification<T>(node: AtomRecord<T>, oldValue: T): void {
   if ((node.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
     nodeNotifySubscribers(node, undefined, undefined, true);
     if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+    if (slots.size === 0) {
+      clearScheduledNotification(node);
+      return;
+    }
   }
 
   if (wasScheduled) return;
@@ -91,8 +95,11 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
 
   while ((node.flags & MASK) === SCHED) {
     if (flushRounds >= maxRounds) {
-      console.error(new SchedulerError(ERROR_MESSAGES.ATOM_FLUSH_OVERFLOW(maxRounds)));
       clearScheduledNotification(node);
+      scheduler.reportSyncOverflow(
+        node,
+        new SchedulerError(ERROR_MESSAGES.ATOM_FLUSH_OVERFLOW(maxRounds))
+      );
       break;
     }
     flushRounds++;

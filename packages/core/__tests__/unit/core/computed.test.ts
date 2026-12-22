@@ -322,7 +322,7 @@ describe('Computed', () => {
       expect(computationCallback).toHaveBeenCalledTimes(2);
     });
 
-    it('should preserve last known value from peek() after dispose without recomputing', () => {
+    it('should clear value to undefined from peek() after dispose without recomputing', () => {
       const source = atom(1);
       const computation = vi.fn(() => source.value * 42);
       const computedInstance = computed(computation);
