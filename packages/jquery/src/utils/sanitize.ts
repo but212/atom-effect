@@ -302,6 +302,31 @@ const parseSrcsetPart = (part: string): [url: string, ...metadata: string[]] | n
   return parts[0] === undefined ? null : (parts as [string, ...string[]]);
 };
 
+function splitCssDeclarations(value: string): string[] {
+  const declarations: string[] = [];
+  let start = 0;
+  let parenDepth = 0;
+  let quote: string | null = null;
+  for (let i = 0; i < value.length; i++) {
+    const ch = value[i];
+    if (quote) {
+      if (ch === '\\') i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === '(') {
+      parenDepth++;
+    } else if (ch === ')' && parenDepth > 0) {
+      parenDepth--;
+    } else if (ch === ';' && parenDepth === 0) {
+      declarations.push(value.slice(start, i));
+      start = i + 1;
+    }
+  }
+  declarations.push(value.slice(start));
+  return declarations;
+}
+
 /**
  * @internal
  * Logic: Special attribute handlers for style, srcdoc, and srcset.
@@ -311,8 +336,7 @@ const SPECIAL_ATTRIBUTES: Record<
   (dom: NativeDom, element: HTMLElement, name: string, value: string) => void
 > = Object.assign(Object.create(null), {
   style(dom: NativeDom, element: HTMLElement, name: string, value: string) {
-    const safeStyles = value
-      .split(';')
+    const safeStyles = splitCssDeclarations(value)
       .map((declaration) => declaration.trim())
       .filter((declaration) => declaration && !isDangerousCssValue(declaration));
     dom.elSetAttribute.call(

@@ -30,7 +30,7 @@ export const ItemState = {
 
 export type ItemState = (typeof ItemState)[keyof typeof ItemState];
 
-export interface DiffSlot<T> {
+interface DiffSlot<T> {
   key: ListKey;
   item: T;
   state: ItemState;

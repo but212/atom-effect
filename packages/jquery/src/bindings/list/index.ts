@@ -14,7 +14,6 @@ import { effect, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
 import { onCleanup } from '@/core/registry';
 import type { ListKey, ListKeyFn, ListOptions, ReadonlyAtom } from '@/types';
-import { atomEachElement } from '@/utils';
 import { buildIndices } from './diff';
 import {
   disposeContext,
@@ -65,7 +64,7 @@ const instances = new WeakMap<Element, ListContext<unknown>>();
  *
  * @internal
  */
-function applyListBinding<T>(
+export function applyListBinding<T>(
   element: HTMLElement,
   source: ReadonlyAtom<T[]>,
   options: ListOptions<T>
@@ -175,16 +174,6 @@ function applyListBinding<T>(
 
   instances.set(element, ctx);
 }
-
-$.fn.atomList = function <T>(
-  this: JQuery,
-  source: ReadonlyAtom<T[]>,
-  options: ListOptions<T>
-): JQuery {
-  return atomEachElement(this, (element) => {
-    applyListBinding(element, source, options);
-  });
-};
 
 /**
  * Logic: Delegated Event Mapping

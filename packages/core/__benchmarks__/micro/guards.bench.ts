@@ -7,17 +7,10 @@ import { describe, test } from 'vitest';
 import { atom, BRAND, BrandFlags, computed, isAtom, isComputed, isPromise } from '../../dist';
 import { keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
-const repeats = REPEATS;
-const _keep = keep;
-const _isAtom = isAtom;
-const _isComputed = isComputed;
-const _isPromise = isPromise;
-const _BRAND = BRAND;
-
 describe('Type Guards: isAtom / isComputed', () => {
   const someAtom = atom(0);
   const computedInstance = computed(() => someAtom.value);
-  const effectMock = { [_BRAND]: BrandFlags.Effect };
+  const effectMock = { [BRAND]: BrandFlags.Effect };
   // Mix of valid and invalid targets to test polymorphic IC behavior
   const polymorphicTargets = [someAtom, computedInstance, effectMock, 0, 'str', null, {}, []];
 
@@ -27,18 +20,18 @@ describe('Type Guards: isAtom / isComputed', () => {
       check: (target: any) =>
         target !== null &&
         (typeof target === 'object' || typeof target === 'function') &&
-        target[_BRAND] !== undefined,
+        target[BRAND] !== undefined,
     },
-    { name: 'isAtom checks', check: _isAtom },
-    { name: 'isComputed checks', check: _isComputed },
+    { name: 'isAtom checks', check: isAtom },
+    { name: 'isComputed checks', check: isComputed },
   ];
 
   test('guard checks comparison (polymorphic)', async ({ bench }) => {
     await bench.compare(
       ...guardCases.map(({ name, check }) =>
-        bench(`${name} (x${repeats * polymorphicTargets.length})`, () => {
-          for (let i = 0; i < repeats; i++) {
-            for (const target of polymorphicTargets) _keep(check(target));
+        bench(`${name} (x${REPEATS * polymorphicTargets.length})`, () => {
+          for (let i = 0; i < REPEATS; i++) {
+            for (const target of polymorphicTargets) keep(check(target));
           }
         })
       ),
@@ -57,24 +50,24 @@ describe('Type Guards: isPromise', () => {
 
   test('isPromise checks comparison', async ({ bench }) => {
     await bench.compare(
-      bench(`isPromise: native promise (monomorphic, x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          _keep(_isPromise(promise));
+      bench(`isPromise: native promise (monomorphic, x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          keep(isPromise(promise));
         }
       }),
-      bench(`isPromise: thenable (monomorphic, x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          _keep(_isPromise(thenable));
+      bench(`isPromise: thenable (monomorphic, x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          keep(isPromise(thenable));
         }
       }),
-      bench(`isPromise: object (monomorphic, x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          _keep(_isPromise(emptyObject));
+      bench(`isPromise: object (monomorphic, x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          keep(isPromise(emptyObject));
         }
       }),
-      bench(`isPromise: mixed data (polymorphic, x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          _keep(_isPromise(mixedInputs[i]));
+      bench(`isPromise: mixed data (polymorphic, x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          keep(isPromise(mixedInputs[i]));
         }
       }),
       microBenchOptions

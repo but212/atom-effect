@@ -2,10 +2,10 @@
  * @fileoverview Atom Behavior Tests
  */
 
-import { getNodeVersion } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
-import { SCHEDULER_CONFIG } from '@/constants';
+import { FLAGS, SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
+import type { ReactiveRecord } from '@/types';
 
 describe('Atom', () => {
   describe('atom() constructor', () => {
@@ -132,21 +132,99 @@ describe('Atom', () => {
           someAtom.value = (newValue as number) + 1;
         });
         const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const onOverflowSpy = vi.fn();
+        globalScheduler.onOverflow = onOverflowSpy;
 
         someAtom.value = 1;
 
         // The cascade is cut off at the scheduler's flush limit instead of running forever.
         expect(errorSpy).toHaveBeenCalled();
-        expect(String(errorSpy.mock.calls[0]?.[0])).toMatch(/Maximum flush iterations/);
+        expect(String(errorSpy.mock.calls[0]?.[0])).toMatch(
+          /Maximum flush iterations \(\d+\) exceeded during synchronous atom notification/
+        );
+        expect(onOverflowSpy).toHaveBeenCalledTimes(1);
+        expect(onOverflowSpy).toHaveBeenCalledWith(1, [someAtom]);
         expect(someAtom.peek()).toBe(1 + SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS);
 
         // The atom is still usable once the runaway subscriber is detached.
+        globalScheduler.onOverflow = null;
         errorSpy.mockRestore();
         unsubscribe();
         someAtom.value = 7;
         expect(someAtom.peek()).toBe(7);
 
         someAtom.dispose();
+      });
+
+      it('clears ATOM_NOTIFICATION_SCHEDULED before invoking onOverflow so a recovery write notifies subscribers', () => {
+        const someAtom = atom(0, { sync: true });
+        const observed: unknown[] = [];
+        const unsubscribe = someAtom.subscribe((newValue) => {
+          if ((newValue as number) > 0) {
+            someAtom.value = (newValue as number) + 1;
+          }
+        });
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        let scheduledFlagInHook = -1;
+        globalScheduler.onOverflow = () => {
+          scheduledFlagInHook =
+            (someAtom as unknown as ReactiveRecord).flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+          unsubscribe();
+          someAtom.subscribe((v) => observed.push(v));
+          someAtom.value = 0;
+        };
+
+        someAtom.value = 1;
+
+        expect(scheduledFlagInHook).toBe(0);
+        expect(someAtom.peek()).toBe(0);
+        expect(observed).toEqual([0]);
+
+        globalScheduler.onOverflow = null;
+        errorSpy.mockRestore();
+        someAtom.dispose();
+      });
+
+      it('does not infinitely recurse when onOverflow writes to a runaway sync atom without detaching', () => {
+        const someAtom = atom(0, { sync: true });
+        const unsubscribe = someAtom.subscribe((newValue) => {
+          someAtom.value = (newValue as number) + 1;
+        });
+        const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+        const onOverflowSpy = vi.fn(() => {
+          someAtom.value = 0;
+        });
+        globalScheduler.onOverflow = onOverflowSpy;
+
+        expect(() => {
+          someAtom.value = 1;
+        }).not.toThrow();
+        expect(onOverflowSpy).toHaveBeenCalledTimes(1);
+
+        globalScheduler.onOverflow = null;
+        errorSpy.mockRestore();
+        unsubscribe();
+        someAtom.dispose();
+      });
+
+      it('clears ATOM_NOTIFICATION_SCHEDULED without queuing an empty job when the last computed subscriber unsubscribes during dirty propagation', () => {
+        const source = atom(0);
+        let unsub: (() => void) | undefined;
+        unsub = source.subscribe({
+          isComputed: true,
+          execute: () => {
+            unsub?.();
+          },
+        });
+
+        const queueBefore = globalScheduler.queueSize;
+        source.value = 1;
+
+        expect(source.subscriberCount()).toBe(0);
+        expect(
+          (source as unknown as ReactiveRecord).flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED
+        ).toBe(0);
+        expect(globalScheduler.queueSize).toBe(queueBefore);
       });
 
       it('should handle unsubscription safely during the notification loop (Re-entry)', () => {
@@ -221,6 +299,40 @@ describe('Atom', () => {
       doubled.dispose();
       source.dispose();
     });
+    it('should preserve notifications and initial oldValue on re-entrant write from computed subscriber', async () => {
+      const syncAtom = atom(1, { sync: true });
+      const syncComputed = computed(() => syncAtom.value * 2);
+      expect(syncComputed.value).toBe(2);
+
+      const syncSpy = vi.fn();
+      syncComputed.subscribe(() => {
+        if (syncAtom.peek() === 2) syncAtom.value = 3;
+      });
+      syncAtom.subscribe(syncSpy);
+
+      syncAtom.value = 2;
+      expect(syncSpy).toHaveBeenCalledTimes(1);
+      expect(syncSpy).toHaveBeenCalledWith(3, 1);
+
+      syncAtom.value = 4;
+      expect(syncSpy).toHaveBeenCalledTimes(2);
+      expect(syncSpy).toHaveBeenCalledWith(4, 3);
+
+      const asyncAtom = atom(1);
+      const asyncComputed = computed(() => asyncAtom.value * 2);
+      expect(asyncComputed.value).toBe(2);
+
+      const asyncSpy = vi.fn();
+      asyncComputed.subscribe(() => {
+        if (asyncAtom.peek() === 2) asyncAtom.value = 3;
+      });
+      asyncAtom.subscribe(asyncSpy);
+
+      asyncAtom.value = 2;
+      await aeNextTick();
+      expect(asyncSpy).toHaveBeenCalledTimes(1);
+      expect(asyncSpy).toHaveBeenCalledWith(3, 1);
+    });
   });
 
   describe('peek()', () => {
@@ -241,14 +353,15 @@ describe('Atom', () => {
   describe('version', () => {
     it('increments on change and stays unchanged on same-value assignment', () => {
       const someAtom = atom(0);
-      const initialVersion = getNodeVersion(someAtom);
+      const node = someAtom as unknown as ReactiveRecord;
+      const initialVersion = node.version;
 
       someAtom.value = 1;
-      expect(getNodeVersion(someAtom)).toBe(initialVersion + 1);
+      expect(node.version).toBe(initialVersion + 1);
 
-      const firstVersion = getNodeVersion(someAtom);
+      const firstVersion = node.version;
       someAtom.value = 1;
-      expect(getNodeVersion(someAtom)).toBe(firstVersion);
+      expect(node.version).toBe(firstVersion);
     });
   });
 
@@ -364,6 +477,21 @@ describe('Atom', () => {
       await aeNextTick();
       expect(computedInstance.value).toBeUndefined();
       expect(runs).toBe(1);
+    });
+
+    it('should not schedule a sync atom after re-entrant disposal during computed notification', () => {
+      const a = atom(1, { sync: true });
+      const c = computed(() => a.value * 2);
+      expect(c.value).toBe(2);
+      const unsub = c.subscribe(() => a.dispose());
+
+      const queueBefore = globalScheduler.queueSize;
+      a.value = 2;
+
+      expect(a.isDisposed).toBe(true);
+      expect(globalScheduler.queueSize).toBe(queueBefore);
+      unsub();
+      c.dispose();
     });
   });
 });

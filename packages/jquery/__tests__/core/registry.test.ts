@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
 import * as registry from '@/core/registry';
 import $, { cleanup, disableAutoCleanup, enableAutoCleanup } from '@/index';
-import { castTo, setupDOMCleanup } from '../utils/test-helpers';
+import { setupDOMCleanup } from '../utils/test-helpers';
 
 describe('Binding Registry', () => {
   const { appendToBody } = setupDOMCleanup();
@@ -677,9 +677,12 @@ describe('Binding Registry', () => {
     it('does not do shadow-root lookups on unrelated parentless removals during bulk detach', async () => {
       const parent = document.body.appendChild(document.createElement('section'));
       const count = 32;
-      const createChild = () => parent.appendChild(document.createElement('span'));
-      const removedChildren = Array.from({ length: count }, createChild);
-      const children = Array.from({ length: count }, createChild);
+      const removedChildren = Array.from({ length: count }, () =>
+        parent.appendChild(document.createElement('span'))
+      );
+      const children = Array.from({ length: count }, () =>
+        parent.appendChild(document.createElement('span'))
+      );
       const removed = new Set<unknown>(removedChildren);
       const targets = new Set<unknown>(children);
       const source = $.atom('active');
@@ -988,7 +991,9 @@ describe('Binding Registry', () => {
       registry.disableAutoCleanup();
 
       const originalBody = document.body;
-      const bodySpy = vi.spyOn(document, 'body', 'get').mockReturnValue(castTo<HTMLElement>(null));
+      const bodySpy = vi
+        .spyOn(document, 'body', 'get')
+        .mockReturnValue(null as unknown as HTMLElement);
       const removeListenerSpy = vi.spyOn(document, 'removeEventListener');
       const addListenerSpy = vi.spyOn(document, 'addEventListener');
 
@@ -1183,7 +1188,7 @@ describe('Binding Registry', () => {
       $(rect).atomAttr('data-label', source);
       expect(source.subscriberCount()).toBe(1);
 
-      cleanup(castTo<HTMLElement>(svg));
+      cleanup(svg as unknown as HTMLElement);
       expect(source.subscriberCount()).toBe(0);
       expect(registry.hasBind(rect)).toBe(false);
       svg.remove();

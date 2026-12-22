@@ -11,16 +11,28 @@
  * tracking and notification logic to ensure architectural purity.
  */
 
-import { SlotBuffer } from '@but212/atom-effect-utils';
 import { ERROR_MESSAGES, FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type { DependencySubscriber, SubscribableNode, SubscriberTarget } from '@/types';
-import { AtomError, wrapError } from '@/utils';
+import type {
+  DependencySubscriber,
+  SessionNode,
+  SubscribableNode,
+  SubscriberTarget,
+} from '@/types';
+import { AtomError, SlotBuffer } from '@/utils';
 
 /**
  * Role: Global singleton orchestrating the current reactive tracking state.
  * @internal
  */
 export const trackingContext: { current: DependencySubscriber | null } = { current: null };
+
+/**
+ * Returns true if the subscriber target is a pull/computed object listener.
+ * @internal
+ */
+export function isComputedSubscriber<T>(subscriber: SubscriberTarget<T>): boolean {
+  return typeof subscriber !== 'function' && Boolean(subscriber.isComputed);
+}
 
 /**
  * Executes a scope where reactive dependencies are suppressed.
@@ -56,6 +68,8 @@ export function untracked<T>(callback: () => T): T {
   }
 }
 
+const NOOP = (): void => {};
+
 /**
  * Logic: Listener Registration
  * Attaches a subscriber to a reactive node, supporting both functional
@@ -72,30 +86,24 @@ export function nodeSubscribe<T>(
   listener: SubscriberTarget<T>
 ): () => void {
   const isFunctionListener = typeof listener === 'function';
-  const isObjectListener =
-    !isFunctionListener && listener != null && typeof listener.execute === 'function';
-
-  if (!isFunctionListener && !isObjectListener) {
-    throw wrapError(
-      new TypeError('Invalid subscriber'),
-      AtomError,
-      ERROR_MESSAGES.ATOM_SUBSCRIBER_MUST_BE_FUNCTION
-    );
+  if (!isFunctionListener && (listener == null || typeof listener.execute !== 'function')) {
+    throw new AtomError(ERROR_MESSAGES.ATOM_SUBSCRIBER_MUST_BE_FUNCTION);
   }
 
   if ((node.flags & FLAGS.DISPOSED) !== 0) {
-    return () => {};
+    return NOOP;
   }
 
   node._subscriberSlots ??= new SlotBuffer<SubscriberTarget<T>>();
   const slots = node._subscriberSlots;
 
   if (slots.has(listener)) {
-    if (IS_DEV) console.warn(`${LOG_PREFIX} Duplicate subscription ignored on node ${node.id}`);
-    return () => {};
+    if (IS_DEV) console.warn(`${LOG_PREFIX} Duplicate subscription ignored`);
+    return NOOP;
   }
 
-  if (isObjectListener && (listener as unknown as { isComputed?: boolean }).isComputed) {
+  const isComputedListener = isComputedSubscriber(listener);
+  if (isComputedListener) {
     node.flags |= FLAGS.HAS_COMPUTED_SUB;
   }
 
@@ -105,7 +113,44 @@ export function nodeSubscribe<T>(
     if (!subscribed) return;
     subscribed = false;
     slots.remove(listener);
+    if (isComputedListener && (node.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
+      if (slots.size === 0) {
+        node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+        return;
+      }
+      let hasRemainingComputed = false;
+      const slotsLength = slots.length;
+      for (let i = 0; i < slotsLength; i++) {
+        const subscriber = slots.at(i);
+        if (subscriber && isComputedSubscriber(subscriber)) {
+          hasRemainingComputed = true;
+          break;
+        }
+      }
+      if (!hasRemainingComputed) {
+        node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+      }
+    }
   };
+}
+
+function dispatchSubscriber<T>(
+  subscriber: SubscriberTarget<T>,
+  newValue: T | undefined,
+  oldValue: T | undefined,
+  computedOnly: boolean
+): void {
+  try {
+    if (typeof subscriber === 'function') {
+      subscriber(newValue, oldValue);
+    } else if (!computedOnly && subscriber.onNotify) {
+      subscriber.onNotify();
+    } else {
+      subscriber.execute();
+    }
+  } catch (error) {
+    console.error(`${LOG_PREFIX} Subscriber failed:`, error);
+  }
 }
 
 /**
@@ -128,41 +173,37 @@ export function nodeNotifySubscribers<T>(
   const slots = node._subscriberSlots;
   if (slots == null || slots.size === 0) return;
 
-  const previousSubscriber = trackingContext.current;
-  trackingContext.current = null;
+  untracked(() => {
+    slots.lock();
+    try {
+      const slotsLength = slots.length;
+      let hasComputed = false;
 
-  slots.lock();
-  try {
-    const slotsLength = slots.length;
-    let hasComputed = false;
+      for (let i = 0; i < slotsLength; i++) {
+        const subscriber = slots.at(i);
+        if (!subscriber) continue;
 
-    for (let i = 0; i < slotsLength; i++) {
-      const subscriber = slots.at(i);
-      if (!subscriber) continue;
+        const isComputedSub = isComputedSubscriber(subscriber);
+        if (isComputedSub) hasComputed = true;
 
-      const isComputedSub = typeof subscriber !== 'function' && subscriber.isComputed;
-      if (isComputedSub) hasComputed = true;
-
-      if (!computedOnly || isComputedSub) {
-        try {
-          if (typeof subscriber === 'function') {
-            subscriber(newValue, oldValue);
-          } else if (!computedOnly && subscriber.onNotify) {
-            subscriber.onNotify();
-          } else {
-            subscriber.execute();
-          }
-        } catch (error) {
-          console.error(`${LOG_PREFIX} Subscriber failed on node ${node.id}:`, error);
+        if (!computedOnly || isComputedSub) {
+          dispatchSubscriber(subscriber, newValue, oldValue, computedOnly);
         }
       }
-    }
 
-    if (!hasComputed && slots.length === slotsLength) {
-      node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+      // Lazy clear for plain sources whose child lens demoted its mutable `isComputed` flag in place.
+      if (!hasComputed && slots.length === slotsLength) {
+        node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+      }
+    } finally {
+      slots.unlock();
     }
-  } finally {
-    trackingContext.current = previousSubscriber;
-    slots.unlock();
-  }
+  });
+}
+
+/**
+ * Returns true if an async session token has been superseded or the node was disposed.
+ */
+export function isSessionStale(node: SessionNode, sessionId: number): boolean {
+  return node._sessionId !== sessionId || (node.flags & FLAGS.DISPOSED) !== 0;
 }

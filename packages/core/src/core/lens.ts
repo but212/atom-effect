@@ -2,8 +2,9 @@
  * @module LensEngine
  *
  * Responsibility:
- * Provides unified two-way reactive lenses (`atomLens`, `mergeLenses`) as flat
- * `DerivedWritable` data records and modular functions.
+ * Provides unified two-way reactive lenses (`atomLens`, `mergeLenses`),
+ * type-level path computation (`Paths`, `PathValue`), and immutable deep read/write
+ * helpers with prototype pollution protection.
  *
  * Design Intent:
  * Both single-path lenses and merged lenses share the exact same reactive
@@ -12,28 +13,42 @@
  * - Static upstream sources bind directly without `runTracked` slot allocation.
  * - Push-only listeners defer evaluation to the microtask flush; Pull consumers
  *   promote synchronous dirty propagation for `equals`-based early cutoff.
+ *
+ * Security: Prototype Pollution Guard
+ * Prevents unauthorized modifications to object prototypes during deep updates
+ * by blacklisting sensitive keys like `__proto__`.
  */
 
-import { type SlotBuffer, shallowEqual } from '@but212/atom-effect-utils';
-import { BRAND, BrandFlags, ERROR_MESSAGES, FLAGS, IS_DEV, UNINITIALIZED_EPOCH } from '@/constants';
-import { nodeNotifySubscribers, nodeSubscribe, trackingContext, untracked } from '@/core/base';
+import { mergeValues, shallowEqual } from '@but212/atom-effect-utils';
+import { BRAND, BrandFlags, FLAGS, IS_DEV, LOG_PREFIX, UNINITIALIZED_EPOCH } from '@/constants';
+import {
+  isComputedSubscriber,
+  nodeNotifySubscribers,
+  nodeSubscribe,
+  trackingContext,
+  untracked,
+} from '@/core/base';
 import type {
   DependencyId,
   MergedDependencyValue,
+  ReactiveRecord,
   SubscribableNode,
   Subscriber,
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
-import { debug, generateId, mergeAtomValues, nextSmi } from '@/utils';
 import {
+  debug,
+  generateId,
   getPathValueTrusted,
   hasForbiddenPathKey,
+  nextSmi,
   type Paths,
   type PathValue,
+  type SlotBuffer,
   setDeepValueTrusted,
-} from './lens-path';
-import { batch } from './scheduler';
+} from '@/utils';
+import { batch, scheduler } from './scheduler';
 
 interface DerivedWritableStrategy<T> {
   read(): T;
@@ -42,6 +57,7 @@ interface DerivedWritableStrategy<T> {
   equals(nextValue: T, previousValue: T | undefined): boolean;
   attach(subscriber: Subscriber): () => void;
   promoteSync(): void;
+  demoteSync(): void;
 }
 
 interface UpstreamSubscriber extends Subscriber {
@@ -50,12 +66,9 @@ interface UpstreamSubscriber extends Subscriber {
 
 interface DerivedWritableRecord<T>
   extends WritableAtom<T>,
+    Omit<ReactiveRecord<T>, 'value'>,
     Omit<Subscriber, 'isComputed'>,
     SubscribableNode<T> {
-  flags: number;
-  readonly id: DependencyId;
-  version: number;
-  _lastSeenEpoch: number;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
   readonly [BRAND]: number;
 
@@ -64,8 +77,11 @@ interface DerivedWritableRecord<T>
   _strategy: DerivedWritableStrategy<T>;
   _upstreamSub: UpstreamSubscriber | null;
   _detachUpstream: (() => void) | null;
+  _pullSubCount: number;
   _root?: WritableAtom<object> | undefined;
   _path?: string | undefined;
+  _parts?: readonly string[] | undefined;
+  _sources?: readonly WritableAtom<unknown>[] | undefined;
 }
 
 function attachUpstream<T>(node: DerivedWritableRecord<T>, forPull: boolean): void {
@@ -79,25 +95,79 @@ function attachUpstream<T>(node: DerivedWritableRecord<T>, forPull: boolean): vo
   }
 
   const sub: UpstreamSubscriber = {
-    isComputed: forPull,
+    isComputed: false,
     execute: () => markDerivedDirty(node),
     onNotify: () => {
       markDerivedDirty(node);
       flushDerivedNotifications(node);
     },
   };
+  const detach = node._strategy.attach(sub);
   node._upstreamSub = sub;
-  node._detachUpstream = node._strategy.attach(sub);
+  node._detachUpstream = detach;
+  if (forPull) {
+    sub.isComputed = true;
+    node._strategy.promoteSync();
+  }
 }
 
 function detachUpstream<T>(node: DerivedWritableRecord<T>): void {
   const detach = node._detachUpstream;
+  const wasPromoted = node._upstreamSub?.isComputed === true;
   node._detachUpstream = null;
   node._upstreamSub = null;
+  node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+  if (wasPromoted) node._strategy.demoteSync();
   detach?.();
 }
 
+function demoteUpstream<T>(node: DerivedWritableRecord<T>): void {
+  if (node._pullSubCount === 0 && node._upstreamSub?.isComputed) {
+    node._upstreamSub.isComputed = false;
+    node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
+    node._strategy.demoteSync();
+  }
+}
+
+function promoteDerivedChild(target: unknown): void {
+  const node = target as SubscribableNode<unknown>;
+  if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+  node.flags |= FLAGS.HAS_COMPUTED_SUB;
+  if ((getBrand(target) & (BrandFlags.Lens | BrandFlags.Merged)) !== 0) {
+    const record = target as DerivedWritableRecord<unknown>;
+    attachUpstream(record, true);
+    record._pullSubCount++;
+  }
+}
+
+function demoteDerivedChild(target: unknown): void {
+  if ((getBrand(target) & (BrandFlags.Lens | BrandFlags.Merged)) !== 0) {
+    const record = target as DerivedWritableRecord<unknown>;
+    record._pullSubCount = Math.max(0, record._pullSubCount - 1);
+    demoteUpstream(record);
+  }
+}
+
+function recordDerivedRollback<T>(node: DerivedWritableRecord<T>): void {
+  if (!scheduler.isBatching || scheduler.hasRollback(node)) return;
+  const prevValue = node._value;
+  const prevFlags = node.flags & (FLAGS.ASYNC_MASK | FLAGS.DIRTY);
+  scheduler.recordRollback(
+    node,
+    () => {
+      if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+      node._value = prevValue;
+      // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
+      node.version = nextSmi(node.version);
+      node.flags = (node.flags & ~(FLAGS.ASYNC_MASK | FLAGS.DIRTY)) | prevFlags;
+    },
+    true,
+    node.version
+  );
+}
+
 function evaluateDerived<T>(node: DerivedWritableRecord<T>): T {
+  recordDerivedRollback(node);
   const strategy = node._strategy;
   const nextValue = untracked(() => strategy.read());
   if ((node.flags & FLAGS.ASYNC_MASK) === FLAGS.IDLE || !strategy.equals(nextValue, node._value)) {
@@ -112,6 +182,8 @@ function markDerivedDirty<T>(node: DerivedWritableRecord<T>): void {
   const flags = node.flags;
   if ((flags & FLAGS.DISPOSED) !== 0) return;
 
+  recordDerivedRollback(node);
+
   // Push-only lenses with no downstream Computed/Effect pullers defer evaluation
   // to the microtask flush, avoiding synchronous work on every upstream write.
   if ((flags & FLAGS.HAS_COMPUTED_SUB) === 0) {
@@ -122,7 +194,7 @@ function markDerivedDirty<T>(node: DerivedWritableRecord<T>): void {
   const prevVersion = node.version;
   evaluateDerived(node);
   if (node.version !== prevVersion) {
-    if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
+    if (IS_DEV) debug.trackUpdate(node.id);
     nodeNotifySubscribers(node, undefined, undefined, true);
   }
 }
@@ -147,13 +219,13 @@ function disposeDerived<T>(node: DerivedWritableRecord<T>): void {
   node.flags |= FLAGS.DISPOSED;
   detachUpstream(node);
   node._subscriberSlots?.clear();
+  node._subscriberSlots = null;
+  node._value = undefined as T;
   node._lastNotifiedValue = undefined;
 }
 
 const derivedWritablePrototype = {
   isComputed: true,
-  isRejected: false,
-  hasError: false,
 
   get isDisposed(): boolean {
     return ((this as unknown as DerivedWritableRecord<unknown>).flags & FLAGS.DISPOSED) !== 0;
@@ -165,7 +237,7 @@ const derivedWritablePrototype = {
     const node = this as unknown as DerivedWritableRecord<unknown>;
     const ctx = trackingContext.current;
     if ((node.flags & FLAGS.DISPOSED) !== 0) {
-      return node._strategy.peek();
+      return node._value;
     }
 
     if (!ctx && !node._upstreamSub?.isComputed) {
@@ -173,14 +245,32 @@ const derivedWritablePrototype = {
     }
 
     if (ctx) {
-      attachUpstream(node, true);
-      ctx.addDependency(node);
+      if (ctx.isComputed) {
+        attachUpstream(node, true);
+      } else {
+        if (node._detachUpstream !== null && !node._upstreamSub?.isComputed) {
+          node.flags |= FLAGS.DIRTY;
+        }
+        attachUpstream(node, false);
+      }
     }
 
-    if ((node.flags & (FLAGS.DIRTY | FLAGS.IDLE)) !== 0) {
-      return evaluateDerived(node);
+    let succeeded = false;
+    try {
+      const value =
+        (node.flags & (FLAGS.DIRTY | FLAGS.IDLE)) === 0 ? node._value : evaluateDerived(node);
+      succeeded = true;
+      return value;
+    } finally {
+      if (succeeded && ctx && (node.flags & FLAGS.DISPOSED) === 0) {
+        ctx.addDependency(node);
+      }
+      if ((node._subscriberSlots?.size ?? 0) === 0) {
+        detachUpstream(node);
+      } else if (node._pullSubCount === 0) {
+        demoteUpstream(node);
+      }
     }
-    return node._value;
   },
   set value(newValue: unknown) {
     const node = this as unknown as DerivedWritableRecord<unknown>;
@@ -188,28 +278,56 @@ const derivedWritablePrototype = {
     node._strategy.write(newValue);
   },
   peek<T>(this: DerivedWritableRecord<T>): T {
+    if ((this.flags & FLAGS.DISPOSED) !== 0) {
+      return this._value;
+    }
     return this._strategy.peek();
   },
   subscribe<T>(this: DerivedWritableRecord<T>, listener: SubscriberTarget<T>): () => void {
-    const wasEmpty = (this._subscriberSlots?.size ?? 0) === 0;
+    const prevSize = this._subscriberSlots?.size ?? 0;
     const innerUnsubscribe = nodeSubscribe(this, listener);
     if ((this.flags & FLAGS.DISPOSED) !== 0) {
       return innerUnsubscribe;
     }
 
-    if (wasEmpty && (this._subscriberSlots?.size ?? 0) === 1) {
-      const forPull = typeof listener !== 'function' && Boolean(listener.isComputed);
-      attachUpstream(this, forPull);
-      this._lastNotifiedValue = evaluateDerived(this);
+    const nextSize = this._subscriberSlots?.size ?? 0;
+    const added = nextSize > prevSize;
+    const forPull = isComputedSubscriber(listener);
+
+    if (added && forPull) {
+      this._pullSubCount++;
     }
 
-    return () => {
+    let active = true;
+    const unsubscribe = () => {
+      if (!active) return;
+      active = false;
       innerUnsubscribe();
+      if (added && forPull) {
+        this._pullSubCount = Math.max(0, this._pullSubCount - 1);
+      }
       if ((this._subscriberSlots?.size ?? 0) === 0) {
         detachUpstream(this);
         this.flags = (this.flags & ~FLAGS.ASYNC_MASK) | FLAGS.DIRTY | FLAGS.IDLE;
+      } else if (added && forPull && this._pullSubCount === 0) {
+        demoteUpstream(this);
       }
     };
+
+    try {
+      if (prevSize === 0 && nextSize === 1) {
+        attachUpstream(this, forPull);
+        this._lastNotifiedValue =
+          (this.flags & (FLAGS.DIRTY | FLAGS.IDLE)) === 0 ? this._value : evaluateDerived(this);
+      } else if (added && forPull) {
+        attachUpstream(this, true);
+      }
+    } catch (error) {
+      unsubscribe();
+      throw error;
+    }
+
+    return unsubscribe;
   },
   dispose(this: DerivedWritableRecord<unknown>): void {
     disposeDerived(this);
@@ -229,7 +347,9 @@ function createDerivedWritable<T>(
   strategy: DerivedWritableStrategy<T>,
   debugName?: string,
   root?: WritableAtom<object>,
-  path?: string
+  path?: string,
+  parts?: readonly string[],
+  sources?: readonly WritableAtom<unknown>[]
 ): DerivedWritableRecord<T> {
   const node = Object.create(derivedWritablePrototype) as DerivedWritableRecord<T>;
   node.flags = FLAGS.DIRTY | FLAGS.IDLE;
@@ -244,11 +364,18 @@ function createDerivedWritable<T>(
   node._strategy = strategy;
   node._upstreamSub = null;
   node._detachUpstream = null;
+  node._pullSubCount = 0;
   node._root = root;
   node._path = path;
+  node._parts = parts;
+  node._sources = sources;
 
   if (IS_DEV) debug.attachDebugInfo(node, debugType, node.id, debugName);
   return node;
+}
+
+function getBrand(node: unknown): number {
+  return ((node as Partial<ReactiveRecord> | null)?.[BRAND] as number | undefined) ?? 0;
 }
 
 /**
@@ -263,52 +390,101 @@ export function atomLens<T extends object, P extends Paths<T>>(
 ): WritableAtom<PathValue<T, P>> {
   let root: WritableAtom<object> = atom as unknown as WritableAtom<object>;
   let fullPath = path as string;
+  let parts = fullPath.split('.');
 
-  if (((atom[BRAND] ?? 0) & BrandFlags.Lens) !== 0) {
+  if ((getBrand(atom) & BrandFlags.Lens) !== 0) {
     const parentLens = atom as unknown as DerivedWritableRecord<T>;
     if (parentLens._root && parentLens._path !== undefined) {
       root = parentLens._root;
       fullPath = `${parentLens._path}.${path}`;
+      parts = parentLens._parts ? [...parentLens._parts, ...parts] : fullPath.split('.');
     }
   }
 
-  const parts = fullPath.split('.');
   const hasForbiddenKey = hasForbiddenPathKey(parts);
 
   return createDerivedWritable<PathValue<T, P>>(
     BrandFlags.Atom | BrandFlags.Writable | BrandFlags.Lens,
     'lens',
     {
-      read: () => {
-        if (hasForbiddenKey) return undefined as PathValue<T, P>;
-        return getPathValueTrusted(root.value, parts);
-      },
-      peek: () => {
-        if (hasForbiddenKey) return undefined as PathValue<T, P>;
-        return getPathValueTrusted(root.peek(), parts);
-      },
+      read: () => getPathValueTrusted(root.value, parts, hasForbiddenKey),
+      peek: () => getPathValueTrusted(root.peek(), parts, hasForbiddenKey),
       write: (newValue: PathValue<T, P>) => {
-        if (hasForbiddenKey) return;
-        if (((root[BRAND] || 0) & BrandFlags.Merged) !== 0) {
-          throw new Error(ERROR_MESSAGES.LENS_WRITE_THROUGH_MERGED_ROOT(fullPath));
-        }
         const currentValue = root.peek();
-        const updatedValue = setDeepValueTrusted(currentValue, parts, newValue);
+        const updatedValue = setDeepValueTrusted(currentValue, parts, newValue, hasForbiddenKey);
         if (updatedValue !== currentValue) root.value = updatedValue;
       },
       equals: (nextValue, previousValue) => Object.is(nextValue, previousValue),
       attach: (sub) => root.subscribe(sub),
-      promoteSync: () => {
-        root.flags |= FLAGS.HAS_COMPUTED_SUB;
-        if (((root[BRAND] ?? 0) & (BrandFlags.Lens | BrandFlags.Merged)) !== 0) {
-          attachUpstream(root as unknown as DerivedWritableRecord<unknown>, true);
-        }
-      },
+      promoteSync: () => promoteDerivedChild(root),
+      demoteSync: () => demoteDerivedChild(root),
     },
     fullPath,
     root,
-    fullPath
+    fullPath,
+    parts
   );
+}
+
+/**
+ * Pure core of merged writes: partitions `incoming` by key ownership (last object wins per key,
+ * source index for primitives) and returns, per source, `[next]` or `undefined` if unchanged.
+ */
+function partitionMergedWrite(
+  sourceValues: readonly unknown[],
+  incoming: Record<string, unknown>
+): (readonly [next: unknown] | undefined)[] {
+  const keyOwner = new Map<string, number>();
+  for (let i = 0; i < sourceValues.length; i++) {
+    const srcVal = sourceValues[i];
+    if (srcVal != null && typeof srcVal === 'object') {
+      for (const key of Object.keys(srcVal)) keyOwner.set(key, i);
+    } else if (srcVal != null) {
+      keyOwner.set(String(i), i);
+    }
+  }
+
+  if (IS_DEV) {
+    const unknownKeys = Object.keys(incoming).filter((key) => !keyOwner.has(key));
+    if (unknownKeys.length > 0) {
+      console.warn(
+        `${LOG_PREFIX} Ignoring unowned key(s) in merged lens write: ${unknownKeys.join(', ')}.`
+      );
+    }
+  }
+
+  return sourceValues.map((srcVal, i) => {
+    if (srcVal != null && typeof srcVal === 'object') {
+      const srcObj = srcVal as Record<string, unknown>;
+      let updates: Record<string, unknown> | undefined;
+      for (const [key, owner] of keyOwner) {
+        if (owner !== i || !Object.hasOwn(incoming, key)) continue;
+        if (!Object.is(srcObj[key], incoming[key])) {
+          updates ??= (
+            Array.isArray(srcObj)
+              ? srcObj.slice()
+              : Object.create(
+                  Object.getPrototypeOf(srcObj),
+                  Object.getOwnPropertyDescriptors(srcObj)
+                )
+          ) as Record<string, unknown>;
+          Object.defineProperty(updates, key, {
+            value: incoming[key],
+            enumerable: true,
+            writable: true,
+            configurable: true,
+          });
+        }
+      }
+      return updates && ([updates] as const);
+    }
+    const indexKey = String(i);
+    return keyOwner.get(indexKey) === i &&
+      Object.hasOwn(incoming, indexKey) &&
+      !Object.is(srcVal, incoming[indexKey])
+      ? ([incoming[indexKey]] as const)
+      : undefined;
+  });
 }
 
 /**
@@ -317,41 +493,67 @@ export function atomLens<T extends object, P extends Paths<T>>(
 export function mergeLenses<L extends WritableAtom<unknown>[]>(
   ...lenses: L
 ): WritableAtom<MergedDependencyValue<L>> {
+  const flatLenses: WritableAtom<unknown>[] = [];
+  for (const lens of lenses) {
+    if ((getBrand(lens) & BrandFlags.Merged) !== 0) {
+      const mergedRecord = lens as unknown as DerivedWritableRecord<unknown>;
+      if (mergedRecord._sources) {
+        for (const src of mergedRecord._sources) flatLenses.push(src);
+        continue;
+      }
+    }
+    flatLenses.push(lens);
+  }
+
   return createDerivedWritable<MergedDependencyValue<L>>(
     BrandFlags.Atom | BrandFlags.Writable | BrandFlags.Merged,
     'merged-lens',
     {
-      read: () => mergeAtomValues(lenses),
-      peek: () => mergeAtomValues(lenses, true),
+      read: () =>
+        mergeValues<WritableAtom<unknown>, MergedDependencyValue<L>>(flatLenses, (l) => l.value),
+      peek: () =>
+        mergeValues<WritableAtom<unknown>, MergedDependencyValue<L>>(flatLenses, (l) => l.peek()),
       write: (newValue: MergedDependencyValue<L>) => {
+        if (newValue == null || typeof newValue !== 'object') {
+          throw new TypeError('Merged lens write requires an object value.');
+        }
+        const incoming = newValue as Record<string, unknown>;
+        const nextValues = partitionMergedWrite(
+          flatLenses.map((l) => l.peek()),
+          incoming
+        );
+
         batch(() => {
-          for (const lens of lenses) lens.value = newValue;
+          for (let i = 0; i < flatLenses.length; i++) {
+            const next = nextValues[i];
+            if (next) (flatLenses[i] as WritableAtom<unknown>).value = next[0];
+          }
         });
       },
       equals: (nextValue, previousValue) => shallowEqual(nextValue, previousValue),
       attach: (sub) => {
         const unsubs: (() => void)[] = [];
-        for (const lens of lenses) unsubs.push(lens.subscribe(sub));
+        try {
+          for (const lens of flatLenses) unsubs.push(lens.subscribe(sub));
+        } catch (error) {
+          for (const unsub of unsubs) unsub();
+          throw error;
+        }
         return () => {
           for (const unsub of unsubs) unsub();
         };
       },
       promoteSync: () => {
-        for (const lens of lenses) {
-          lens.flags |= FLAGS.HAS_COMPUTED_SUB;
-          if (((lens[BRAND] ?? 0) & (BrandFlags.Lens | BrandFlags.Merged)) !== 0) {
-            attachUpstream(lens as unknown as DerivedWritableRecord<unknown>, true);
-          }
-        }
+        for (const lens of flatLenses) promoteDerivedChild(lens);
       },
-    }
+      demoteSync: () => {
+        for (const lens of flatLenses) demoteDerivedChild(lens);
+      },
+    },
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    flatLenses
   );
 }
-
-/**
- * Creates a lens factory for a specific atom.
- */
-export const lensFor =
-  <T extends object>(atom: WritableAtom<T>) =>
-  <P extends Paths<T>>(path: P) =>
-    atomLens(atom, path);

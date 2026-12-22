@@ -9,7 +9,6 @@
  * nodes, avoiding the overhead of `instanceof` or complex property lookups.
  */
 
-import { isPromise } from '@but212/atom-effect-utils';
 import { BRAND, BrandFlags } from '@/constants';
 import type { ComputedAtom, EffectObject, ReadonlyAtom, WritableAtom } from '@/types';
 
@@ -25,7 +24,7 @@ import type { ComputedAtom, EffectObject, ReadonlyAtom, WritableAtom } from '@/t
  */
 function isBranded<T>(targetValue: unknown, flag: number): targetValue is T {
   if (targetValue && (typeof targetValue === 'object' || typeof targetValue === 'function')) {
-    const brand = Reflect.get(targetValue, BRAND);
+    const brand = (targetValue as Record<symbol, unknown>)[BRAND];
     return typeof brand === 'number' && (brand & flag) !== 0;
   }
   return false;
@@ -107,17 +106,3 @@ export function isComputed(targetValue: unknown): targetValue is ComputedAtom {
 export function isEffect(targetValue: unknown): targetValue is EffectObject {
   return isBranded(targetValue, BrandFlags.Effect);
 }
-
-/**
- * Determines whether a value is a standard Error object, including cross-realm instances.
- */
-export function isError(error: unknown): error is Error {
-  return (
-    error instanceof Error ||
-    (typeof error === 'object' &&
-      error !== null &&
-      Object.prototype.toString.call(error) === '[object Error]')
-  );
-}
-
-export { isPromise };

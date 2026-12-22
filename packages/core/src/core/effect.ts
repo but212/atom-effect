@@ -7,12 +7,11 @@
  * budgets and automated resource cleanup.
  */
 
-import { Result, type SlotBuffer } from '@but212/atom-effect-utils';
+import { isPromise } from '@but212/atom-effect-utils';
 import {
   BRAND,
   BrandFlags,
   DEBUG_CONFIG,
-  ERROR_CODES,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
@@ -20,12 +19,12 @@ import {
   UNINITIALIZED_EPOCH,
 } from '@/constants';
 import type {
-  Dependency,
   DependencyId,
   DependencyLink,
   EffectFunction,
   EffectObject,
   EffectOptions,
+  ReactiveRecord,
   Subscriber,
   TrackerNode,
 } from '@/types';
@@ -34,44 +33,38 @@ import {
   EffectError,
   generateId,
   invokeErrorHandler,
-  SchedulerError,
+  type SlotBuffer,
   wrapError,
 } from '@/utils';
-import { isPromise } from '@/utils/type-guards';
-import { runInFlushScope, scheduler } from './scheduler';
-import {
-  isDepsDirty,
-  isSessionStale,
-  runTracked,
-  trackDependency,
-  truncateDepsFrom,
-} from './tracker';
+import { isSessionStale } from './base';
+import { isSchedulerOverflowError, runInFlushScope, scheduler } from './scheduler';
+import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from './tracker';
 
-const RESULT_OK: Result<void, Error> = Result.ok(undefined);
+interface EffectRateLimit {
+  limit: number;
+  count: number;
+  windowStartMs: number;
+}
 
 interface EffectRecord extends EffectObject, Subscriber, TrackerNode {
   flags: number;
   readonly id: DependencyId;
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _hasComputedDeps: boolean;
   _trackEpoch: number;
   _trackCount: number;
   _sessionId: number;
-  _nextEpoch: number | undefined;
-  readonly [BRAND]: number;
+  _nextEpoch: number;
 
   _cleanupCallback: (() => void) | null;
-  _effectCallback: EffectFunction | null;
+  _effectCallback: EffectFunction;
   _onErrorCallback: ((error: unknown) => void) | null;
-  _sync: boolean;
 
   _maxExecutionsPerFlushLimit: number;
-  _maxExecutionsPerSecondLimit: number;
   _flushIterationCount: number;
   _lastFlushEpoch: number;
-  _windowExecutionCount: number;
-  _windowStartTimestampMs: number;
   _totalExecutionCount: number;
+
+  _rateLimit: EffectRateLimit | null;
 }
 
 function handleEffectError(
@@ -96,8 +89,8 @@ function execEffectCleanup(node: EffectRecord): void {
   }
 }
 
-function releaseEffectCallbacks(node: EffectRecord): void {
-  node._effectCallback = null;
+function releaseEffectCallback(node: EffectRecord): void {
+  (node as { _effectCallback: EffectFunction | null })._effectCallback = null;
   node._onErrorCallback = null;
 }
 
@@ -144,7 +137,7 @@ function handleEffectResult(
   }
 }
 
-function validateEffectBudget(node: EffectRecord): Result<void, Error> {
+function validateEffectBudget(node: EffectRecord): void {
   const epoch = scheduler.sessionEpoch;
   if (node._lastFlushEpoch !== epoch) {
     node._lastFlushEpoch = epoch;
@@ -156,68 +149,56 @@ function validateEffectBudget(node: EffectRecord): Result<void, Error> {
       `Infinite loop detected (per-effect): executed ${node._flushIterationCount} times in current flush.`
     );
     disposeEffect(node);
-    return Result.err(error);
+    throw error;
   }
 
-  const globalExecutionCountResult = scheduler.incrementFlushExecutionCount(node);
-  if (!globalExecutionCountResult.ok) {
-    return globalExecutionCountResult;
-  }
+  scheduler.incrementFlushExecutionCount(node);
 
-  node._totalExecutionCount++;
-
-  if (IS_DEV) {
-    const executionsPerSecondLimit = node._maxExecutionsPerSecondLimit;
-    if (Number.isFinite(executionsPerSecondLimit)) {
-      const currentTimestampMs = Date.now();
-      if (
-        currentTimestampMs - node._windowStartTimestampMs >=
-        DEBUG_CONFIG.EFFECT_FREQUENCY_WINDOW
-      ) {
-        node._windowStartTimestampMs = currentTimestampMs;
-        node._windowExecutionCount = 1;
-      } else if (++node._windowExecutionCount > executionsPerSecondLimit) {
+  const rateLimit = node._rateLimit;
+  if (rateLimit !== null) {
+    const currentTimestampMs = Date.now();
+    if (currentTimestampMs - rateLimit.windowStartMs >= DEBUG_CONFIG.EFFECT_FREQUENCY_WINDOW) {
+      rateLimit.windowStartMs = currentTimestampMs;
+      rateLimit.count = 1;
+    } else {
+      const nextCount = ++rateLimit.count;
+      if (nextCount > rateLimit.limit) {
         const error = new EffectError(ERROR_MESSAGES.EFFECT_FREQUENCY_LIMIT_EXCEEDED);
         disposeEffect(node);
-        return Result.err(error);
+        throw error;
       }
     }
   }
 
-  return RESULT_OK;
+  node._totalExecutionCount++;
 }
 
-function executeEffectResult(node: EffectRecord, force = false): Result<void, Error> {
+function runEffect(node: EffectRecord, force = false): void {
   const flags = node.flags;
-  const effectCallback = node._effectCallback;
-  if ((flags & (FLAGS.DISPOSED | FLAGS.EFFECT_EXECUTING)) !== 0 || !effectCallback) {
-    return RESULT_OK;
+  if ((flags & (FLAGS.DISPOSED | FLAGS.EFFECT_EXECUTING)) !== 0) {
+    return;
   }
 
   if (!(force || (node._depSlots?.size ?? 0) === 0 || isDepsDirty(node, true))) {
-    return RESULT_OK;
+    return;
   }
 
-  const budgetValidationResult = validateEffectBudget(node);
-  if (!budgetValidationResult.ok) return budgetValidationResult;
-  if ((node.flags & FLAGS.DISPOSED) !== 0) return RESULT_OK;
-  if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
+  validateEffectBudget(node);
+  if (IS_DEV) debug.trackUpdate(node.id);
 
   node.flags |= FLAGS.EFFECT_EXECUTING;
   execEffectCleanup(node);
   const sessionId = ++node._sessionId;
 
   try {
-    const executionResult = runTracked(node, effectCallback);
+    const executionResult = runTracked(node, node._effectCallback);
     handleEffectResult(node, executionResult, sessionId);
   } catch (executionError) {
     handleEffectError(node, executionError);
   } finally {
     node.flags &= ~FLAGS.EFFECT_EXECUTING;
-    if ((node.flags & FLAGS.DISPOSED) !== 0) releaseEffectCallbacks(node);
+    if ((node.flags & FLAGS.DISPOSED) !== 0) releaseEffectCallback(node);
   }
-
-  return RESULT_OK;
 }
 
 function disposeEffect(node: EffectRecord): void {
@@ -226,12 +207,15 @@ function disposeEffect(node: EffectRecord): void {
 
   execEffectCleanup(node);
   truncateDepsFrom(node, 0);
+  node._depSlots = null;
   if ((node.flags & FLAGS.EFFECT_EXECUTING) === 0) {
-    releaseEffectCallbacks(node);
+    releaseEffectCallback(node);
   }
 }
 
 const effectPrototype = {
+  [BRAND]: BrandFlags.Effect,
+
   get isDisposed(): boolean {
     return ((this as unknown as EffectRecord).flags & FLAGS.DISPOSED) !== 0;
   },
@@ -246,14 +230,14 @@ const effectPrototype = {
     if ((this.flags & FLAGS.DISPOSED) !== 0) {
       throw new EffectError(ERROR_MESSAGES.EFFECT_DISPOSED);
     }
-    runInFlushScope(() => Result.unwrap(executeEffectResult(this, true)));
+    runInFlushScope(() => runEffect(this, true));
   },
 
   dispose(this: EffectRecord): void {
     disposeEffect(this);
   },
 
-  addDependency(this: EffectRecord, dependency: Dependency): void {
+  addDependency(this: EffectRecord, dependency: ReactiveRecord): void {
     if ((this.flags & FLAGS.EFFECT_EXECUTING) === 0 || (this.flags & FLAGS.DISPOSED) !== 0) {
       return;
     }
@@ -261,29 +245,19 @@ const effectPrototype = {
   },
 
   execute(this: EffectRecord): void {
-    const executionResult = executeEffectResult(this, false);
-    if (
-      !executionResult.ok &&
-      !(
-        executionResult.error instanceof SchedulerError &&
-        executionResult.error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT
-      )
-    ) {
-      throw executionResult.error;
+    try {
+      runEffect(this, false);
+    } catch (error) {
+      if (!isSchedulerOverflowError(error)) throw error;
     }
   },
 
   onNotify(this: EffectRecord): void {
-    if (this._sync) {
-      const executionResult = runInFlushScope(() => executeEffectResult(this, false));
-      if (
-        !executionResult.ok &&
-        !(
-          executionResult.error instanceof SchedulerError &&
-          executionResult.error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT
-        )
-      ) {
-        console.error(executionResult.error);
+    if ((this.flags & FLAGS.EFFECT_SYNC) !== 0 && !scheduler.isBatching) {
+      try {
+        runInFlushScope(() => runEffect(this, false));
+      } catch (error) {
+        if (!isSchedulerOverflowError(error)) console.error(error);
       }
     } else {
       scheduler.schedule(this);
@@ -293,32 +267,33 @@ const effectPrototype = {
 
 function createEffectRecord(effectCallback: EffectFunction, options?: EffectOptions): EffectRecord {
   const node = Object.create(effectPrototype) as EffectRecord;
-  node.flags = 0;
+  node.flags = options?.sync ? FLAGS.EFFECT_SYNC : 0;
   (node as { id: DependencyId }).id = generateId();
   node._depSlots = null;
-  node._hasComputedDeps = false;
   node._trackEpoch = 0;
   node._trackCount = 0;
   node._sessionId = 0;
-  node._nextEpoch = undefined;
-  (node as { [BRAND]: number })[BRAND] = BrandFlags.Effect;
+  node._nextEpoch = UNINITIALIZED_EPOCH;
 
   node._cleanupCallback = null;
   node._effectCallback = effectCallback;
   node._onErrorCallback = options?.onError ?? null;
-  node._sync = options?.sync ?? false;
 
   node._maxExecutionsPerFlushLimit =
     options?.maxExecutionsPerFlush ?? SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_EFFECT;
-  node._maxExecutionsPerSecondLimit =
-    options?.maxExecutionsPerSecond ?? SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_SECOND;
   node._flushIterationCount = 0;
   node._lastFlushEpoch = UNINITIALIZED_EPOCH;
-  node._windowExecutionCount = 0;
-  node._windowStartTimestampMs = 0;
   node._totalExecutionCount = 0;
 
-  if (IS_DEV) debug.attachDebugInfo(node, 'effect', node.id, options?.name);
+  const perSecondLimit = IS_DEV
+    ? (options?.maxExecutionsPerSecond ?? SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_SECOND)
+    : Infinity;
+  node._rateLimit = Number.isFinite(perSecondLimit)
+    ? { limit: perSecondLimit, count: 0, windowStartMs: -Infinity }
+    : null;
+  if (IS_DEV) {
+    debug.attachDebugInfo(node, 'effect', node.id, options?.name);
+  }
   return node;
 }
 
@@ -330,6 +305,6 @@ export function effect(effectCallback: EffectFunction, options?: EffectOptions):
     throw new EffectError(ERROR_MESSAGES.EFFECT_MUST_BE_FUNCTION);
   }
   const effectInstance = createEffectRecord(effectCallback, options);
-  runInFlushScope(() => Result.unwrap(executeEffectResult(effectInstance, false)));
+  runInFlushScope(() => runEffect(effectInstance, false));
   return effectInstance;
 }

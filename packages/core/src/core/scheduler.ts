@@ -12,7 +12,6 @@
  * V8 de-optimization in high-frequency hot paths.
  */
 
-import { Result } from '@but212/atom-effect-utils';
 import {
   ERROR_CODES,
   ERROR_MESSAGES,
@@ -20,13 +19,40 @@ import {
   LOG_PREFIX,
   SCHEDULER_CONFIG,
   SCHEDULER_STATE,
+  UNINITIALIZED_EPOCH,
 } from '@/constants';
 import type { JobBuffer, SchedulerJob } from '@/types';
 import { nextSmi, SchedulerError } from '@/utils';
 
 import { trackingContext } from './base';
 
-const RESULT_OK: Result<void, Error> = Result.ok(undefined);
+const NO_RESTORE_ERROR = Symbol('no-restore-error');
+
+interface RollbackFrame {
+  atoms: Map<object, () => void>;
+  derived: Map<object, () => void>;
+  preVersions: Map<object, number>;
+  syncs: Map<object, (preVersions: ReadonlyMap<object, number>) => void>;
+}
+
+function createRollbackFrame(): RollbackFrame {
+  return { atoms: new Map(), derived: new Map(), preVersions: new Map(), syncs: new Map() };
+}
+
+function mergeBucketInto(
+  source: Map<object, () => void>,
+  targetBucket: Map<object, () => void>,
+  parent: RollbackFrame,
+  sourcePreVersions: Map<object, number>
+): void {
+  for (const [target, restore] of source) {
+    if (!parent.atoms.has(target) && !parent.derived.has(target)) {
+      targetBucket.set(target, restore);
+      const preVersion = sourcePreVersions.get(target);
+      if (preVersion !== undefined) parent.preVersions.set(target, preVersion);
+    }
+  }
+}
 
 /**
  * Role: Central orchestrator for the reactive task lifecycle.
@@ -49,11 +75,15 @@ class ReactiveScheduler {
 
   #onOverflowCallback: ((droppedCount: number, droppedJobs: SchedulerJob[]) => void) | null = null;
   #overflowRetryUsed = false;
+  #inSyncOverflow = false;
   /** Jobs discarded by the aggregate overflow of the current flush session; null until one occurs. */
   #aggregateOverflow: Set<SchedulerJob> | null = null;
   #processingJobs: (SchedulerJob | undefined)[] | null = null;
   #processingIndex = -1;
-  #abortCurrentQueue = false;
+  #isDraining = false;
+  #rollbackFrames: Array<RollbackFrame | null> = [];
+  #postRollbackCallbacks: Array<() => void> = [];
+  #jobBufferCheckpoints: number[] = [];
 
   // Standard Getters/Setters for SchedulerState compliance
   get epoch() {
@@ -105,19 +135,25 @@ class ReactiveScheduler {
     let flushIterationCount = 0;
     const maxFlushIterationsLimit = this.#maxFlushIterations;
 
-    while (this.#activeJobBuffer.size > 0) {
-      if (++flushIterationCount > maxFlushIterationsLimit) {
-        this.#handleFlushOverflow();
-        return;
+    this.#isDraining = true;
+    try {
+      while (this.#activeJobBuffer.size > 0) {
+        if (++flushIterationCount > maxFlushIterationsLimit) {
+          this.#isDraining = false;
+          this.#handleFlushOverflow();
+          return;
+        }
+
+        this.#processQueue();
+        if (this.#aggregateOverflow !== null) return;
       }
 
-      this.#processQueue();
-      if (this.#abortCurrentQueue) return;
+      // Logic: Recovery Rearm
+      // A clean drain re-enables the one-shot overflow recovery for future cycles.
+      this.#overflowRetryUsed = false;
+    } finally {
+      this.#isDraining = false;
     }
-
-    // Logic: Recovery Rearm
-    // A clean drain re-enables the one-shot overflow recovery for future cycles.
-    this.#overflowRetryUsed = false;
   }
 
   /**
@@ -154,7 +190,7 @@ class ReactiveScheduler {
         this.#logExecutionError(unknownError);
       }
 
-      if (this.#abortCurrentQueue) break;
+      if (this.#aggregateOverflow !== null) break;
     }
 
     this.#processingJobs = null;
@@ -178,7 +214,13 @@ class ReactiveScheduler {
    * are picked up by the re-arm in the microtask's finally block.
    */
   #armFlush(): void {
-    if ((this.#state & SCHEDULER_STATE.PROCESSING) !== 0 || this.#batchDepth > 0) return;
+    if (
+      (this.#state & SCHEDULER_STATE.PROCESSING) !== 0 ||
+      this.#batchDepth > 0 ||
+      this.#isDraining
+    ) {
+      return;
+    }
     this.#state |= SCHEDULER_STATE.PROCESSING;
     queueMicrotask(() => {
       try {
@@ -204,13 +246,13 @@ class ReactiveScheduler {
    */
   #dropJobs(jobs: Iterable<SchedulerJob>): void {
     for (const job of jobs) {
-      job._nextEpoch = undefined;
+      job._nextEpoch = UNINITIALIZED_EPOCH;
       if (typeof job !== 'function') job._onDrop?.();
     }
   }
 
   #requeue(job: SchedulerJob): void {
-    job._nextEpoch = undefined;
+    job._nextEpoch = UNINITIALIZED_EPOCH;
     this.schedule(job);
   }
 
@@ -273,11 +315,7 @@ class ReactiveScheduler {
     if (handled !== null) {
       if (handled.has(job)) return;
       handled.add(job);
-      if (this.#overflowRetryUsed) {
-        this.#dropJobs([job]);
-      } else {
-        this.#requeue(job);
-      }
+      this.#dropJobs([job]);
       return;
     }
 
@@ -290,8 +328,8 @@ class ReactiveScheduler {
         const pendingJob = processingJobs[i];
         if (pendingJob !== undefined) droppedJobs.add(pendingJob);
       }
-      this.#abortCurrentQueue = true;
     }
+    this.#isDraining = false;
 
     const activeJobs = this.#activeJobBuffer.items;
     for (let i = 0; i < this.#activeJobBuffer.size; i++) {
@@ -318,26 +356,26 @@ class ReactiveScheduler {
     this.#sessionEpoch = nextSmi(this.#sessionEpoch);
     this.#sessionExecutionCount = 0;
     this.#aggregateOverflow = null;
-    this.#abortCurrentQueue = false;
     return true;
   }
 
   /** @internal - Ends the current flush session. */
   endFlush(): void {
     this.#isSessionActive = false;
+    this.#aggregateOverflow = null;
   }
 
   /** @internal - Tracks the number of jobs executed in the current cycle. */
-  incrementFlushExecutionCount(job?: SchedulerJob): Result<void, Error> {
-    if (!this.#isSessionActive) return RESULT_OK;
+  incrementFlushExecutionCount(job?: SchedulerJob): void {
+    if (!this.#isSessionActive) return;
     const count = ++this.#sessionExecutionCount;
-    if (count <= SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH) return RESULT_OK;
+    if (count <= SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_FLUSH) return;
 
     const error = new SchedulerError(`${LOG_PREFIX} Infinite loop detected: limit exceeded.`, {
       code: ERROR_CODES.AGGREGATE_EXECUTION_LIMIT,
     });
     if (job) this.#handleAggregateExecutionOverflow(job);
-    return Result.err(error);
+    throw error;
   }
 
   flushQueues(): void {
@@ -355,13 +393,12 @@ class ReactiveScheduler {
    * microtask flush if the system is currently idle.
    */
   schedule(schedulerJob: SchedulerJob): void {
-    if (IS_DEV) {
-      if (
-        typeof schedulerJob !== 'function' &&
-        (!schedulerJob || typeof schedulerJob.execute !== 'function')
-      ) {
-        throw new SchedulerError(ERROR_MESSAGES.SCHEDULER_CALLBACK_MUST_BE_FUNCTION);
-      }
+    if (
+      IS_DEV &&
+      typeof schedulerJob !== 'function' &&
+      (!schedulerJob || typeof schedulerJob.execute !== 'function')
+    ) {
+      throw new SchedulerError(ERROR_MESSAGES.SCHEDULER_CALLBACK_MUST_BE_FUNCTION);
     }
 
     if (schedulerJob._nextEpoch === this.#epoch) return;
@@ -384,19 +421,172 @@ class ReactiveScheduler {
     }
   }
 
-  startBatch(): void {
-    this.#batchDepth++;
+  /** @internal - Reports overflow from synchronous atom flush loops through the shared overflow hook. */
+  reportSyncOverflow(job: SchedulerJob, error: SchedulerError): void {
+    console.error(error);
+    if (this.#onOverflowCallback && !this.#inSyncOverflow) {
+      this.#inSyncOverflow = true;
+      try {
+        this.#onOverflowCallback(1, [job]);
+      } catch {
+        /* Suppress */
+      } finally {
+        this.#inSyncOverflow = false;
+      }
+    }
   }
 
-  endBatch(): void {
+  /** @internal - Returns true if a rollback action is already recorded for the current batch frame. */
+  hasRollback(target: object): boolean {
+    const idx = this.#rollbackFrames.length - 1;
+    if (idx < 0) return false;
+    const frame = this.#rollbackFrames[idx];
+    return (
+      frame !== null &&
+      frame !== undefined &&
+      (frame.atoms.has(target) || frame.derived.has(target))
+    );
+  }
+
+  /** @internal - Records a rollback action for the current batch frame if not already recorded. */
+  recordRollback(
+    target: object,
+    restore: () => void,
+    isDerived = false,
+    preVersion?: number,
+    onPostRestore?: (preVersions: ReadonlyMap<object, number>) => void
+  ): void {
+    const idx = this.#rollbackFrames.length - 1;
+    if (idx < 0) return;
+
+    let frame = this.#rollbackFrames[idx];
+    if (!frame) {
+      frame = createRollbackFrame();
+      this.#rollbackFrames[idx] = frame;
+    }
+
+    if (frame.atoms.has(target) || frame.derived.has(target)) return;
+
+    const bucket = isDerived ? frame.derived : frame.atoms;
+    bucket.set(target, restore);
+    if (preVersion !== undefined) {
+      frame.preVersions.set(target, preVersion);
+    }
+    if (onPostRestore) {
+      frame.syncs.set(target, onPostRestore);
+    }
+  }
+
+  /** @internal - Schedules a notification callback to run after batch rollback completes and job checkpoints truncate. */
+  schedulePostRollback(callback: () => void): void {
+    this.#postRollbackCallbacks.push(callback);
+  }
+
+  startBatch(): void {
+    this.#batchDepth++;
+    this.#rollbackFrames.push(null);
+    this.#jobBufferCheckpoints.push(this.#activeJobBuffer.size);
+  }
+
+  endBatch(shouldRollback = false): void {
     if (this.#batchDepth === 0) {
       if (IS_DEV) console.warn(ERROR_MESSAGES.SCHEDULER_END_BATCH_WITHOUT_START);
       return;
     }
 
-    if (--this.#batchDepth === 0 && (this.#state & SCHEDULER_STATE.FLUSHING_SYNC) === 0) {
-      this.flushSync();
+    const frame = this.#rollbackFrames.pop();
+    const jobCheckpoint = this.#jobBufferCheckpoints.pop();
+    let restoreError: unknown = NO_RESTORE_ERROR;
+
+    const runRestores = (bucket: Map<object, () => void>): void => {
+      const restores = Array.from(bucket.values());
+      for (let i = restores.length - 1; i >= 0; i--) {
+        try {
+          restores[i]?.();
+        } catch (err) {
+          if (restoreError === NO_RESTORE_ERROR) {
+            restoreError = err;
+          }
+        }
+      }
+    };
+
+    try {
+      if (frame) {
+        if (shouldRollback) {
+          // Restore value-bearing atoms before derived/computed dependency rebuilds.
+          runRestores(frame.atoms);
+          runRestores(frame.derived);
+          if (frame.syncs.size > 0 && frame.preVersions.size > 0) {
+            for (const sync of frame.syncs.values()) {
+              try {
+                sync(frame.preVersions);
+              } catch (err) {
+                if (restoreError === NO_RESTORE_ERROR) {
+                  restoreError = err;
+                }
+              }
+            }
+          }
+        } else if (this.#rollbackFrames.length > 0) {
+          const parentIdx = this.#rollbackFrames.length - 1;
+          let parent = this.#rollbackFrames[parentIdx];
+          if (!parent) {
+            parent = createRollbackFrame();
+            this.#rollbackFrames[parentIdx] = parent;
+          }
+          mergeBucketInto(frame.atoms, parent.atoms, parent, frame.preVersions);
+          mergeBucketInto(frame.derived, parent.derived, parent, frame.preVersions);
+          for (const [target, sync] of frame.syncs) {
+            if (!parent.syncs.has(target)) {
+              parent.syncs.set(target, sync);
+            }
+          }
+        }
+      }
+    } finally {
+      if (
+        shouldRollback &&
+        jobCheckpoint !== undefined &&
+        jobCheckpoint < this.#activeJobBuffer.size
+      ) {
+        const items = this.#activeJobBuffer.items;
+        const dropped: SchedulerJob[] = [];
+        for (let i = jobCheckpoint; i < this.#activeJobBuffer.size; i++) {
+          const job = items[i];
+          if (job !== undefined) {
+            items[i] = undefined;
+            dropped.push(job);
+          }
+        }
+        this.#activeJobBuffer.size = jobCheckpoint;
+        this.#dropJobs(dropped);
+      }
+
+      if (--this.#batchDepth === 0) {
+        if (this.#postRollbackCallbacks.length > 0) {
+          const callbacks = this.#postRollbackCallbacks;
+          this.#postRollbackCallbacks = [];
+          for (let i = 0; i < callbacks.length; i++) {
+            try {
+              callbacks[i]?.();
+            } catch (err) {
+              if (restoreError === NO_RESTORE_ERROR) {
+                restoreError = err;
+              }
+            }
+          }
+        }
+
+        if (shouldRollback) {
+          if (this.#activeJobBuffer.size > 0) this.#armFlush();
+        } else if ((this.#state & SCHEDULER_STATE.FLUSHING_SYNC) === 0) {
+          this.flushSync();
+        }
+      }
     }
+
+    if (restoreError !== NO_RESTORE_ERROR) throw restoreError;
   }
 }
 
@@ -436,10 +626,22 @@ export function batch<T>(callback: () => T): T {
   }
 
   scheduler.startBatch();
+  let failed = false;
   try {
     return callback();
+  } catch (error) {
+    failed = true;
+    throw error;
   } finally {
-    scheduler.endBatch();
+    if (failed) {
+      try {
+        scheduler.endBatch(true);
+      } catch (restoreError) {
+        console.error(`${LOG_PREFIX} Rollback failed:`, restoreError);
+      }
+    } else {
+      scheduler.endBatch(false);
+    }
   }
 }
 
@@ -453,6 +655,14 @@ export function runInFlushScope<T>(callback: () => T): T {
   } finally {
     if (started) scheduler.endFlush();
   }
+}
+
+/**
+ * Returns true if the error represents a scheduler aggregate execution budget overflow.
+ * @internal
+ */
+export function isSchedulerOverflowError(error: unknown): boolean {
+  return error instanceof SchedulerError && error.code === ERROR_CODES.AGGREGATE_EXECUTION_LIMIT;
 }
 
 let sharedNextTickPromise: Promise<void> | null = null;
@@ -471,13 +681,22 @@ let sharedNextTickPromise: Promise<void> | null = null;
 export function aeNextTick(nextTickCallback?: () => void): Promise<void> {
   if (nextTickCallback) {
     return new Promise<void>((resolve, reject) => {
-      scheduler.schedule(() => {
-        try {
-          nextTickCallback();
-          resolve();
-        } catch (error) {
-          reject(error);
-        }
+      scheduler.schedule({
+        execute() {
+          try {
+            nextTickCallback();
+            resolve();
+          } catch (error) {
+            reject(error);
+          }
+        },
+        _onDrop() {
+          reject(
+            new SchedulerError(
+              'Scheduled nextTick callback was dropped (overflow or batch rollback).'
+            )
+          );
+        },
       });
     });
   }
@@ -485,9 +704,13 @@ export function aeNextTick(nextTickCallback?: () => void): Promise<void> {
   if (sharedNextTickPromise) return sharedNextTickPromise;
 
   sharedNextTickPromise = new Promise<void>((resolve) => {
-    scheduler.schedule(() => {
+    const settle = () => {
       sharedNextTickPromise = null;
       resolve();
+    };
+    scheduler.schedule({
+      execute: settle,
+      _onDrop: settle,
     });
   });
 

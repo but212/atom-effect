@@ -3,26 +3,6 @@ import { AsyncState } from '@/index';
 
 const DEV_INDICATORS = ['__DEV__'] as const;
 
-type GlobalValues = Record<string, unknown>;
-
-function isolateDevIndicators(): () => void {
-  const target = globalThis as GlobalValues;
-  const snapshots = DEV_INDICATORS.map((key) => ({
-    key,
-    hadValue: Object.hasOwn(target, key),
-    value: target[key],
-  }));
-
-  for (const key of DEV_INDICATORS) Reflect.deleteProperty(target, key);
-
-  return () => {
-    for (const snapshot of snapshots) {
-      if (snapshot.hadValue) target[snapshot.key] = snapshot.value;
-      else Reflect.deleteProperty(target, snapshot.key);
-    }
-  };
-}
-
 describe('Constants Integrity', () => {
   describe('AsyncState', () => {
     it('should expose exactly the four lifecycle states with distinct values', () => {
@@ -37,16 +17,28 @@ describe('Constants Integrity', () => {
 
   describe('IS_DEV', () => {
     it.each([
-      ['__DEV__ is defined', '__DEV__', true, true],
-      ['all dev indicators are missing', null, undefined, false],
+      ['__DEV__ is defined', 'production', '__DEV__', true, true],
+      ['all dev indicators are missing', 'production', null, undefined, false],
+      ['NODE_ENV is unset and no dev flags exist', undefined, null, undefined, false],
     ] as const)(
       'should evaluate IS_DEV when %s',
-      async (_desc, globalKey, globalValue, expectedIsDev) => {
+      async (_desc, nodeEnv, globalKey, globalValue, expectedIsDev) => {
         const originalDevFlag = import.meta.env?.DEV;
-        const restoreDevIndicators = isolateDevIndicators();
+        const originalNodeEnv = process.env.NODE_ENV;
+        const target = globalThis as Record<string, unknown>;
+        const snapshots = DEV_INDICATORS.map((key) => ({
+          key,
+          hadValue: Object.hasOwn(target, key),
+          value: target[key],
+        }));
+        for (const key of DEV_INDICATORS) Reflect.deleteProperty(target, key);
         try {
           vi.resetModules();
-          vi.stubEnv('NODE_ENV', 'production');
+          if (nodeEnv === undefined) {
+            delete process.env.NODE_ENV;
+          } else {
+            vi.stubEnv('NODE_ENV', nodeEnv);
+          }
           if (import.meta.env) {
             // @ts-expect-error - modifying readonly property for testing
             import.meta.env.DEV = false;
@@ -60,11 +52,16 @@ describe('Constants Integrity', () => {
         } finally {
           vi.unstubAllEnvs();
           vi.unstubAllGlobals();
+          if (originalNodeEnv === undefined) delete process.env.NODE_ENV;
+          else process.env.NODE_ENV = originalNodeEnv;
           if (import.meta.env) {
             // @ts-expect-error - restoring readonly property
             import.meta.env.DEV = originalDevFlag;
           }
-          restoreDevIndicators();
+          for (const snapshot of snapshots) {
+            if (snapshot.hadValue) target[snapshot.key] = snapshot.value;
+            else Reflect.deleteProperty(target, snapshot.key);
+          }
         }
       }
     );

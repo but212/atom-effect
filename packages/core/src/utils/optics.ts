@@ -1,12 +1,14 @@
 /**
- * @module LensPath
+ * @module Optics
  *
  * Responsibility:
- * Type-level path computation and immutable deep read/write helpers shared by lenses.
+ * Pure type-level path algebra (`Paths`, `PathValue`) and immutable deep
+ * read/write helpers (`getPathValue`, `setDeepValue`) with prototype pollution
+ * protection and `LENS_CLONE` protocol support.
  *
- * Security: Prototype Pollution Guard
- * Prevents unauthorized modifications to object prototypes during deep updates
- * by blacklisting sensitive keys like `__proto__`.
+ * Design Intent:
+ * Isolates pure value/path optics from reactive node state and scheduling so
+ * path operations carry zero reactive engine coupling.
  */
 
 import type { Equal } from '@but212/atom-effect-utils';
@@ -44,7 +46,6 @@ type ArrayElement<T> = T extends readonly (infer U)[] ? U : never;
 type TerminalTypes =
   | Date
   | RegExp
-  | Map<unknown, unknown>
   | Set<unknown>
   | Promise<unknown>
   | ((...args: never[]) => unknown);
@@ -54,32 +55,34 @@ type TerminalTypes =
  * Computes a union of all valid dot-separated paths for type T.
  *
  * Constraint: Depth Limit
- * Recursion is capped at depth 8 to prevent infinite
+ * Recursion is capped at depth 16 to prevent infinite
  * type instantiation for circular or deeply nested structures.
  */
 export type Paths<T, D extends unknown[] = []> =
   // biome-ignore lint/suspicious/noExplicitAny: 'any' check is required to prevent infinite recursion in paths
   Equal<T, any> extends true
     ? string
-    : D['length'] extends 8
+    : D['length'] extends 16
       ? never
       : T extends TerminalTypes
         ? never
-        : T extends readonly unknown[]
-          ? NonNullable<ArrayElement<T>> extends object
-            ? `${number}` | `${number}.${Paths<NonNullable<ArrayElement<T>>, [...D, 1]>}`
-            : `${number}`
-          : T extends object
-            ? HasBroadStringKey<T> extends true
-              ? string
-              : {
-                  [K in keyof T & (string | number)]: T[K] extends (...args: never[]) => unknown
-                    ? never
-                    : NonNullable<T[K]> extends object
-                      ? `${K}` | `${K}.${Paths<NonNullable<T[K]>, [...D, 1]>}`
-                      : `${K}`;
-                }[keyof T & (string | number)]
-            : never;
+        : T extends Map<string, unknown>
+          ? string
+          : T extends readonly unknown[]
+            ? NonNullable<ArrayElement<T>> extends object
+              ? `${number}` | `${number}.${Paths<NonNullable<ArrayElement<T>>, [...D, 1]>}`
+              : `${number}`
+            : T extends object
+              ? HasBroadStringKey<T> extends true
+                ? string
+                : {
+                    [K in keyof T & (string | number)]: T[K] extends (...args: never[]) => unknown
+                      ? never
+                      : NonNullable<T[K]> extends object
+                        ? `${K}` | `${K}.${Paths<NonNullable<T[K]>, [...D, 1]>}`
+                        : `${K}`;
+                  }[keyof T & (string | number)]
+              : never;
 
 /**
  * Logic: Path Resolution
@@ -92,27 +95,37 @@ export type PathValue<T, P extends string> =
     ? // biome-ignore lint/suspicious/noExplicitAny: 'any' check is required for correct path resolution
       any
     : P extends `${infer K}.${infer Rest}`
-      ? NonNullable<T> extends readonly unknown[]
-        ? K extends `${number}`
-          ? PathValue<NonNullable<ArrayElement<NonNullable<T>>>, Rest>
-          : never
-        : HasBroadStringKey<NonNullable<T>> extends true
-          ? PathValue<NonNullable<StringIndexValue<NonNullable<T>>>, Rest>
-          : StringKeyToNumber<K> extends keyof NonNullable<T>
-            ? PathValue<
-                NonNullable<NonNullable<T>[StringKeyToNumber<K> & keyof NonNullable<T>]>,
-                Rest
-              >
+      ? NonNullable<T> extends Map<string, infer V>
+        ? PathValue<NonNullable<V>, Rest>
+        : NonNullable<T> extends readonly unknown[]
+          ? K extends `${number}`
+            ? PathValue<NonNullable<ArrayElement<NonNullable<T>>>, Rest>
             : never
-      : NonNullable<T> extends readonly unknown[]
-        ? P extends `${number}`
-          ? NonNullable<ArrayElement<NonNullable<T>>>
-          : never
-        : HasBroadStringKey<NonNullable<T>> extends true
-          ? NonNullable<StringIndexValue<NonNullable<T>>>
-          : StringKeyToNumber<P> extends keyof NonNullable<T>
-            ? NonNullable<T>[StringKeyToNumber<P> & keyof NonNullable<T>]
-            : never;
+          : HasBroadStringKey<NonNullable<T>> extends true
+            ? PathValue<NonNullable<StringIndexValue<NonNullable<T>>>, Rest>
+            : StringKeyToNumber<K> extends keyof NonNullable<T>
+              ? PathValue<
+                  NonNullable<NonNullable<T>[StringKeyToNumber<K> & keyof NonNullable<T>]>,
+                  Rest
+                >
+              : never
+      : NonNullable<T> extends Map<string, infer V>
+        ? NonNullable<V>
+        : NonNullable<T> extends readonly unknown[]
+          ? P extends `${number}`
+            ? NonNullable<ArrayElement<NonNullable<T>>>
+            : never
+          : HasBroadStringKey<NonNullable<T>> extends true
+            ? NonNullable<StringIndexValue<NonNullable<T>>>
+            : StringKeyToNumber<P> extends keyof NonNullable<T>
+              ? NonNullable<T>[StringKeyToNumber<P> & keyof NonNullable<T>]
+              : never;
+
+/**
+ * Security: Prototype Pollution Guard
+ * Blacklists keys that could be exploited to modify object prototypes.
+ */
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**
  * Returns true if any segment in `parts` is a forbidden prototype-pollution key.
@@ -125,12 +138,6 @@ export function hasForbiddenPathKey(parts: readonly string[]): boolean {
   }
   return false;
 }
-
-/**
- * Security: Prototype Pollution Guard
- * Blacklists keys that could be exploited to modify object prototypes.
- */
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 
 /**
  * Optimization: Structural Sharing
@@ -187,7 +194,8 @@ function cloneAndSet(container: CloneContainer, key: string, value: unknown): ob
 export function setDeepValueTrusted(
   targetObject: unknown,
   keys: readonly string[],
-  value: unknown
+  value: unknown,
+  guardNonMap = false
   // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic value
 ): any {
   const len = keys.length;
@@ -201,8 +209,14 @@ export function setDeepValueTrusted(
     if (curr == null || typeof curr !== 'object') return targetObject;
     const k = keys[i];
     if (k === undefined) return targetObject;
-    containers[i] = curr;
-    curr = curr instanceof Map ? curr.get(k) : (curr as Record<string, unknown>)[k];
+    if (curr instanceof Map) {
+      containers[i] = curr;
+      curr = curr.get(k);
+    } else {
+      if (guardNonMap && FORBIDDEN_KEYS.has(k)) return targetObject;
+      containers[i] = curr;
+      curr = (curr as Record<string, unknown>)[k];
+    }
   }
 
   if (Object.is(curr, value)) return targetObject;
@@ -227,26 +241,32 @@ export function setDeepValue(
   // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic value
 ): any {
   const slice = index === 0 ? keys : keys.slice(index);
-  if (hasForbiddenPathKey(slice)) return targetObject;
-  return setDeepValueTrusted(targetObject, slice, value);
+  return setDeepValueTrusted(targetObject, slice, value, true);
 }
 
 /**
  * Logic: Deep Read (fast path for pre-validated keys)
  * @internal
  */
-// biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic path value
-export function getPathValueTrusted(sourceObject: unknown, parts: readonly string[]): any {
+export function getPathValueTrusted(
+  sourceObject: unknown,
+  parts: readonly string[],
+  guardNonMap = false
+  // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic path value
+): any {
   let resolvedValue = sourceObject;
   for (let i = 0; i < parts.length; i++) {
     if (resolvedValue == null) return undefined;
     const part = parts[i] as string;
-    resolvedValue =
-      resolvedValue instanceof Map
-        ? resolvedValue.get(part)
-        : typeof resolvedValue === 'object' || typeof resolvedValue === 'function'
+    if (resolvedValue instanceof Map) {
+      resolvedValue = resolvedValue.get(part);
+    } else {
+      if (guardNonMap && FORBIDDEN_KEYS.has(part)) return undefined;
+      resolvedValue =
+        typeof resolvedValue === 'object' || typeof resolvedValue === 'function'
           ? (resolvedValue as Record<string, unknown>)[part]
           : Object(resolvedValue)[part as keyof object];
+    }
   }
   return resolvedValue;
 }
@@ -257,6 +277,5 @@ export function getPathValueTrusted(sourceObject: unknown, parts: readonly strin
  */
 // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic path value
 export function getPathValue(sourceObject: unknown, parts: string[]): any {
-  if (hasForbiddenPathKey(parts)) return undefined;
-  return getPathValueTrusted(sourceObject, parts);
+  return getPathValueTrusted(sourceObject, parts, true);
 }

@@ -6,9 +6,9 @@
  * Consolidates all base, reactive, API, internal, error, debug, and scheduler types.
  */
 
-import type { Merge, SlotBuffer } from '@but212/atom-effect-utils';
+import type { Merge } from '@but212/atom-effect-utils';
 import type { AsyncState, BRAND } from '@/constants';
-import type { AtomError } from '@/utils/errors';
+import type { SlotBuffer } from '@/utils/slot-buffer';
 
 /**
  * A process-local numeric identifier for reactive nodes.
@@ -39,67 +39,9 @@ export interface Disposable {
 export type AsyncStateType = (typeof AsyncState)[keyof typeof AsyncState];
 
 /**
- * Provides a structured JSON representation of an `AtomError` for cross-context
- * transport or persistence.
- */
-export interface AtomErrorJSON {
-  /** The specific name of the error class. */
-  name: string;
-  /** The human-readable error message. */
-  message: string;
-  /** Machine-readable error identifier for programmatic filtering. */
-  code?: string | undefined;
-  /**
-   * When true, the reactive engine interprets the error as transient and may
-   * attempt to re-execute the failed node during the next flush.
-   */
-  recoverable: boolean;
-  /** Trace information. */
-  stack?: string | undefined;
-  /** The underlying cause resolved into a serializable plain object. */
-  cause?: unknown | undefined;
-}
-
-/**
- * Configuration for Error Instantiation
- */
-export interface AtomErrorOptions {
-  /** The underlying cause of the error. */
-  cause?: unknown;
-  /**
-   * If true, signals to the scheduler that the error is not terminal.
-   */
-  recoverable?: boolean | undefined;
-  /** Unique category identifier for programmatic handling. */
-  code?: string | undefined;
-}
-
-/**
- * Constructor signature for system-branded error classes.
- * @internal
- */
-export type AtomErrorConstructor = new (message: string, options?: AtomErrorOptions) => AtomError;
-
-/**
- * Represents any source of state that can be observed by subscribers.
+ * Public reactive dependency contract observed by subscribers.
  */
 export interface Dependency<T = unknown> {
-  /** @internal */
-  readonly [BRAND]?: number;
-  /** @internal */
-  readonly id: DependencyId;
-  /** @internal */
-  version: number;
-  /** @internal */
-  flags: number;
-  /** @internal */
-  _lastSeenEpoch: number;
-  /** @internal */
-  _error?: Error | null;
-  /** @internal */
-  readonly isComputed: boolean;
-  /** @internal */
-  readonly hasError: boolean;
   /**
    * Establishes a link between this dependency and a subscriber.
    * Returns a cleanup handle to sever the connection.
@@ -112,13 +54,25 @@ export interface Dependency<T = unknown> {
 }
 
 /**
+ * Internal reactive node record contract shared by engine modules.
+ * @internal
+ */
+export interface ReactiveRecord<T = unknown> extends Dependency<T> {
+  readonly [BRAND]?: number;
+  readonly id: DependencyId;
+  version: number;
+  flags: number;
+  _lastSeenEpoch: number;
+  _error?: Error | null;
+  readonly isComputed: boolean;
+}
+
+/**
  * A read-only reactive container.
  */
 export interface ReadonlyAtom<T = unknown> extends Dependency<T>, Disposable {
   /** True if the node has been permanently disposed. */
   readonly isDisposed: boolean;
-  /** True if the most recent computation was rejected (async or sync). Always false for non-computed atoms. */
-  readonly isRejected: boolean;
   /** Returns the count of active listeners for diagnostic purposes. */
   subscriberCount(): number;
 }
@@ -137,20 +91,8 @@ export interface WritableAtom<T = unknown> extends ReadonlyAtom<T> {
 export interface ComputedAtom<T = unknown> extends ReadonlyAtom<T> {
   /** The current status in the asynchronous lifecycle. */
   readonly state: AsyncStateType;
-  /** Indicates if the most recent computation resulted in an error. */
-  readonly hasError: boolean;
-  /** The specific Error object if `hasError` is true. */
+  /** The specific Error object if the most recent computation failed, otherwise `null`. */
   readonly lastError: Error | null;
-
-  /** True while an asynchronous formula is executing. */
-  readonly isPending: boolean;
-  /** True if the node has resolved to a valid value at least once. */
-  readonly isResolved: boolean;
-  /** True if the current value is safe to read (resolved and error-free). */
-  readonly isValid: boolean;
-
-  /** The complete list of errors caught during the last evaluation batch. */
-  readonly errors: readonly Error[];
 
   /**
    * Manually marks the node as stale, forcing it to re-evaluate on next access
@@ -199,7 +141,7 @@ export interface EffectObject extends Disposable {
  */
 export interface DependencyLink {
   /** The dependency node being observed. */
-  node: Dependency;
+  node: ReactiveRecord;
   /** The version of the node when the link was established. */
   version: number;
   /** The unsubscription cleanup function. */
@@ -211,9 +153,17 @@ export interface DependencyLink {
  * @internal
  */
 export interface SubscribableNode<T = unknown> {
-  readonly id: DependencyId;
   flags: number;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
+}
+
+/**
+ * Minimal contract required by `isSessionStale`.
+ * @internal
+ */
+export interface SessionNode {
+  flags: number;
+  _sessionId: number;
 }
 
 /**
@@ -221,13 +171,9 @@ export interface SubscribableNode<T = unknown> {
  * @internal
  */
 export interface TrackerNode extends DependencySubscriber {
-  readonly id: DependencyId;
-  flags: number;
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _hasComputedDeps: boolean;
   _trackEpoch: number;
   _trackCount: number;
-  _sessionId: number;
 }
 
 /**
@@ -235,8 +181,10 @@ export interface TrackerNode extends DependencySubscriber {
  * @internal
  */
 export interface DependencySubscriber {
+  /** Whether this subscriber pulls synchronously (computed) rather than pushing asynchronously (effect). */
+  readonly isComputed?: boolean;
   /** Records a dependency in the current computation's tracking buffer. */
-  addDependency(dependency: Dependency): void;
+  addDependency(dependency: ReactiveRecord): void;
 }
 
 /**
@@ -254,7 +202,7 @@ export interface SchedulerJobObject extends Executable {
   /** Tracks the scheduler epoch in which this job was last added. */
   _nextEpoch?: number | undefined;
   /**
-   * Called when the scheduler discards this job for good (overflow with no retry left),
+   * Called when the scheduler discards this job for good (overflow with no retry left or batch rollback),
    * so the owner can release any "already queued" state it keeps.
    */
   _onDrop?(): void;
@@ -289,34 +237,6 @@ export interface JobBuffer {
 }
 
 /**
- * Internal metadata container for reactive nodes.
- * @internal
- */
-export interface NodeMetadata {
-  name: string;
-  type: string;
-  ref?: WeakRef<object>;
-  custom?: boolean;
-}
-
-/**
- * Internal interface for engine instrumentation and diagnostic hooks.
- * @internal
- */
-export interface DebugConfig {
-  isEnabled: boolean;
-  shouldWarnInfiniteLoop: boolean;
-  shouldTrackGraph: boolean;
-  attachDebugInfo(obj: IdentifiableNode, type: string, id: DependencyId, customName?: string): void;
-  getDebugName(obj: object | null | undefined): string | undefined;
-  getDebugType(obj: object | null | undefined): string | undefined;
-  trackUpdate(id: DependencyId, name?: string): void;
-  registerNode(node: IdentifiableNode): void;
-  trackEvaluationFailure(id: DependencyId): void;
-  dumpGraph(): Record<string, unknown>[];
-}
-
-/**
  * Configuration for initializing a state source (Atom).
  */
 export interface AtomOptions<T = unknown> {
@@ -328,13 +248,27 @@ export interface AtomOptions<T = unknown> {
 /**
  * Configuration for derived reactive values (Computed).
  */
-export interface ComputedOptions<T = unknown> {
+export type ComputedOptions<T = unknown> = {
   name?: string;
   equal?: (a: T, b: T) => boolean;
-  defaultValue?: T;
+  /** Value returned while an asynchronous computation is pending. */
+  pendingValue?: T;
   lazy?: boolean;
   onError?: (error: Error) => void;
-}
+} & (
+  | {
+      /** Value returned when computation throws or rejects (sync or async). */
+      errorFallback?: T;
+      /** Policy when a circular dependency is detected. Defaults to `'throw'`. */
+      cyclePolicy?: 'throw';
+    }
+  | {
+      /** Value returned when computation throws, rejects, or hits a circular dependency. */
+      errorFallback: T;
+      /** Policy when a circular dependency is detected. Defaults to `'throw'`. */
+      cyclePolicy: 'fallback';
+    }
+);
 
 /**
  * A callback function to perform cleanup before the next effect run or upon disposal.

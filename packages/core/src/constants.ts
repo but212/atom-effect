@@ -87,13 +87,6 @@ export const AsyncState = Object.freeze({
 
 /**
  * @internal
- * Optimization: Shared empty error array to minimize Garbage Collector pressure.
- * Avoids allocating new empty arrays when nodes evaluate successfully.
- */
-export const EMPTY_ERROR_ARRAY: readonly Error[] = Object.freeze([]);
-
-/**
- * @internal
  * Role: Standardized prefix for console warnings and thrown exception messages.
  */
 export const LOG_PREFIX = '[atom-effect]';
@@ -143,7 +136,9 @@ export const UNINITIALIZED_EPOCH = -1;
  * ```
  */
 export const IS_DEV: boolean =
-  (typeof process !== 'undefined' && process.env?.NODE_ENV !== 'production') ||
+  (typeof process !== 'undefined' &&
+    process.env?.NODE_ENV !== undefined &&
+    process.env.NODE_ENV !== 'production') ||
   (typeof __DEV__ !== 'undefined' && Boolean(__DEV__)) ||
   (typeof import.meta !== 'undefined' && Boolean(import.meta.env?.DEV));
 
@@ -160,6 +155,7 @@ export const FLAGS = {
   RECOMPUTING: 1 << 9,
   FORCE_COMPUTE: 1 << 11,
   CHECKING_DIRTY: 1 << 12,
+  CYCLE_POLICY_FALLBACK: 1 << 13,
 
   ASYNC_MASK: 3 << 16,
   IDLE: 0 << 16,
@@ -171,6 +167,7 @@ export const FLAGS = {
   ATOM_NOTIFICATION_SCHEDULED: 1 << 25,
 
   EFFECT_EXECUTING: 1 << 28,
+  EFFECT_SYNC: 1 << 29,
 } as const;
 
 /**
@@ -212,6 +209,7 @@ export const SCHEDULER_CONFIG = Object.freeze({
 /** @internal */
 export const ERROR_CODES = {
   AGGREGATE_EXECUTION_LIMIT: 'ERR_AGGREGATE_EXECUTION_LIMIT',
+  CIRCULAR_DEPENDENCY: 'ERR_CIRCULAR_DEPENDENCY',
 } as const;
 
 /**
@@ -224,7 +222,6 @@ export const ERROR_MESSAGES = {
   COMPUTED_COMPUTATION_FAILED: 'Computation execution failed',
   COMPUTED_ASYNC_COMPUTATION_FAILED: 'Async computation execution failed',
   COMPUTED_CIRCULAR_DEPENDENCY: 'Circular dependency detected',
-  COMPUTED_DISPOSED: 'Attempted to access disposed computed',
 
   ATOM_SUBSCRIBER_MUST_BE_FUNCTION: 'Subscriber must be a function or Subscriber object',
 
@@ -233,11 +230,10 @@ export const ERROR_MESSAGES = {
   EFFECT_CLEANUP_FAILED: 'Effect cleanup failed',
   EFFECT_DISPOSED: 'Attempted to run disposed effect',
 
+  ATOM_FLUSH_OVERFLOW: (maxRounds: number): string =>
+    `Maximum flush iterations (${maxRounds}) exceeded during synchronous atom notification. Possible infinite loop.`,
   SCHEDULER_FLUSH_OVERFLOW: (maxIterationsLimit: number, droppedJobsCount: number): string =>
     `Maximum flush iterations (${maxIterationsLimit}) exceeded. ${droppedJobsCount} jobs dropped. Possible infinite loop.`,
-
-  LENS_WRITE_THROUGH_MERGED_ROOT: (path: string): string =>
-    `Cannot write "${path}" through a lens rooted at a merged lens. A merged lens is a read-side aggregation; write to the underlying sources directly.`,
 
   CALLBACK_ERROR_IN_ERROR_HANDLER: 'Exception encountered in onError handler',
   EFFECT_FREQUENCY_LIMIT_EXCEEDED:

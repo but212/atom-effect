@@ -379,22 +379,36 @@ describe('Atom-Effect: Security Specification', () => {
     });
 
     it('should fail closed when required native DOM operations are unavailable', async () => {
-      const loadFreshSanitize = (tag: string) =>
-        import(
-          /* @vite-ignore */ new URL(`../../src/utils/sanitize.ts?${tag}`, import.meta.url).href
-        ) as Promise<typeof import('@/utils/sanitize')>;
-
       vi.stubGlobal('TreeWalker', undefined);
-      const withoutWalker = await loadFreshSanitize('no-walker');
+      const withoutWalker = (await import(
+        /* @vite-ignore */ new URL('../../src/utils/sanitize.ts?no-walker', import.meta.url).href
+      )) as typeof import('@/utils/sanitize');
       const payload = '<script>alert(1)</script><img src=x onerror=alert(1)>';
       expect(() => withoutWalker.sanitizeHtml(payload)).toThrow(TypeError);
       expect(withoutWalker.sanitizeCache.has(payload)).toBe(false);
 
       vi.unstubAllGlobals();
       vi.stubGlobal('Document', undefined);
-      const withoutDocument = await loadFreshSanitize('no-document');
+      const withoutDocument = (await import(
+        /* @vite-ignore */ new URL('../../src/utils/sanitize.ts?no-document', import.meta.url).href
+      )) as typeof import('@/utils/sanitize');
       expect(() => withoutDocument.sanitizeHtml('<p>Hello</p>')).toThrow(TypeError);
       expect(withoutDocument.sanitizeCache.has('<p>Hello</p>')).toBe(false);
+    });
+
+    it('should block dangerous url() values containing semicolons inside style attributes', () => {
+      sanitizeCache.clear();
+      const svgPayload =
+        '<div style="background:url(data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+); color: red"></div>';
+      const svgResult = sanitizeHtml(svgPayload);
+      expect(svgResult).not.toContain('data:image/svg+xml');
+      expect(svgResult).toContain('color: red');
+
+      const vbsResult = sanitizeHtml('<div style="background:url(vbscript:msgbox(1);)"></div>');
+      expect(vbsResult).not.toContain('vbscript:');
+
+      const jsResult = sanitizeHtml('<div style="background:url(javascript :alert(1);)"></div>');
+      expect(jsResult).not.toContain('javascript');
     });
   });
 

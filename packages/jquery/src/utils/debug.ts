@@ -37,15 +37,15 @@ function triggerVisualHighlight(element: Element): void {
   highlightAnimation.onfinish = () => animations.delete(element);
 }
 
-let isEnabled = (() => {
-  const globalScope = globalThis as typeof globalThis & {
-    __ATOM_DEBUG__?: boolean;
-    process?: { env?: { NODE_ENV?: string } };
-  };
-  if (globalScope.__ATOM_DEBUG__ !== undefined) return !!globalScope.__ATOM_DEBUG__;
-  const env = globalScope.process?.env?.NODE_ENV;
-  return env !== 'production' && env !== undefined;
-})();
+const globalScope = globalThis as {
+  __ATOM_DEBUG__?: boolean;
+  process?: { env?: { NODE_ENV?: string } };
+};
+const env = globalScope.process?.env?.NODE_ENV;
+let isEnabled =
+  globalScope.__ATOM_DEBUG__ === undefined
+    ? env !== 'production' && env !== undefined
+    : Boolean(globalScope.__ATOM_DEBUG__);
 
 /**
  * Global diagnostic system for inspecting reactive behavior.

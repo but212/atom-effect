@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { FLAGS } from '@/constants';
 import { nodeNotifySubscribers, trackingContext, untracked } from '@/core/base';
 import { aeNextTick, atom, computed, effect } from '@/index';
 import type { DependencySubscriber, SubscribableNode } from '@/types';
@@ -33,10 +34,8 @@ describe('BaseEngine (base.ts)', () => {
     });
 
     describe('trackingContext.current restoration', () => {
-      const makeSubscriber = (): DependencySubscriber => ({ addDependency: () => {} });
-
       it('suppresses tracking inside untracked and restores it afterwards, including on throw', () => {
-        const outer = makeSubscriber();
+        const outer: DependencySubscriber = { addDependency: () => {} };
 
         trackingContext.current = outer;
         try {
@@ -73,7 +72,7 @@ describe('BaseEngine (base.ts)', () => {
             await new Promise((resolve) => setTimeout(resolve, 10));
             return someAtom.value;
           },
-          { defaultValue: -1 }
+          { pendingValue: -1 }
         );
 
         computedInstance.value;
@@ -185,6 +184,22 @@ describe('BaseEngine (base.ts)', () => {
 
         source.value = 3;
         expect(derived?.value).toBe(6);
+      });
+
+      it('clears HAS_COMPUTED_SUB immediately when the last computed subscriber unsubscribes', () => {
+        const source = atom(1);
+        const computedSub1 = { isComputed: true, execute: () => {} };
+        const computedSub2 = { isComputed: true, execute: () => {} };
+
+        const unsub1 = source.subscribe(computedSub1);
+        const unsub2 = source.subscribe(computedSub2);
+        expect((source as unknown as { flags: number }).flags & FLAGS.HAS_COMPUTED_SUB).not.toBe(0);
+
+        unsub1();
+        expect((source as unknown as { flags: number }).flags & FLAGS.HAS_COMPUTED_SUB).not.toBe(0);
+
+        unsub2();
+        expect((source as unknown as { flags: number }).flags & FLAGS.HAS_COMPUTED_SUB).toBe(0);
       });
     });
   });

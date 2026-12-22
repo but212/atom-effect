@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
 import $ from '@/index';
-import { castTo, setupDOMCleanup } from '../utils/test-helpers';
+import { setupDOMCleanup } from '../utils/test-helpers';
 
 describe('jQuery Patch (Lifecycle & Events)', () => {
   const { appendToBody } = setupDOMCleanup();
@@ -351,12 +351,12 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
 
     it('should handle null/undefined nodes in target collections during remove/detach without throwing', () => {
       const $element = appendToBody('<span>');
-      const $mixed = $element.add(castTo<Element>(null));
+      const $mixed = $element.add(null as unknown as Element);
 
       expect(() => $mixed.remove()).not.toThrow();
 
       const $el2 = appendToBody('<span>');
-      const $mixed2 = $el2.add(castTo<Element>(undefined));
+      const $mixed2 = $el2.add(undefined as unknown as Element);
       expect(() => $mixed2.detach()).not.toThrow();
     });
   });
@@ -365,7 +365,7 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
     it.each(['atom', 'computed', 'effect', 'batch', 'nextTick', 'isAtom', 'isPromise', 'debug'])(
       'exposes $.%s',
       (name) => {
-        expect(castTo<Record<string, unknown>>($)[name]).toBeDefined();
+        expect(($ as unknown as Record<string, unknown>)[name]).toBeDefined();
       }
     );
 
@@ -383,7 +383,7 @@ describe('jQuery Patch (Lifecycle & Events)', () => {
       'injectAtom',
       'useAtomComponent',
     ])('does not expose $.%s', (name) => {
-      expect(castTo<Record<string, unknown>>($)[name]).toBeUndefined();
+      expect(($ as unknown as Record<string, unknown>)[name]).toBeUndefined();
     });
   });
 });

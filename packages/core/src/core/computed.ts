@@ -11,27 +11,27 @@
  * transitions, version-aware resolution, and shared `tracker.ts` primitives.
  */
 
-import type { SlotBuffer } from '@but212/atom-effect-utils';
+import { isPromise } from '@but212/atom-effect-utils';
 import {
   AsyncState,
   BRAND,
   BrandFlags,
-  EMPTY_ERROR_ARRAY,
+  ERROR_CODES,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
-import { nodeNotifySubscribers, nodeSubscribe, trackingContext, untracked } from '@/core/base';
+import { isSessionStale, nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/base';
+import { scheduler } from '@/core/scheduler';
 import type {
   AsyncStateType,
   ComputedAtom,
   ComputedOptions,
-  Dependency,
   DependencyId,
   DependencyLink,
-  MergedDependencyValue,
+  ReactiveRecord,
   SubscribableNode,
   Subscriber,
   SubscriberTarget,
@@ -43,31 +43,30 @@ import {
   generateId,
   invokeErrorHandler,
   isSystemError,
-  mergeAtomValues,
   nextSmi,
+  SlotBuffer,
   wrapError,
 } from '@/utils';
-import { isPromise } from '@/utils/type-guards';
-import {
-  isDepsDirty,
-  isSessionStale,
-  runTracked,
-  trackDependency,
-  truncateDepsFrom,
-} from './tracker';
+import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from './tracker';
 
 const STATE_MASKS = {
   CYCLIC_OR_RECOMPUTING_MASK: FLAGS.RECOMPUTING | FLAGS.CHECKING_DIRTY,
   LIFECYCLE_MASK: FLAGS.ASYNC_MASK | FLAGS.DIRTY,
   STABLE_MASK:
-    FLAGS.ASYNC_MASK | FLAGS.DIRTY | FLAGS.FORCE_COMPUTE | FLAGS.DISPOSED | FLAGS.RECOMPUTING,
+    FLAGS.ASYNC_MASK |
+    FLAGS.DIRTY |
+    FLAGS.FORCE_COMPUTE |
+    FLAGS.DISPOSED |
+    FLAGS.RECOMPUTING |
+    FLAGS.CHECKING_DIRTY,
 } as const;
 
 interface ComputedRecord<T>
   extends ComputedAtom<T>,
+    ReactiveRecord<T>,
     Omit<Subscriber, 'isComputed'>,
     SubscribableNode<T>,
-    TrackerNode {
+    Omit<TrackerNode, 'isComputed'> {
   readonly isDirty: boolean;
   flags: number;
   readonly id: DependencyId;
@@ -76,38 +75,51 @@ interface ComputedRecord<T>
   _error: Error | null;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _hasComputedDeps: boolean;
   _trackEpoch: number;
   _trackCount: number;
   _sessionId: number;
-  readonly [BRAND]: number;
 
   _value: T;
   _isEqual: (a: T, b: T) => boolean;
   _computationCallback: (() => T | Promise<T>) | null;
-  _defaultValue: T | typeof UNSET;
+  _pendingValue: T | typeof UNSET;
+  _errorFallback: T | typeof UNSET;
   _onErrorCallback: ((error: Error) => void) | null;
 }
 
-function getFallbackOrError<T>(node: ComputedRecord<T>, error: Error): T {
-  if (node._defaultValue !== UNSET) {
-    return node._defaultValue;
+function getFallbackOrError<T>(fallback: T | typeof UNSET, error: Error): T {
+  if (fallback !== UNSET) {
+    return fallback;
   }
   throw error;
 }
 
+function isCycleError(error: unknown): error is ComputedError {
+  return error instanceof ComputedError && error.code === ERROR_CODES.CIRCULAR_DEPENDENCY;
+}
+
+function getRejectedFallbackOrError<T>(node: ComputedRecord<T>): T {
+  const error = node._error as Error;
+  if ((node.flags & FLAGS.CYCLE_POLICY_FALLBACK) === 0 && isCycleError(error)) {
+    throw error;
+  }
+  return getFallbackOrError(node._errorFallback, error);
+}
+
 function checkComputedValueState<T>(node: ComputedRecord<T>): T {
   if ((node.flags & FLAGS.DISPOSED) !== 0) {
-    throw new ComputedError(ERROR_MESSAGES.COMPUTED_DISPOSED);
+    return node._value;
   }
 
   const flags = node.flags;
   if ((flags & FLAGS.ASYNC_MASK) === FLAGS.REJECTED && (flags & FLAGS.DIRTY) === 0) {
-    return getFallbackOrError(node, node._error as Error);
+    return getRejectedFallbackOrError(node);
   }
 
   if ((flags & STATE_MASKS.CYCLIC_OR_RECOMPUTING_MASK) !== 0) {
-    throw new ComputedError(ERROR_MESSAGES.COMPUTED_CIRCULAR_DEPENDENCY);
+    throw new ComputedError(ERROR_MESSAGES.COMPUTED_CIRCULAR_DEPENDENCY, {
+      code: ERROR_CODES.CIRCULAR_DEPENDENCY,
+    });
   }
 
   node.flags = flags | FLAGS.CHECKING_DIRTY;
@@ -126,22 +138,139 @@ function checkComputedValueState<T>(node: ComputedRecord<T>): T {
   }
 
   const nextFlags = node.flags;
+  if ((nextFlags & FLAGS.DISPOSED) !== 0) return node._value;
   const asyncState = nextFlags & FLAGS.ASYNC_MASK;
   if (asyncState === FLAGS.RESOLVED) return node._value;
 
   if (asyncState === FLAGS.REJECTED) {
-    return getFallbackOrError(node, node._error as Error);
+    return getRejectedFallbackOrError(node);
   }
 
   return getFallbackOrError(
-    node,
+    node._pendingValue,
     new ComputedError(ERROR_MESSAGES.COMPUTED_ASYNC_PENDING_NO_DEFAULT)
+  );
+}
+
+function recordComputedRollback<T>(node: ComputedRecord<T>): void {
+  if (scheduler.hasRollback(node)) return;
+  const flags = node.flags;
+  const prevDirty = flags & FLAGS.DIRTY;
+  const prevForce = flags & FLAGS.FORCE_COMPUTE;
+  const prevValue = node._value;
+  const prevError = node._error;
+  const prevAsyncState = flags & FLAGS.ASYNC_MASK;
+  const prevSessionId = node._sessionId;
+  const slots = node._depSlots;
+  let prevDeps: Array<{ node: ReactiveRecord; version: number }> | null = null;
+  if (slots && slots.length > 0) {
+    prevDeps = [];
+    for (let i = 0; i < slots.length; i++) {
+      const link = slots.at(i);
+      if (link) prevDeps.push({ node: link.node, version: link.version });
+    }
+  }
+  scheduler.recordRollback(
+    node,
+    () => {
+      if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+      const sessionChanged = node._sessionId !== prevSessionId;
+      if (sessionChanged) {
+        node._sessionId++;
+      }
+      node._value = prevValue;
+      node._error = prevError;
+      // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
+      node.version = nextSmi(node.version);
+      node.flags =
+        (node.flags & ~(FLAGS.ASYNC_MASK | FLAGS.DIRTY | FLAGS.FORCE_COMPUTE)) |
+        prevAsyncState |
+        prevDirty |
+        prevForce;
+      if (sessionChanged && prevAsyncState === FLAGS.PENDING) {
+        node.flags |= FLAGS.DIRTY;
+        const rollbackSessionId = node._sessionId;
+        scheduler.schedulePostRollback(() => {
+          if (
+            (node.flags & FLAGS.DISPOSED) === 0 &&
+            (node.flags & FLAGS.DIRTY) !== 0 &&
+            node._sessionId === rollbackSessionId
+          ) {
+            nodeNotifySubscribers(node, undefined, undefined);
+          }
+        });
+      }
+      const currentSlots = node._depSlots;
+      if (!prevDeps) {
+        if (currentSlots && currentSlots.length > 0) {
+          truncateDepsFrom(node, 0);
+          node.flags |= FLAGS.DIRTY;
+        }
+        return;
+      }
+      let depsMatch = currentSlots !== null && currentSlots.length === prevDeps.length;
+      if (depsMatch && currentSlots) {
+        for (let i = 0; i < prevDeps.length; i++) {
+          const link = currentSlots.at(i);
+          const prev = prevDeps[i];
+          if (!link || !prev || link.node !== prev.node) {
+            depsMatch = false;
+            break;
+          }
+          link.version = prev.version;
+        }
+      }
+      if (!depsMatch) {
+        let skippedDisposed = false;
+        truncateDepsFrom(node, 0);
+        node._trackEpoch = 0;
+        node._trackCount = 0;
+        node.flags |= FLAGS.DIRTY;
+        for (let i = 0; i < prevDeps.length; i++) {
+          const prev = prevDeps[i];
+          if (!prev) continue;
+          if ((prev.node.flags & FLAGS.DISPOSED) !== 0) {
+            skippedDisposed = true;
+            continue;
+          }
+          const unsubscribe = prev.node.subscribe(node);
+          node._depSlots ??= new SlotBuffer<DependencyLink>();
+          node._depSlots.push({
+            node: prev.node,
+            version: prev.version,
+            unsubscribeCallback: unsubscribe,
+          });
+        }
+        if (!skippedDisposed) {
+          node.flags = (node.flags & ~FLAGS.DIRTY) | prevDirty;
+        }
+      }
+    },
+    true,
+    node.version,
+    (preVersions) => {
+      if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+      const slotsAfter = node._depSlots;
+      if (!slotsAfter) return;
+      for (let i = 0; i < slotsAfter.length; i++) {
+        const link = slotsAfter.at(i);
+        if (!link) continue;
+        const preVersion = preVersions.get(link.node);
+        if (preVersion !== undefined && link.version === preVersion) {
+          link.version = link.node.version;
+        }
+      }
+    }
   );
 }
 
 function recomputeComputed<T>(node: ComputedRecord<T>): void {
   const computationCallback = node._computationCallback;
   if (!computationCallback) return;
+
+  if (scheduler.isBatching) {
+    recordComputedRollback(node);
+  }
 
   node.flags = (node.flags & ~FLAGS.FORCE_COMPUTE) | FLAGS.RECOMPUTING;
 
@@ -168,35 +297,42 @@ function recomputeComputed<T>(node: ComputedRecord<T>): void {
 }
 
 function handleComputedAsync<T>(node: ComputedRecord<T>, promise: Promise<T>): void {
+  if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+
   const flushSessionId = ++node._sessionId;
+  node._error = null;
   node.flags = (node.flags & ~(STATE_MASKS.LIFECYCLE_MASK | FLAGS.RECOMPUTING)) | FLAGS.PENDING;
   nodeNotifySubscribers(node, undefined, undefined);
 
+  const deferIfStale = (): boolean => {
+    if ((node.flags & FLAGS.DIRTY) !== 0 || isDepsDirty(node, true)) {
+      markComputedDirty(node, true);
+      return true;
+    }
+    return false;
+  };
+
   promise.then(
     (result) => {
-      if (isSessionStale(node, flushSessionId)) return;
+      if (isSessionStale(node, flushSessionId) || deferIfStale()) return;
 
-      if ((node.flags & FLAGS.DIRTY) !== 0 || isDepsDirty(node, true)) {
-        return markComputedDirty(node);
-      }
-
+      const prevValue = node._value;
       finalizeComputedResolution(node, result);
-      nodeNotifySubscribers(node, result, undefined);
+      nodeNotifySubscribers(node, result, prevValue);
     },
     (error) => {
-      if (isSessionStale(node, flushSessionId)) return;
-      if ((node.flags & FLAGS.DIRTY) !== 0 || isDepsDirty(node, true)) {
-        return markComputedDirty(node);
-      }
+      if (isSessionStale(node, flushSessionId) || deferIfStale()) return;
       handleComputedError(node, error, ERROR_MESSAGES.COMPUTED_ASYNC_COMPUTATION_FAILED);
     }
   );
 }
 
 function handleComputedError<T>(node: ComputedRecord<T>, error: unknown, message: string): void {
+  if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+
   node.flags = (node.flags & ~(STATE_MASKS.LIFECYCLE_MASK | FLAGS.RECOMPUTING)) | FLAGS.REJECTED;
 
-  const wrappedError = wrapError(error, ComputedError, message);
+  const wrappedError = isCycleError(error) ? error : wrapError(error, ComputedError, message);
   node.version = nextSmi(node.version);
   node._error = wrappedError;
 
@@ -206,6 +342,8 @@ function handleComputedError<T>(node: ComputedRecord<T>, error: unknown, message
 
 function finalizeComputedResolution<T>(node: ComputedRecord<T>, value: T): void {
   const flags = node.flags;
+  if ((flags & FLAGS.DISPOSED) !== 0) return;
+
   const asyncState = flags & FLAGS.ASYNC_MASK;
   if (asyncState !== FLAGS.RESOLVED || !node._isEqual(node._value, value)) {
     node.version = nextSmi(node.version);
@@ -216,76 +354,41 @@ function finalizeComputedResolution<T>(node: ComputedRecord<T>, value: T): void 
   node.flags = (flags & ~(STATE_MASKS.LIFECYCLE_MASK | FLAGS.RECOMPUTING)) | FLAGS.RESOLVED;
 }
 
-function markComputedDirty<T>(node: ComputedRecord<T>): void {
+function markComputedDirty<T>(node: ComputedRecord<T>, force = false): void {
   const flags = node.flags;
+  if ((flags & FLAGS.DISPOSED) !== 0) return;
 
-  if (
-    (flags & (FLAGS.RECOMPUTING | FLAGS.DIRTY)) !== 0 ||
-    (!(flags & FLAGS.FORCE_COMPUTE) && !isDepsDirty(node, false))
-  ) {
+  if ((flags & (FLAGS.RECOMPUTING | FLAGS.DIRTY)) !== 0) {
+    if (force && (flags & FLAGS.FORCE_COMPUTE) === 0) {
+      if (scheduler.isBatching) recordComputedRollback(node);
+      node.flags = flags | FLAGS.FORCE_COMPUTE;
+    }
     return;
   }
 
-  node.flags = flags | FLAGS.DIRTY;
-  if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
+  if (!force && !(flags & FLAGS.FORCE_COMPUTE) && !isDepsDirty(node, false)) {
+    return;
+  }
+
+  if (scheduler.isBatching) {
+    recordComputedRollback(node);
+  }
+
+  node.flags = flags | FLAGS.DIRTY | (force ? FLAGS.FORCE_COMPUTE : 0);
+  if (IS_DEV) debug.trackUpdate(node.id);
   nodeNotifySubscribers(node, undefined, undefined);
 }
 
-function disposeComputed<T>(node: ComputedRecord<T>): void {
-  if ((node.flags & FLAGS.DISPOSED) !== 0) return;
-
-  truncateDepsFrom(node, 0);
-  node._subscriberSlots?.clear();
-
-  node._computationCallback = null;
-  node._isEqual = Object.is;
-  node._defaultValue = UNSET;
-  node._onErrorCallback = null;
-
-  node.flags = FLAGS.DISPOSED | FLAGS.DIRTY | FLAGS.IDLE;
-  node._error = null;
-}
-
-/**
- * Crawls the computed/derived sub-graph to collect errors, tracking visited nodes
- * to handle diamonds.
- * @internal
- */
-function collectErrorsRecursive(
-  startNode: TrackerNode & { _error?: Error | null },
-  stopOnFirst: boolean
-) {
-  const collected: Error[] = [];
-  const seen = new Set<number>();
-
-  const walk = (node: TrackerNode & { _error?: Error | null }): boolean => {
-    if (seen.has(node.id)) return false;
-    seen.add(node.id);
-
-    if (node._error) {
-      collected.push(node._error);
-      if (stopOnFirst) return true;
-    }
-
-    if (node._hasComputedDeps) {
-      const slots = node._depSlots;
-      if (slots) {
-        const slotsLength = slots.length;
-        for (let i = 0; i < slotsLength; i++) {
-          const dependency = slots.at(i)?.node;
-          if (dependency?.isComputed && walk(dependency as unknown as TrackerNode)) return true;
-        }
-      }
-    }
-    return false;
-  };
-
-  walk(startNode);
-  return collected;
+function trackComputedRead(node: ComputedRecord<unknown>): void {
+  const ctx = trackingContext.current;
+  if (ctx && ctx !== node && (node.flags & FLAGS.DISPOSED) === 0) {
+    ctx.addDependency(node);
+  }
 }
 
 const computedPrototype = {
   isComputed: true,
+  [BRAND]: BrandFlags.Atom | BrandFlags.Computed,
 
   get isDisposed(): boolean {
     return ((this as unknown as ComputedRecord<unknown>).flags & FLAGS.DISPOSED) !== 0;
@@ -293,61 +396,34 @@ const computedPrototype = {
   get isDirty(): boolean {
     return ((this as unknown as ComputedRecord<unknown>).flags & FLAGS.DIRTY) !== 0;
   },
-  get isRejected(): boolean {
-    const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
-    return (node.flags & FLAGS.ASYNC_MASK) === FLAGS.REJECTED;
-  },
   get value(): unknown {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
-    if ((node.flags & STATE_MASKS.STABLE_MASK) === FLAGS.RESOLVED) return node._value;
-    return checkComputedValueState(node);
+    if ((node.flags & STATE_MASKS.STABLE_MASK) === FLAGS.RESOLVED) {
+      trackComputedRead(node);
+      return node._value;
+    }
+    try {
+      return checkComputedValueState(node);
+    } finally {
+      trackComputedRead(node);
+    }
   },
   peek<T>(this: ComputedRecord<T>): T {
     return this._value;
   },
   get state(): AsyncStateType {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     const asyncState = node.flags & FLAGS.ASYNC_MASK;
     if (asyncState === FLAGS.RESOLVED) return AsyncState.RESOLVED;
     if (asyncState === FLAGS.PENDING) return AsyncState.PENDING;
     if (asyncState === FLAGS.REJECTED) return AsyncState.REJECTED;
     return AsyncState.IDLE;
   },
-  get hasError(): boolean {
-    const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
-    if (node._error) return true;
-    if (!node._hasComputedDeps) return false;
-    return untracked(() => collectErrorsRecursive(node, true).length > 0);
-  },
-  get isValid(): boolean {
-    return !(this as unknown as ComputedRecord<unknown>).hasError;
-  },
-  get errors(): readonly Error[] {
-    const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
-    if (!node._hasComputedDeps) {
-      return node._error ? Object.freeze([node._error]) : EMPTY_ERROR_ARRAY;
-    }
-    return untracked(() => Object.freeze(collectErrorsRecursive(node, false)));
-  },
   get lastError(): Error | null {
     const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
+    trackComputedRead(node);
     return node._error;
-  },
-  get isPending(): boolean {
-    const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
-    return (node.flags & FLAGS.ASYNC_MASK) === FLAGS.PENDING;
-  },
-  get isResolved(): boolean {
-    const node = this as unknown as ComputedRecord<unknown>;
-    trackingContext.current?.addDependency(node);
-    return (node.flags & FLAGS.ASYNC_MASK) === FLAGS.RESOLVED;
   },
   subscribe<T>(this: ComputedRecord<T>, listener: SubscriberTarget<T>): () => void {
     return nodeSubscribe(this, listener);
@@ -356,13 +432,28 @@ const computedPrototype = {
     return this._subscriberSlots?.size ?? 0;
   },
   invalidate(this: ComputedRecord<unknown>): void {
-    this.flags |= FLAGS.FORCE_COMPUTE;
-    markComputedDirty(this);
+    if ((this.flags & FLAGS.DISPOSED) !== 0) return;
+    markComputedDirty(this, true);
   },
   dispose(this: ComputedRecord<unknown>): void {
-    disposeComputed(this);
+    if ((this.flags & FLAGS.DISPOSED) !== 0) return;
+
+    truncateDepsFrom(this, 0);
+    this._depSlots = null;
+    this._subscriberSlots?.clear();
+    this._subscriberSlots = null;
+
+    this._computationCallback = null;
+    this._isEqual = Object.is;
+    this._value = undefined;
+    this._pendingValue = UNSET;
+    this._errorFallback = UNSET;
+    this._onErrorCallback = null;
+
+    this.flags = FLAGS.DISPOSED | FLAGS.DIRTY | FLAGS.IDLE;
+    this._error = null;
   },
-  addDependency(this: ComputedRecord<unknown>, dependency: Dependency): void {
+  addDependency(this: ComputedRecord<unknown>, dependency: ReactiveRecord): void {
     if ((this.flags & FLAGS.DISPOSED) !== 0) return;
     trackDependency(this, dependency, this);
   },
@@ -371,46 +462,9 @@ const computedPrototype = {
   },
 };
 
-function createComputedRecord<T>(
-  computation: () => T | Promise<T>,
-  options?: ComputedOptions<T>
-): ComputedRecord<T> {
-  const node = Object.create(computedPrototype) as ComputedRecord<T>;
-  node.flags = FLAGS.DIRTY | FLAGS.IDLE;
-  (node as { id: DependencyId }).id = generateId();
-  node.version = 0;
-  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
-  node._error = null;
-  node._subscriberSlots = null;
-  node._depSlots = null;
-  node._hasComputedDeps = false;
-  node._trackEpoch = 0;
-  node._trackCount = 0;
-  node._sessionId = 0;
-  (node as { [BRAND]: number })[BRAND] = BrandFlags.Atom | BrandFlags.Computed;
-
-  node._value = undefined as T;
-  node._isEqual = options?.equal ?? Object.is;
-  node._computationCallback = computation;
-  node._defaultValue = options && 'defaultValue' in options ? (options.defaultValue as T) : UNSET;
-  node._onErrorCallback = options?.onError ?? null;
-
-  if (IS_DEV) debug.attachDebugInfo(node, 'computed', node.id, options?.name);
-
-  if (options?.lazy === false) {
-    recomputeComputed(node);
-  }
-
-  return node;
-}
-
 /**
  * Creates a reactive computation derived from other atoms or computed nodes.
  */
-export function computed<T>(
-  computationCallback: () => Promise<T>,
-  options: ComputedOptions<T> & { defaultValue: T }
-): ComputedAtom<T>;
 export function computed<T>(
   computationCallback: () => Promise<T>,
   options?: ComputedOptions<T>
@@ -426,14 +480,35 @@ export function computed<T>(
   if (typeof computationCallback !== 'function') {
     throw new ComputedError(ERROR_MESSAGES.COMPUTED_MUST_BE_FUNCTION);
   }
-  return createComputedRecord(computationCallback, options);
-}
 
-/**
- * Combines multiple object-based atoms into a single computed atom with a flattened type.
- */
-export function mergeAtoms<T extends Dependency<unknown>[]>(
-  ...atoms: T
-): ComputedAtom<MergedDependencyValue<T>> {
-  return computed(() => mergeAtomValues(atoms));
+  const node = Object.create(computedPrototype) as ComputedRecord<T>;
+  node.flags =
+    FLAGS.DIRTY |
+    FLAGS.IDLE |
+    (options?.cyclePolicy === 'fallback' ? FLAGS.CYCLE_POLICY_FALLBACK : 0);
+  (node as { id: DependencyId }).id = generateId();
+  node.version = 0;
+  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
+  node._error = null;
+  node._subscriberSlots = null;
+  node._depSlots = null;
+  node._trackEpoch = 0;
+  node._trackCount = 0;
+  node._sessionId = 0;
+
+  node._value = undefined as T;
+  node._isEqual = options?.equal ?? Object.is;
+  node._computationCallback = computationCallback;
+  node._pendingValue = options && 'pendingValue' in options ? (options.pendingValue as T) : UNSET;
+  node._errorFallback =
+    options && 'errorFallback' in options ? (options.errorFallback as T) : UNSET;
+  node._onErrorCallback = options?.onError ?? null;
+
+  if (IS_DEV) debug.attachDebugInfo(node, 'computed', node.id, options?.name);
+
+  if (options?.lazy === false) {
+    recomputeComputed(node);
+  }
+
+  return node;
 }

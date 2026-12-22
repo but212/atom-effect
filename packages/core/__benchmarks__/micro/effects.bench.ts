@@ -7,30 +7,23 @@ import { describe, test } from 'vitest';
 import { atom, computed, effect } from '../../dist';
 import { benchEffectOptions, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
-const repeats = REPEATS;
-const _keep = keep;
-const _atom = atom;
-const _computed = computed;
-const _effect = effect;
-const _benchEffectOptions = benchEffectOptions;
-
 describe('Effects: Life-cycle & Propagation', () => {
   test('lifecycle comparison', async ({ bench }) => {
-    const lifecycleAtom = _atom(0);
-    const lifecycleFn = () => _keep(lifecycleAtom.value);
+    const lifecycleAtom = atom(0);
+    const lifecycleFn = () => keep(lifecycleAtom.value);
 
     await bench.compare(
-      bench(`baseline: listener registration and removal (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`baseline: listener registration and removal (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           const listeners = new Set<() => void>();
           const listener = () => {};
           listeners.add(listener);
           listeners.delete(listener);
         }
       }),
-      bench(`creation & disposal (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
-          const effectInstance = _effect(lifecycleFn, _benchEffectOptions);
+      bench(`creation & disposal (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
+          const effectInstance = effect(lifecycleFn, benchEffectOptions);
           effectInstance.dispose();
         }
       }),
@@ -56,50 +49,50 @@ describe('Effects: Life-cycle & Propagation', () => {
       rawVal = rawComp();
     });
 
-    const trigger = _atom(0);
-    const comp = _computed(() => trigger.value * 2);
+    const trigger = atom(0);
+    const comp = computed(() => trigger.value * 2);
     let executionValue = 0;
     let activeEffect: any;
 
     await bench.compare(
-      bench(`baseline: raw callback propagation (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`baseline: raw callback propagation (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           rawTrigger.value++;
         }
-        _keep(rawVal);
+        keep(rawVal);
       }),
       bench(
-        `propagation: atom → computed → effect (x${repeats})`,
+        `propagation: atom → computed → effect (x${REPEATS})`,
         {
           beforeAll: () => {
-            activeEffect = _effect(() => {
+            activeEffect = effect(() => {
               executionValue = comp.value;
-            }, _benchEffectOptions);
+            }, benchEffectOptions);
           },
           afterAll: () => {
             activeEffect.dispose();
           },
         },
         () => {
-          for (let i = 0; i < repeats; i++) {
+          for (let i = 0; i < REPEATS; i++) {
             trigger.value++;
           }
-          _keep(executionValue);
+          keep(executionValue);
         }
       ),
-      bench(`cleanup execution (x${repeats})`, () => {
+      bench(`cleanup execution (x${REPEATS})`, () => {
         let cleaned = 0;
-        const someAtom = _atom(0);
-        const effectInstance = _effect(() => {
-          _keep(someAtom.value);
+        const someAtom = atom(0);
+        const effectInstance = effect(() => {
+          keep(someAtom.value);
           return () => {
             cleaned++;
           };
-        }, _benchEffectOptions);
+        }, benchEffectOptions);
 
-        for (let i = 0; i < repeats; i++) someAtom.value++;
+        for (let i = 0; i < REPEATS; i++) someAtom.value++;
         effectInstance.dispose();
-        _keep(cleaned);
+        keep(cleaned);
       }),
       microBenchOptions
     );
@@ -108,8 +101,8 @@ describe('Effects: Life-cycle & Propagation', () => {
 
 describe('Subscribe / Unsubscribe Hotpath', () => {
   test('subscribe and unsubscribe comparison', async ({ bench }) => {
-    const someAtom = _atom(0);
-    const computedInstance = _computed(() => someAtom.value * 2);
+    const someAtom = atom(0);
+    const computedInstance = computed(() => someAtom.value * 2);
     const callbackSet = new Set<() => void>();
 
     const subCases = [
@@ -139,8 +132,8 @@ describe('Subscribe / Unsubscribe Hotpath', () => {
 
     await bench.compare(
       ...subCases.map(({ name, run }) =>
-        bench(`${name} (x${repeats})`, () => {
-          for (let i = 0; i < repeats; i++) run();
+        bench(`${name} (x${REPEATS})`, () => {
+          for (let i = 0; i < REPEATS; i++) run();
         })
       ),
       microBenchOptions

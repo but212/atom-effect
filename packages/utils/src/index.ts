@@ -1,9 +1,3 @@
-export {
-  type Err,
-  type Ok,
-  Result,
-} from '@/result';
-export { SlotBuffer } from '@/slot-buffer';
 export * from '@/types';
 
 /**
@@ -70,4 +64,27 @@ export function shallowEqual(a: unknown, b: unknown): boolean {
     }
   }
   return true;
+}
+
+/**
+ * Aggregates values read from a list of sources into a single shallow object.
+ * Object values are merged via `Object.assign`; non-null primitives fall back
+ * to index-keyed properties.
+ */
+export function mergeValues<S, R = Record<string, unknown>>(
+  sources: readonly S[],
+  read: (source: S) => unknown
+): R {
+  const mergedResult = {} as R;
+
+  for (let i = 0; i < sources.length; i++) {
+    const value = read(sources[i] as S);
+    if (value != null && typeof value === 'object') {
+      Object.assign(mergedResult as object, value);
+    } else if (value != null) {
+      (mergedResult as Record<string, unknown>)[i] = value;
+    }
+  }
+
+  return mergedResult;
 }

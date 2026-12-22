@@ -21,11 +21,12 @@ import {
 } from '@but212/atom-effect';
 import $ from 'jquery';
 
-import '@/bindings/chainable';
-import '@/bindings/list';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
+import { registerJQueryPlugin } from '@/plugin';
 import type { AEJConfig } from '@/types';
 import { debug } from '@/utils/debug';
+
+registerJQueryPlugin();
 
 // Ships the `JQuery`/`JQueryStatic` augmentations in the emitted declarations.
 export type {} from './global';

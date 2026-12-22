@@ -11,14 +11,12 @@
  * as data sources for Computeds, DerivedWritables, and Effects.
  */
 
-import type { SlotBuffer } from '@but212/atom-effect-utils';
 import {
   BRAND,
   BrandFlags,
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
-  SCHEDULER_CONFIG,
   UNINITIALIZED_EPOCH,
   UNSET,
 } from '@/constants';
@@ -26,44 +24,57 @@ import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/core/ba
 import type {
   AtomOptions,
   DependencyId,
+  ReactiveRecord,
   SchedulerJobObject,
   SubscribableNode,
   SubscriberTarget,
   WritableAtom,
 } from '@/types';
-import { AtomError, debug, generateId, nextSmi, SchedulerError } from '@/utils';
+import { AtomError, debug, generateId, nextSmi, SchedulerError, type SlotBuffer } from '@/utils';
 import { scheduler } from './scheduler';
 
-interface AtomRecord<T> extends WritableAtom<T>, SchedulerJobObject, SubscribableNode<T> {
-  flags: number;
-  version: number;
-  _lastSeenEpoch: number;
-  _nextEpoch: number | undefined;
-  readonly id: DependencyId;
+interface AtomRecord<T>
+  extends WritableAtom<T>,
+    Omit<ReactiveRecord<T>, 'value'>,
+    SchedulerJobObject,
+    SubscribableNode<T> {
+  _nextEpoch: number;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
-  readonly [BRAND]: number;
   _value: T;
   _pendingPreviousValue: T | typeof UNSET;
   _isEqual: (a: T, b: T) => boolean;
+}
+
+function clearScheduledNotification<T>(node: AtomRecord<T>): void {
+  node.flags &= ~FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+  node._pendingPreviousValue = UNSET;
 }
 
 function scheduleAtomNotification<T>(node: AtomRecord<T>, oldValue: T): void {
   const SCHED = FLAGS.ATOM_NOTIFICATION_SCHEDULED;
   const slots = node._subscriberSlots;
 
-  if (!slots || slots.length === 0) return;
+  if (!slots || slots.size === 0) return;
+
+  const wasScheduled = (node.flags & SCHED) !== 0;
+  if (!wasScheduled) {
+    node._pendingPreviousValue = oldValue;
+    node.flags |= SCHED;
+  }
 
   // Computed/Derived nodes must become dirty on every write, not only the first
   // of a pending notification, so pull reads observe the latest source value even
   // while ordinary notifications remain batched.
   if ((node.flags & FLAGS.HAS_COMPUTED_SUB) !== 0) {
     nodeNotifySubscribers(node, undefined, undefined, true);
+    if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+    if (slots.size === 0) {
+      clearScheduledNotification(node);
+      return;
+    }
   }
 
-  if ((node.flags & SCHED) !== 0) return;
-
-  node._pendingPreviousValue = oldValue;
-  node.flags |= SCHED;
+  if (wasScheduled) return;
 
   if ((node.flags & FLAGS.ATOM_SYNC) !== 0 && !scheduler.isBatching) {
     if (!slots.isLocked) flushAtomNotifications(node);
@@ -79,14 +90,16 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
 
   // SAFETY: never re-enters itself. `nodeNotifySubscribers` holds `slots.lock()`, so a
   // write-back from inside a subscriber takes `scheduler.schedule` instead of recursing.
-  const maxRounds = SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS;
+  const maxRounds = scheduler.maxFlushIterations;
   let flushRounds = 0;
 
   while ((node.flags & MASK) === SCHED) {
     if (flushRounds >= maxRounds) {
-      console.error(new SchedulerError(ERROR_MESSAGES.SCHEDULER_FLUSH_OVERFLOW(maxRounds, 0)));
-      node.flags &= ~SCHED;
-      node._pendingPreviousValue = UNSET;
+      clearScheduledNotification(node);
+      scheduler.reportSyncOverflow(
+        node,
+        new SchedulerError(ERROR_MESSAGES.ATOM_FLUSH_OVERFLOW(maxRounds))
+      );
       break;
     }
     flushRounds++;
@@ -94,8 +107,7 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
     const prev = node._pendingPreviousValue as T;
     const next = node._value;
 
-    node._pendingPreviousValue = UNSET;
-    node.flags &= ~SCHED;
+    clearScheduledNotification(node);
 
     if (!node._isEqual(next, prev)) {
       nodeNotifySubscribers(node, next, prev);
@@ -105,22 +117,9 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
   }
 }
 
-function disposeAtom<T>(node: AtomRecord<T>): void {
-  const DISP = FLAGS.DISPOSED;
-  if ((node.flags & DISP) !== 0) return;
-
-  node.flags |= DISP;
-  node._subscriberSlots?.clear();
-
-  node._value = undefined as T;
-  node._pendingPreviousValue = UNSET;
-  node._isEqual = Object.is;
-}
-
 const atomPrototype = {
   isComputed: false,
-  isRejected: false,
-  hasError: false,
+  [BRAND]: BrandFlags.Atom | BrandFlags.Writable,
 
   get isDisposed(): boolean {
     return ((this as unknown as AtomRecord<unknown>).flags & FLAGS.DISPOSED) !== 0;
@@ -133,9 +132,9 @@ const atomPrototype = {
   },
   get value(): unknown {
     const node = this as unknown as AtomRecord<unknown>;
-    if ((node.flags & FLAGS.DISPOSED) !== 0) return undefined;
-    const ctx = trackingContext.current;
-    if (ctx) ctx.addDependency(node);
+    if ((node.flags & FLAGS.DISPOSED) === 0) {
+      trackingContext.current?.addDependency(node);
+    }
     return node._value;
   },
   set value(newValue: unknown) {
@@ -144,10 +143,31 @@ const atomPrototype = {
     if (node._isEqual(node._value, newValue)) return;
 
     const oldValue = node._value;
+    if (scheduler.isBatching && !scheduler.hasRollback(node)) {
+      const wasScheduled = (node.flags & FLAGS.ATOM_NOTIFICATION_SCHEDULED) !== 0;
+      const prevPending = node._pendingPreviousValue;
+      scheduler.recordRollback(
+        node,
+        () => {
+          if ((node.flags & FLAGS.DISPOSED) !== 0) return;
+          node._value = oldValue;
+          // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
+          node.version = nextSmi(node.version);
+          if (wasScheduled) {
+            node.flags |= FLAGS.ATOM_NOTIFICATION_SCHEDULED;
+            node._pendingPreviousValue = prevPending;
+          } else {
+            clearScheduledNotification(node);
+          }
+        },
+        false,
+        node.version
+      );
+    }
     node._value = newValue;
     node.version = nextSmi(node.version);
 
-    if (IS_DEV) debug.trackUpdate(node.id, debug.getDebugName(node));
+    if (IS_DEV) debug.trackUpdate(node.id);
 
     scheduleAtomNotification(node, oldValue);
   },
@@ -158,30 +178,20 @@ const atomPrototype = {
     flushAtomNotifications(this);
   },
   _onDrop(this: AtomRecord<unknown>): void {
-    this.flags &= ~FLAGS.ATOM_NOTIFICATION_SCHEDULED;
-    this._pendingPreviousValue = UNSET;
+    clearScheduledNotification(this);
   },
   dispose(this: AtomRecord<unknown>): void {
-    disposeAtom(this);
+    if ((this.flags & FLAGS.DISPOSED) !== 0) return;
+
+    this.flags = FLAGS.DISPOSED;
+    this._subscriberSlots?.clear();
+    this._subscriberSlots = null;
+
+    this._value = undefined;
+    this._pendingPreviousValue = UNSET;
+    this._isEqual = Object.is;
   },
 };
-
-function createAtomRecord<T>(initialValue: T, options?: AtomOptions<T>): AtomRecord<T> {
-  const node = Object.create(atomPrototype) as AtomRecord<T>;
-  node.flags = options?.sync ? FLAGS.ATOM_SYNC : 0;
-  node.version = 0;
-  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
-  node._nextEpoch = undefined;
-  (node as { id: DependencyId }).id = generateId();
-  node._subscriberSlots = null;
-  (node as { [BRAND]: number })[BRAND] = BrandFlags.Atom | BrandFlags.Writable;
-  node._value = initialValue;
-  node._pendingPreviousValue = UNSET;
-  node._isEqual = options?.equal ?? Object.is;
-
-  if (IS_DEV) debug.attachDebugInfo(node, 'atom', node.id, options?.name);
-  return node;
-}
 
 /**
  * Creates a reactive atom to manage mutable state.
@@ -194,13 +204,21 @@ function createAtomRecord<T>(initialValue: T, options?: AtomOptions<T>): AtomRec
  * @param options Configuration for custom equality logic or delivery strategy.
  */
 export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom<T> {
-  if (
-    options != null &&
-    typeof options === 'object' &&
-    options.equal !== undefined &&
-    typeof options.equal !== 'function'
-  ) {
+  if (options?.equal !== undefined && typeof options.equal !== 'function') {
     throw new AtomError('options.equal must be a function');
   }
-  return createAtomRecord(initialValue, options);
+
+  const node = Object.create(atomPrototype) as AtomRecord<T>;
+  node.flags = options?.sync ? FLAGS.ATOM_SYNC : 0;
+  node.version = 0;
+  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
+  node._nextEpoch = UNINITIALIZED_EPOCH;
+  (node as { id: DependencyId }).id = generateId();
+  node._subscriberSlots = null;
+  node._value = initialValue;
+  node._pendingPreviousValue = UNSET;
+  node._isEqual = options?.equal ?? Object.is;
+
+  if (IS_DEV) debug.attachDebugInfo(node, 'atom', node.id, options?.name);
+  return node;
 }

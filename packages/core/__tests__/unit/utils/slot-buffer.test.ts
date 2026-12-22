@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { SlotBuffer } from '@/index';
+import { SlotBuffer } from '@/utils/slot-buffer';
+
+const filledBuffer = (count: number): SlotBuffer<number> => {
+  const slotBuffer = new SlotBuffer<number>();
+  for (let i = 0; i < count; i++) slotBuffer.push(i);
+  return slotBuffer;
+};
 
 describe('SlotBuffer', () => {
   describe('Initialization & Reset', () => {
@@ -11,10 +17,7 @@ describe('SlotBuffer', () => {
     });
 
     it('clear() should reset state completely', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (const num of [1, 2, 3, 4, 5]) {
-        slotBuffer.push(num);
-      }
+      const slotBuffer = filledBuffer(5);
       expect(slotBuffer.size).toBe(5);
 
       slotBuffer.clear();
@@ -72,10 +75,7 @@ describe('SlotBuffer', () => {
     });
 
     it('push() should append contiguously after unlocked remove compacts immediately', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (const num of [0, 1, 2]) {
-        slotBuffer.push(num);
-      }
+      const slotBuffer = filledBuffer(3);
       slotBuffer.remove(1); // Unlocked remove compacts immediately [0, 2]
       expect(slotBuffer.size).toBe(2);
       expect(slotBuffer.length).toBe(2);
@@ -88,10 +88,7 @@ describe('SlotBuffer', () => {
     });
 
     it('push() should append to contiguous tail after removals', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 10; i++) {
-        slotBuffer.push(i);
-      }
+      const slotBuffer = filledBuffer(10);
       slotBuffer.remove(8);
       slotBuffer.remove(9);
       expect(slotBuffer.length).toBe(8);
@@ -156,19 +153,14 @@ describe('SlotBuffer', () => {
       smallBuffer.push('c');
       expect(smallBuffer.at(2)).toBe('c');
 
-      const largeBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 6; i++) {
-        largeBuffer.push(i);
-      }
+      const largeBuffer = filledBuffer(6);
       expect(largeBuffer.remove(99)).toBe(false);
       expect(largeBuffer.size).toBe(6);
       expect(largeBuffer.length).toBe(6);
     });
 
     it('remove() should shrink physical capacity when tail items are removed', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(0);
-      slotBuffer.push(1);
+      const slotBuffer = filledBuffer(2);
 
       slotBuffer.remove(1); // Removed from tail
       expect(slotBuffer.at(1)).toBeNull();
@@ -179,10 +171,7 @@ describe('SlotBuffer', () => {
     });
 
     it('remove() should shrink physical capacity when tail overflow items are removed', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 6; i++) {
-        slotBuffer.push(i);
-      }
+      const slotBuffer = filledBuffer(6);
       slotBuffer.remove(4); // Compacts immediately to [0, 1, 2, 3, 5]
       slotBuffer.remove(5); // Tail overflow item removed, length shrinks to 4
 
@@ -252,8 +241,7 @@ describe('SlotBuffer', () => {
 
   describe('Truncation (truncateFrom)', () => {
     it('truncateFrom() should truncate items and reset boundaries', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 10; i++) slotBuffer.push(i);
+      const slotBuffer = filledBuffer(10);
 
       slotBuffer.truncateFrom(5);
       expect(slotBuffer.size).toBe(5);
@@ -264,8 +252,7 @@ describe('SlotBuffer', () => {
     });
 
     it('truncateFrom() should handle holes in the truncated region', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 10; i++) slotBuffer.push(i);
+      const slotBuffer = filledBuffer(10);
 
       slotBuffer.setAt(7, null); // index 7 (in overflow) becomes null
       expect(slotBuffer.size).toBe(9);
@@ -291,8 +278,7 @@ describe('SlotBuffer', () => {
 
   describe('Compaction (compact)', () => {
     it('compact() should eliminate holes and shift items forward', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 5; i++) slotBuffer.push(i); // [0, 1, 2, 3, 4]
+      const slotBuffer = filledBuffer(5); // [0, 1, 2, 3, 4]
 
       slotBuffer.setAt(1, null); // [0, null, 2, 3, 4]
       slotBuffer.setAt(4, null); // [0, null, 2, 3] (tail trims to 4)
@@ -312,13 +298,11 @@ describe('SlotBuffer', () => {
     });
 
     it('compact() should be a no-op if no holes exist', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(1);
-      slotBuffer.push(2);
+      const slotBuffer = filledBuffer(2);
 
       slotBuffer.compact();
-      expect(slotBuffer.at(0)).toBe(1);
-      expect(slotBuffer.at(1)).toBe(2);
+      expect(slotBuffer.at(0)).toBe(0);
+      expect(slotBuffer.at(1)).toBe(1);
     });
 
     it('compact() should correctly compact fast-lane gaps without data corruption', () => {
@@ -341,9 +325,7 @@ describe('SlotBuffer', () => {
     });
 
     it('compact() should clear the buffer completely when compacting a buffer with no items left', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(1);
-      slotBuffer.push(2);
+      const slotBuffer = filledBuffer(2);
       slotBuffer.lock();
       slotBuffer.setAt(0, null);
       slotBuffer.setAt(1, null);
@@ -357,8 +339,7 @@ describe('SlotBuffer', () => {
     });
 
     it('compact() should truncate the overflow array length when elements still remain in overflow', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 8; i++) slotBuffer.push(i);
+      const slotBuffer = filledBuffer(8);
       slotBuffer.setAt(1, null); // [0, null, 2, 3, 4, 5, 6, 7]
       slotBuffer.compact(); // [0, 2, 3, 4, 5, 6, 7] (7 items)
       expect(slotBuffer.size).toBe(7);
@@ -369,10 +350,7 @@ describe('SlotBuffer', () => {
 
   describe('Iteration (forEach)', () => {
     it('forEach() should iterate through non-null items in order', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (const num of [0, 1, 2, 3, 4]) {
-        slotBuffer.push(num);
-      }
+      const slotBuffer = filledBuffer(5);
       slotBuffer.setAt(1, null);
       slotBuffer.setAt(3, null);
 
@@ -383,10 +361,7 @@ describe('SlotBuffer', () => {
     });
 
     it('forEach() should traverse non-null items when holes exist in the overflow array', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 6; i++) {
-        slotBuffer.push(i);
-      }
+      const slotBuffer = filledBuffer(6);
       slotBuffer.setAt(4, null); // index 4 (overflow) becomes null
 
       const collected: number[] = [];
@@ -430,10 +405,7 @@ describe('SlotBuffer', () => {
     });
 
     it('forEach() should visit items pushed into overflow during iteration', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (const num of [0, 1, 2, 3, 4]) {
-        slotBuffer.push(num);
-      }
+      const slotBuffer = filledBuffer(5);
 
       const collected: number[] = [];
       slotBuffer.forEach((item) => {
@@ -458,8 +430,7 @@ describe('SlotBuffer', () => {
 
   describe('Conditional Check (some)', () => {
     it('some() should perform early-exit in fast-lane slots', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 10; i++) slotBuffer.push(i);
+      const slotBuffer = filledBuffer(10);
 
       let fastLaneCount = 0;
       const isFastLaneFound = slotBuffer.some((value) => {
@@ -471,8 +442,7 @@ describe('SlotBuffer', () => {
     });
 
     it('some() should perform early-exit in overflow array', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 10; i++) slotBuffer.push(i);
+      const slotBuffer = filledBuffer(10);
 
       let counter = 0;
       const isFound = slotBuffer.some((value) => {
@@ -493,16 +463,12 @@ describe('SlotBuffer', () => {
       smallBuffer.push(20);
       expect(smallBuffer.some((value) => value === 99)).toBe(false);
 
-      const largeBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 10; i++) largeBuffer.push(i);
+      const largeBuffer = filledBuffer(10);
       expect(largeBuffer.some((value) => value === 99)).toBe(false);
     });
 
     it('some() should check items pushed into overflow during iteration', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (const num of [0, 1, 2, 3, 4]) {
-        slotBuffer.push(num);
-      }
+      const slotBuffer = filledBuffer(5);
 
       const checked: number[] = [];
       const isFound = slotBuffer.some((item) => {
@@ -520,8 +486,7 @@ describe('SlotBuffer', () => {
 
   describe('Locking Mechanism', () => {
     it('should defer compaction when locked', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      for (let i = 0; i < 5; i++) slotBuffer.push(i);
+      const slotBuffer = filledBuffer(5);
 
       slotBuffer.lock();
       expect(slotBuffer.isLocked).toBe(true);
@@ -541,13 +506,11 @@ describe('SlotBuffer', () => {
     });
 
     it('should handle nested locks', () => {
-      const slotBuffer = new SlotBuffer<number>();
-      slotBuffer.push(1);
-      slotBuffer.push(2);
+      const slotBuffer = filledBuffer(2);
 
       slotBuffer.lock();
       slotBuffer.lock();
-      slotBuffer.remove(1); // [null, 2] with pending compact
+      slotBuffer.remove(0); // [null, 1] with pending compact
 
       slotBuffer.unlock();
       expect(slotBuffer.isLocked).toBe(true); // Still one lock left
@@ -556,7 +519,7 @@ describe('SlotBuffer', () => {
 
       slotBuffer.unlock();
       expect(slotBuffer.isLocked).toBe(false);
-      expect(slotBuffer.at(0)).toBe(2); // Compacted only after final unlock
+      expect(slotBuffer.at(0)).toBe(1); // Compacted only after final unlock
       expect(slotBuffer.length).toBe(1);
     });
 

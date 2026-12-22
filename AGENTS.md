@@ -10,7 +10,7 @@ Operational mandates for AI agents working on the `atom-effect` monorepo.
 
 - **`packages/core`**: The core reactive engine (Atoms, Computeds, Effects).
 - **`packages/jquery`**: jQuery bindings with automatic lifecycle management and security sanitization.
-- **`packages/utils`**: Functional primitives (`Result`, `SlotBuffer`) and internal type guards.
+- **`packages/utils`**: Shared utility types, equality/merge helpers, and internal type guards.
 - **`packages/configs`**: Shared build and test configurations.
 
 ## 3. Core Commands
@@ -39,7 +39,7 @@ Before completing any task, ensure:
 
 ## 6. Documentation Index
 
-- **Project Context (architecture, mental model, runtime behavior)**: [context.md](./context.md) — Core, jQuery, Utils
+- **Project Context (architecture, mental model, runtime behavior)**: [context.md](./context.md) — Core, jQuery
 - **jQuery Security Architecture**: [context.md §2.4](./context.md#24-security--sanitization-architecture)
 - **jQuery Patterns & API**: [packages/jquery/README.md](./packages/jquery/README.md)
 - **Conventions**: [docs/conventions/](./docs/conventions/) — `code_documentation_conventions.md`, `git_conventions.md`, `markdown_conventions.md`, `naming_conventions.md`

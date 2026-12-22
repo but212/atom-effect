@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { isPromise, shallowEqual } from '@/index';
+import { isPromise, mergeValues, shallowEqual } from '@/index';
 
 const thenMethod = {
   then(resolve: () => void) {
@@ -96,5 +96,22 @@ describe('shallowEqual', () => {
       expect(shallowEqual(1, { a: 1 })).toBe(false);
       expect(shallowEqual({}, null)).toBe(false);
     });
+  });
+});
+
+describe('mergeValues', () => {
+  it('should correctly merge object-based sources', () => {
+    const first = { value: { x: 1 } };
+    const second = { value: { y: 2 } };
+    expect(mergeValues([first, second], (source) => source.value)).toEqual({ x: 1, y: 2 });
+  });
+
+  it('should fall back to indexed properties when merging primitive values', () => {
+    expect(mergeValues([42, 'hello'], (v) => v)).toEqual({ '0': 42, '1': 'hello' });
+  });
+
+  it('should support custom reader strategies such as peek', () => {
+    const source = { peek: () => ({ value: 1 }) };
+    expect(mergeValues([source], (item) => item.peek())).toEqual({ value: 1 });
   });
 });

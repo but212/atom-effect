@@ -11,10 +11,9 @@
  * across intermediate and terminal nodes in the reactive graph.
  */
 
-import { SlotBuffer } from '@but212/atom-effect-utils';
 import { FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
-import type { Dependency, DependencyLink, SubscriberTarget, TrackerNode } from '@/types';
-import { debug, isSystemError, nextSmi } from '@/utils';
+import type { DependencyLink, ReactiveRecord, SubscriberTarget, TrackerNode } from '@/types';
+import { debug, isSystemError, nextSmi, SlotBuffer } from '@/utils';
 import { trackingContext } from './base';
 
 let trackingSessionEpoch = 0;
@@ -33,7 +32,7 @@ export function startTracking(node: TrackerNode): number {
 
 function claimExisting(
   slots: SlotBuffer<DependencyLink> | null,
-  dependency: Dependency,
+  dependency: ReactiveRecord,
   trackIndex: number
 ): boolean {
   if (!slots || slots.length <= trackIndex) return false;
@@ -63,7 +62,7 @@ function claimExisting(
  */
 export function trackDependency(
   node: TrackerNode,
-  dependency: Dependency,
+  dependency: ReactiveRecord,
   notifyTarget: SubscriberTarget<unknown>
 ): void {
   const trackEpoch = node._trackEpoch;
@@ -97,10 +96,6 @@ export function trackDependency(
     });
     if (occupant !== null) slots.push(occupant);
   }
-
-  if (!node._hasComputedDeps && dependency.isComputed) {
-    node._hasComputedDeps = true;
-  }
 }
 
 /**
@@ -108,10 +103,7 @@ export function trackDependency(
  */
 export function truncateDepsFrom(node: TrackerNode, index: number): void {
   const slots = node._depSlots;
-  if (!slots) {
-    node._hasComputedDeps = false;
-    return;
-  }
+  if (!slots) return;
   const slotsLength = slots.length;
   if (index >= slotsLength) return;
 
@@ -126,18 +118,6 @@ export function truncateDepsFrom(node: TrackerNode, index: number): void {
     }
   }
   slots.truncateFrom(index);
-
-  if (!node._hasComputedDeps) return;
-
-  let hasComputed = false;
-  const remainingLength = slots.length;
-  for (let i = 0; i < remainingLength; i++) {
-    if (slots.at(i)?.node.isComputed) {
-      hasComputed = true;
-      break;
-    }
-  }
-  node._hasComputedDeps = hasComputed;
 }
 
 /**
@@ -196,11 +176,4 @@ export function runTracked<R>(node: TrackerNode, fn: () => R): R {
 
   truncateDepsFrom(node, node._trackCount);
   return result;
-}
-
-/**
- * Returns true if an async session token has been superseded or the node was disposed.
- */
-export function isSessionStale(node: TrackerNode, sessionId: number): boolean {
-  return node._sessionId !== sessionId || (node.flags & FLAGS.DISPOSED) !== 0;
 }

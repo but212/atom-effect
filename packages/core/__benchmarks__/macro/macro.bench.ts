@@ -18,15 +18,6 @@ import {
   type TodoItem,
 } from '../utils/setup.js';
 
-const repeats = REPEATS;
-const _keep = keep;
-const _atom = atom;
-const _computed = computed;
-const _effect = effect;
-const _atomLens = atomLens;
-const _batch = batch;
-const _benchEffectOptions = benchEffectOptions;
-
 // --- Domain Helpers ---
 const filterTodos = (todos: TodoItem[], filter: 'all' | 'active' | 'completed') =>
   filter === 'all' ? todos : todos.filter((todo) => todo.completed === (filter === 'completed'));
@@ -97,7 +88,7 @@ describe('Todo App: Comprehensive Workflow', () => {
           const completed = vanillaTodos.filter((todo) => todo.completed).length;
           const calculatedRate = total === 0 ? 0 : (completed / total) * 100;
 
-          _keep([filtered.length, calculatedRate]);
+          keep([filtered.length, calculatedRate]);
         }),
         bench('[Atom] full workflow: add → toggle → filter → delete → stats', () => {
           todosWorkflow.value = Array.from({ length: 100 }, (_, index) => ({
@@ -111,7 +102,7 @@ describe('Todo App: Comprehensive Workflow', () => {
           filterWorkflow.value = 'active';
           todosWorkflow.value = todosWorkflow.value.slice(20);
           filterWorkflow.value = 'all';
-          _keep([displayCount, rate]);
+          keep([displayCount, rate]);
         }),
         macroBenchOptions
       );
@@ -139,12 +130,12 @@ describe('Todo App: Input Size Tiers', () => {
         await bench.compare(
           bench(`[Atom] toggle filter (${size}: ${data.length} items)`, () => {
             filterAtom.value = filterAtom.value === 'all' ? 'active' : 'all';
-            _keep(count);
+            keep(count);
           }),
           bench(`[Vanilla] toggle filter (${size}: ${data.length} items)`, () => {
             vanillaFilter = vanillaFilter === 'all' ? 'active' : 'all';
             const filteredResult = filterTodos(data, vanillaFilter);
-            _keep(filteredResult.length);
+            keep(filteredResult.length);
           }),
           macroBenchOptions
         );
@@ -167,11 +158,11 @@ describe('Data Grid: Core Operations (1000 Rows)', () => {
     await bench.compare(
       bench('[Vanilla] toggle sort', () => {
         sortDir = sortDir === 'asc' ? 'desc' : 'asc';
-        _keep(sortGridData(data, sortDir)[0]);
+        keep(sortGridData(data, sortDir)[0]);
       }),
       bench('[Atom] toggle sort', () => {
         sortDirAtom.value = sortDirAtom.value === 'asc' ? 'desc' : 'asc';
-        _keep(sortedRows.value[0]); // Principle 2: Details - consistent with vanilla [0] return value
+        keep(sortedRows.value[0]); // Principle 2: Details - consistent with vanilla [0] return value
       }),
       macroBenchOptions
     );
@@ -187,11 +178,11 @@ describe('Data Grid: Core Operations (1000 Rows)', () => {
     await bench.compare(
       bench('[Vanilla] switch filter', () => {
         selectedDepartment = selectedDepartment === 'Engineering' ? 'Sales' : 'Engineering';
-        _keep(data.filter((row) => row.department === selectedDepartment)[0]);
+        keep(data.filter((row) => row.department === selectedDepartment)[0]);
       }),
       bench('[Atom] switch filter', () => {
         departmentFilter.value = departmentFilter.value === 'Engineering' ? 'Sales' : 'Engineering';
-        _keep(filteredRows.value[0]); // Principle 2: Details - consistent [0] return value
+        keep(filteredRows.value[0]); // Principle 2: Details - consistent [0] return value
       }),
       macroBenchOptions
     );
@@ -212,11 +203,11 @@ describe('Data Grid: Core Operations (1000 Rows)', () => {
         const paginated = sortGridData(data, sortDirP)
           .filter((row) => row.department === 'Engineering')
           .slice(0, 20);
-        _keep(paginated[0]);
+        keep(paginated[0]);
       }),
       bench('[Atom] sort + filter + paginate', () => {
         sortDirComplex.value = sortDirComplex.value === 'asc' ? 'desc' : 'asc';
-        _keep(paginatedRowsComplex.value[0]); // Principle 2: Details - consistent [0] return value
+        keep(paginatedRowsComplex.value[0]); // Principle 2: Details - consistent [0] return value
       }),
       macroBenchOptions
     );
@@ -232,8 +223,8 @@ describe('Data Grid: Targeted Updates', () => {
 
   test('single cell update comparison', async ({ bench }) => {
     await bench.compare(
-      bench(`[Manual] update single cell (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`[Manual] update single cell (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           const nextRows = [...rowsAtom.peek()];
           const targetRow = nextRows[targetIdx];
           if (targetRow) {
@@ -242,8 +233,8 @@ describe('Data Grid: Targeted Updates', () => {
           rowsAtom.value = nextRows;
         }
       }),
-      bench(`[Lens] update single cell (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) {
+      bench(`[Lens] update single cell (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) {
           nameLens.value = `Updated ${i}`;
         }
       }),
@@ -288,7 +279,7 @@ describe('Complex Graph Architecture', () => {
       bench('pyramid pattern (50 levels)', () => {
         const first = pyramidBase[0];
         if (first) first.value += 1;
-        if (pyramidApex) _keep(pyramidApex.value);
+        if (pyramidApex) keep(pyramidApex.value);
       }),
       bench('mixed dependencies (100 atoms → 200 computeds)', () => {
         const first = mixedAtoms[0];
@@ -297,15 +288,15 @@ describe('Complex Graph Architecture', () => {
         for (const computedInstance of mixedComputeds) {
           last = computedInstance.value;
         }
-        _keep(last);
+        keep(last);
       }),
-      bench(`circular avoidance (x${repeats})`, () => {
+      bench(`circular avoidance (x${REPEATS})`, () => {
         let result: any;
-        for (let i = 0; i < repeats; i++) {
+        for (let i = 0; i < REPEATS; i++) {
           circularAtomA.value += 1;
           result = circularComputedAll.value;
         }
-        _keep(result);
+        keep(result);
       }),
       macroBenchOptions
     );
@@ -334,7 +325,7 @@ describe('Large Grid with Lenses (50x50)', () => {
   test('grid lens operations comparison', async ({ bench }) => {
     await bench.compare(
       bench('batch update: 10 random cells', () => {
-        _batch(() => {
+        batch(() => {
           for (const update of randomUpdates) {
             const cell = cellLenses[update.r]?.[update.c];
             if (cell) {
@@ -353,7 +344,7 @@ describe('Large Grid with Lenses (50x50)', () => {
           const row = cellLenses[r];
           if (row) {
             for (let c = 0; c < COLS; c++) {
-              _keep(row[c]?.value);
+              keep(row[c]?.value);
             }
           }
         }
@@ -383,8 +374,8 @@ describe('Recursive Lens Depth Stress', () => {
 
   test('lens depth comparison', async ({ bench }) => {
     await bench.compare(
-      bench(`read depth ${DEPTH} lens chain (x${repeats})`, () => {
-        for (let i = 0; i < repeats; i++) _keep(currentLens.value);
+      bench(`read depth ${DEPTH} lens chain (x${REPEATS})`, () => {
+        for (let i = 0; i < REPEATS; i++) keep(currentLens.value);
       }),
       bench(`update depth ${DEPTH} lens chain`, () => {
         currentLens.value = { child: 'done' };
@@ -398,15 +389,15 @@ describe('Memory & GC pressure', () => {
   test('memory and GC comparison', async ({ bench }) => {
     await bench.compare(
       bench('create and dispose 1000 units (atom/comp/effect)', () => {
-        const someAtom = _atom(0);
+        const someAtom = atom(0);
         const units: { dispose(): void }[] = [];
         for (let i = 0; i < 1000; i++) {
           if (i < 333) {
-            units.push(_atom(0));
+            units.push(atom(0));
           } else if (i < 666) {
-            units.push(_computed(() => someAtom.value + i));
+            units.push(computed(() => someAtom.value + i));
           } else {
-            units.push(_effect(() => _keep(someAtom.value), _benchEffectOptions));
+            units.push(effect(() => keep(someAtom.value), benchEffectOptions));
           }
         }
         for (const unit of units) {
@@ -416,8 +407,8 @@ describe('Memory & GC pressure', () => {
       }),
       bench('circular reference cleanup (100 cycles)', () => {
         for (let i = 0; i < 100; i++) {
-          const firstAtom = _atom<any>({ ref: null });
-          const secondAtom = _atom<any>({ ref: firstAtom });
+          const firstAtom = atom<any>({ ref: null });
+          const secondAtom = atom<any>({ ref: firstAtom });
           firstAtom.value = { ref: secondAtom };
           firstAtom.dispose();
           secondAtom.dispose();
@@ -431,17 +422,17 @@ describe('Memory & GC pressure', () => {
 describe('Large State Analysis', () => {
   test('large state comparison', async ({ bench }) => {
     await bench('10K entity state tree management', () => {
-      const state = _atom(initialLargeState);
+      const state = atom(initialLargeState);
 
-      const counts = _computed(() => ({
+      const counts = computed(() => ({
         usersCount: state.value.users.length,
         postsCount: state.value.posts.length,
         commentsCount: state.value.comments.length,
       }));
 
-      _keep(counts.value);
+      keep(counts.value);
       state.value = { ...state.value, users: [...state.value.users, { id: 1000, name: 'New' }] };
-      _keep(counts.value);
+      keep(counts.value);
       state.dispose();
     }).run(memoryBenchOptions);
   });
@@ -455,7 +446,7 @@ describe('Efficiency: Batching vs Manual Propagation', () => {
     let formRuns = 0;
     const effectInstance = effect(
       () => {
-        _keep(isFormValid.value);
+        keep(isFormValid.value);
         formRuns++;
       },
       { ...benchEffectOptions, sync: true }
@@ -465,15 +456,15 @@ describe('Efficiency: Batching vs Manual Propagation', () => {
       await bench.compare(
         bench('[Batch] form reset (20 fields)', () => {
           const nextVal = formFields[0]?.value === '' ? 'initial' : '';
-          _batch(() => {
+          batch(() => {
             for (const f of formFields) f.value = nextVal;
           });
-          _keep(formRuns);
+          keep(formRuns);
         }),
         bench('[Manual] form reset (20 fields)', () => {
           const nextVal = formFields[0]?.value === '' ? 'initial' : '';
           for (const f of formFields) f.value = nextVal;
-          _keep(formRuns);
+          keep(formRuns);
         }),
         macroBenchOptions
       );
@@ -487,13 +478,11 @@ describe('Stability: Component Churn & Memory', () => {
   test('component lifecycle', async ({ bench }) => {
     await bench('heavy component lifecycle (mount → update → unmount)', () => {
       const createComponent = (id: number) => {
-        const state = _atom({ id, data: 'initial' });
-        const derived = _computed(
-          () => `ID: ${state.value.id} - ${state.value.data.toUpperCase()}`
-        );
-        const stop = _effect(() => {
-          _keep(derived.value);
-        }, _benchEffectOptions);
+        const state = atom({ id, data: 'initial' });
+        const derived = computed(() => `ID: ${state.value.id} - ${state.value.data.toUpperCase()}`);
+        const stop = effect(() => {
+          keep(derived.value);
+        }, benchEffectOptions);
         return { state, stop };
       };
 
@@ -508,7 +497,7 @@ describe('Stability: Component Churn & Memory', () => {
         comp.stop.dispose();
       }
 
-      _keep(components.length);
+      keep(components.length);
     }).run(memoryBenchOptions);
   });
 });
@@ -521,24 +510,24 @@ describe('Search-as-you-type (1000 items)', () => {
     const sharedSearchResults = computed(() =>
       corpus.filter((item) => item.includes(queryAtom.value))
     );
-    const stopEffect = effect(() => _keep(sharedSearchResults.value.length), benchEffectOptions);
+    const stopEffect = effect(() => keep(sharedSearchResults.value.length), benchEffectOptions);
 
     try {
       await bench.compare(
         bench('[Vanilla] filter 1000 items on query change', () => {
           vanillaQuery = vanillaQuery === '' ? 'item 5' : '';
-          _keep(corpus.filter((item) => item.includes(vanillaQuery)).length);
+          keep(corpus.filter((item) => item.includes(vanillaQuery)).length);
         }),
         bench('[Atom] filter 1000 items (Fresh Computed each time)', () => {
           queryAtom.value = queryAtom.value === '' ? 'item 5' : '';
-          const searchResults = _computed(() =>
+          const searchResults = computed(() =>
             corpus.filter((item) => item.includes(queryAtom.value))
           );
-          _keep(searchResults.value.length);
+          keep(searchResults.value.length);
         }),
         bench('[Atom] filter 1000 items (Cached/Subscription overhead)', () => {
           queryAtom.value = queryAtom.value === '' ? 'item 5' : '';
-          _keep(sharedSearchResults.value.length);
+          keep(sharedSearchResults.value.length);
         }),
         macroBenchOptions
       );
@@ -570,7 +559,7 @@ describe('Shopping Cart Workflow', () => {
     const totalComputed = computed(() => subtotalComputed.value * (1 - couponAtom.value));
 
     const stopEffect = effect(() => {
-      _keep(totalComputed.value);
+      keep(totalComputed.value);
     }, benchEffectOptions);
 
     try {
@@ -578,12 +567,12 @@ describe('Shopping Cart Workflow', () => {
         bench('[Vanilla] add items → apply coupon → total', () => {
           vanillaCart = PRODUCTS.slice(0, 10).map((product) => ({ ...product, qty: 2 }));
           vanillaCoupon = vanillaCoupon === 0 ? 0.1 : 0;
-          _keep(calculateSubtotal(vanillaCart) * (1 - vanillaCoupon));
+          keep(calculateSubtotal(vanillaCart) * (1 - vanillaCoupon));
         }),
         bench('[Atom] add items → apply coupon → total', () => {
           cartAtom.value = PRODUCTS.slice(0, 10).map((product) => ({ ...product, qty: 2 }));
           couponAtom.value = couponAtom.value === 0 ? 0.1 : 0;
-          _keep(totalComputed.value);
+          keep(totalComputed.value);
         }),
         macroBenchOptions
       );
@@ -630,7 +619,7 @@ describe('Dashboard KPI Pipeline (10 sources → 5 KPIs → 1 summary)', () => {
     const summary = computed(() => kpi1.value + kpi2.value + kpi3.value + kpi4.value + kpi5.value);
 
     const stopEffect = effect(() => {
-      _keep(summary.value);
+      keep(summary.value);
     }, benchEffectOptions);
 
     try {
@@ -644,11 +633,11 @@ describe('Dashboard KPI Pipeline (10 sources → 5 KPIs → 1 summary)', () => {
           const k3 = v4 + v5;
           const k4 = v6 * v7;
           const k5 = v8 - v9;
-          _keep(k1 + k2 + k3 + k4 + k5);
+          keep(k1 + k2 + k3 + k4 + k5);
         }),
         bench('[Atom] update source → reactive KPI pipeline', () => {
           ds0.value = (ds0.value + 1) % 10000;
-          _keep(summary.value);
+          keep(summary.value);
         }),
         macroBenchOptions
       );
