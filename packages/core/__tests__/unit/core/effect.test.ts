@@ -2,7 +2,7 @@
  * @fileoverview Effect Behavior Tests
  */
 
-import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
+import { deferred, flushPromiseHandlers, silenceConsoleError } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import {
   aeNextTick,
@@ -119,7 +119,7 @@ describe('Effect', () => {
     ] as const)(
       'preserves existing dependency subscriptions when throwing %s',
       async (_label, throwAt) => {
-        vi.spyOn(console, 'error').mockImplementation(() => {});
+        silenceConsoleError();
         const firstAtom = atom(0);
         const secondAtom = atom(0);
         let shouldThrow = false;
@@ -158,7 +158,7 @@ describe('Effect', () => {
     );
 
     it('should handle cases where the dependency buffer is disposed mid-execution gracefully', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const someAtom = atom(0);
       let effectB: ReturnType<typeof effect> | null = null;
 
@@ -401,7 +401,7 @@ describe('Effect', () => {
 
   describe('errors & safeguards', () => {
     it('localizes execution errors & triggers onError without crashing flows', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const onError = vi.fn(() => {
         throw new Error('onError fail');
       });
@@ -424,7 +424,7 @@ describe('Effect', () => {
     });
 
     it('handles errors in synchronous cleanups and maintains reactivity', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const someAtom = atom(0);
       let runCount = 0;
 
@@ -452,7 +452,7 @@ describe('Effect', () => {
     });
 
     it('should remain reactive on subsequent runs after recovering from an error', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const someAtom = atom(0);
       let shouldThrow = false;
       let runs = 0;
@@ -505,7 +505,7 @@ describe('Effect', () => {
     });
 
     it('handles errors when a dependency subscription fails', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = silenceConsoleError();
       const onError = vi.fn();
       const badDep = atom(0);
       vi.spyOn(badDep, 'subscribe').mockImplementation(() => {
@@ -547,7 +547,7 @@ describe('Effect', () => {
     });
 
     it('should not log errors twice when infinite loop is detected', async () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = silenceConsoleError();
 
       const someAtom = atom(0);
       const effectInstance = effect(() => {
@@ -562,7 +562,7 @@ describe('Effect', () => {
     });
 
     it('does not track atom reads inside onError as effect dependencies', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const source = atom(0);
       const fallback = atom(10);
       let runCount = 0;
@@ -660,7 +660,7 @@ describe('Effect', () => {
     });
 
     it('should ignore async promise rejections after effect disposal', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const request = deferred<void>();
 
       const effectInstance = effect(() => request.promise);
@@ -673,7 +673,7 @@ describe('Effect', () => {
     });
 
     it('should ignore async promise rejections after effect re-execution (stale session)', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const someAtom = atom(0);
 
       const firstRequest = deferred<undefined>();
@@ -700,7 +700,7 @@ describe('Effect', () => {
     });
 
     it('safely handles errors from async execution', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
 
       const request = deferred<void>();
       effect(() => request.promise);
@@ -712,7 +712,7 @@ describe('Effect', () => {
     });
 
     it('safely handles errors from async cleanups', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
 
       const request = deferred<() => void>();
       const effectInstance = effect(() => request.promise);
@@ -728,8 +728,15 @@ describe('Effect', () => {
   });
 
   describe('frequency constraints & budgets', () => {
+    const INFINITE_LOOP_MESSAGE = expect.objectContaining({
+      message: expect.stringMatching(/Infinite loop detected/),
+    });
+    const PER_EFFECT_LOOP_MESSAGE = expect.objectContaining({
+      message: expect.stringMatching(/Infinite loop detected \(per-effect\)/),
+    });
+
     it('auto-disposes to prevent infinite loops and throws on run() after budget is exceeded', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const someAtom = atom(0);
 
       const effectInstance = effect(
@@ -749,7 +756,7 @@ describe('Effect', () => {
     });
 
     it('detects per-effect infinite loop, disposes looping effect, and preserves unrelated effects', () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const loopAtom = atom(0);
       const cleanAtom = atom(0);
       let executions = 0;
@@ -767,11 +774,7 @@ describe('Effect', () => {
         loopAtom.value = 1;
       });
 
-      expect(consoleSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/Infinite loop detected \(per-effect\)/),
-        })
-      );
+      expect(consoleSpy).toHaveBeenCalledWith(PER_EFFECT_LOOP_MESSAGE);
       expect(executions).toBeGreaterThan(SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_EFFECT);
       expect(executions).toBeLessThan(200);
       expect(looper.isDisposed).toBe(true);
@@ -781,7 +784,7 @@ describe('Effect', () => {
     });
 
     it('respects custom maxExecutionsPerFlush and completes normally within limit', () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const CUSTOM_LIMIT = 10;
       const count = atom(0);
       let customExecutions = 0;
@@ -798,11 +801,7 @@ describe('Effect', () => {
         count.value = 1;
       });
 
-      expect(consoleSpy).toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/Infinite loop detected \(per-effect\)/),
-        })
-      );
+      expect(consoleSpy).toHaveBeenCalledWith(PER_EFFECT_LOOP_MESSAGE);
       expect(customExecutions).toBeGreaterThan(CUSTOM_LIMIT);
       expect(customExecutions).toBeLessThan(SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_EFFECT);
 
@@ -822,15 +821,11 @@ describe('Effect', () => {
       });
 
       expect(safeExecutions).toBeGreaterThanOrEqual(SAFE_LIMIT);
-      expect(consoleSpy).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/Infinite loop detected/),
-        })
-      );
+      expect(consoleSpy).not.toHaveBeenCalledWith(INFINITE_LOOP_MESSAGE);
     });
 
     it('resets per-effect counter between flushes so accumulated count does not false-trigger', () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const HALF = Math.floor(SCHEDULER_CONFIG.MAX_EXECUTIONS_PER_EFFECT / 2);
       const count = atom(0);
 
@@ -850,11 +845,7 @@ describe('Effect', () => {
 
       expect(effectInstance.isDisposed).toBe(false);
       expect(effectInstance.executionCount).toBe(3);
-      expect(consoleSpy).not.toHaveBeenCalledWith(
-        expect.objectContaining({
-          message: expect.stringMatching(/Infinite loop detected/),
-        })
-      );
+      expect(consoleSpy).not.toHaveBeenCalledWith(INFINITE_LOOP_MESSAGE);
 
       effectInstance.dispose();
     });
@@ -914,7 +905,7 @@ describe('Effect', () => {
     });
 
     it('throws if global scheduler flush execution count limit is exceeded', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       vi.spyOn(globalScheduler, 'incrementFlushExecutionCount').mockImplementation(() => {
         throw new Error('Global flush limit exceeded');
       });
@@ -948,7 +939,7 @@ describe('Effect', () => {
     });
 
     it('disposes effect when executions per second limit is exceeded', async () => {
-      const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleSpy = silenceConsoleError();
       const someAtom = atom(0, { sync: true });
 
       const effectInstance = effect(

@@ -230,6 +230,8 @@ export const ERROR_MESSAGES = {
   EFFECT_CLEANUP_FAILED: 'Effect cleanup failed',
   EFFECT_DISPOSED: 'Attempted to run disposed effect',
 
+  ATOM_FLUSH_OVERFLOW: (maxRounds: number): string =>
+    `Maximum flush iterations (${maxRounds}) exceeded during synchronous atom notification. Possible infinite loop.`,
   SCHEDULER_FLUSH_OVERFLOW: (maxIterationsLimit: number, droppedJobsCount: number): string =>
     `Maximum flush iterations (${maxIterationsLimit}) exceeded. ${droppedJobsCount} jobs dropped. Possible infinite loop.`,
 

@@ -91,7 +91,7 @@ function flushAtomNotifications<T>(node: AtomRecord<T>): void {
 
   while ((node.flags & MASK) === SCHED) {
     if (flushRounds >= maxRounds) {
-      console.error(new SchedulerError(ERROR_MESSAGES.SCHEDULER_FLUSH_OVERFLOW(maxRounds, 0)));
+      console.error(new SchedulerError(ERROR_MESSAGES.ATOM_FLUSH_OVERFLOW(maxRounds)));
       clearScheduledNotification(node);
       break;
     }

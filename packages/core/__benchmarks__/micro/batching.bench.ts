@@ -7,8 +7,6 @@ import { describe, test } from 'vitest';
 import { atom, batch, computed, effect } from '../../dist';
 import { benchEffectOptions, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
-const _benchEffectOptions = benchEffectOptions;
-
 describe('Batching: Basic Operations', () => {
   test('basic batch operations', async ({ bench }) => {
     const atoms = Array.from({ length: REPEATS }, (_, i) => atom(i));
@@ -25,7 +23,7 @@ describe('Batching: Basic Operations', () => {
         {
           beforeAll: () => {
             activeEffects = atoms.map((someAtom) =>
-              effect(() => keep(someAtom.value), _benchEffectOptions)
+              effect(() => keep(someAtom.value), benchEffectOptions)
             );
           },
           afterAll: () => {
@@ -61,7 +59,7 @@ describe('Batching: Nesting Overhead', () => {
     const hookOptions = {
       beforeAll: () => {
         activeEffects = atoms.map((someAtom) =>
-          effect(() => keep(someAtom.value), _benchEffectOptions)
+          effect(() => keep(someAtom.value), benchEffectOptions)
         );
       },
       afterAll: () => {

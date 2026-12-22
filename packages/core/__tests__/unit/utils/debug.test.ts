@@ -62,14 +62,10 @@ describe('Debug System', () => {
       expect(debug.getDebugType(trackedComputed)).toBe('computed');
     });
 
-    it('should remain inert when debugging is disabled or input is invalid', () => {
-      debug.isEnabled = false;
-      const node = track(atom(100));
-      expect(debug.getDebugName(node)).toBeUndefined();
-
-      debug.isEnabled = true;
+    it('should return undefined for invalid inputs', () => {
       expect(debug.getDebugName(null)).toBeUndefined();
       expect(debug.getDebugName({})).toBeUndefined();
+      expect(debug.getDebugName('hello' as unknown as object)).toBeUndefined();
     });
 
     it('should update fallback name when attachDebugInfo updates type without customName', () => {
@@ -168,34 +164,29 @@ describe('Debug System', () => {
       const graph = debug.dumpGraph();
       expect(graph.some((e) => e.name === 'GCed_Node')).toBe(false);
     });
+  });
 
-    it('should return empty graph if debug is disabled', () => {
-      const node = track(atom(1, { name: 'Active_Node' }));
-      debug.registerNode(node as unknown as DebugNode);
+  describe('when disabled', () => {
+    it('remains inert across getDebugName, dumpGraph, registerNode, and attachDebugInfo', () => {
+      const existing = track(atom(1, { name: 'Active_Node' }));
+      debug.registerNode(existing as unknown as DebugNode);
 
       debug.isEnabled = false;
+      const ignored = track(atom(1, { name: 'Ignored_Node' }));
+      const ignoredId = (ignored as unknown as ReactiveRecord).id;
+
+      expect(debug.getDebugName(ignored)).toBeUndefined();
       expect(debug.dumpGraph()).toEqual([]);
-    });
-
-    it('should not register nodes when debug is disabled', () => {
-      debug.isEnabled = false;
-      const node = track(atom(1, { name: 'Ignored_Node' }));
-      const id = (node as unknown as ReactiveRecord).id;
-      debug.registerNode(node as unknown as DebugNode);
+      expect(debug.registerNode(ignored as unknown as DebugNode)).toBeUndefined();
+      expect(debug.attachDebugInfo({ id: 1 }, 'atom', 1)).toBeUndefined();
 
       debug.isEnabled = true;
-      expect(debug.dumpGraph().some((e) => e.id === id)).toBe(false);
+      expect(debug.dumpGraph().some((e) => e.id === ignoredId)).toBe(false);
     });
   });
 
   describe('diagnostic controller modes', () => {
     it('registerNode and attachDebugInfo edge cases', () => {
-      // Disabled mode
-      debug.isEnabled = false;
-      expect(debug.registerNode({ id: 1 })).toBeUndefined();
-      expect(debug.attachDebugInfo({ id: 1 }, 'atom', 1)).toBeUndefined();
-
-      debug.isEnabled = true;
       // Null / non-objects / undefined id
       expect(debug.registerNode(null as unknown as DebugNode)).toBeUndefined();
       expect(debug.registerNode({} as unknown as DebugNode)).toBeUndefined();
@@ -210,9 +201,6 @@ describe('Debug System', () => {
       debug.shouldTrackGraph = false;
       const node: DebugNode = { id: 1001 };
       expect(debug.attachDebugInfo(node, 'atom', 1001, undefined)).toBeUndefined();
-
-      // resolveIdentity with non-object primitive
-      expect(debug.getDebugName('hello' as unknown as object)).toBeUndefined();
 
       // attachDebugInfo customName update on existing entry (lines 137-138)
       const node2: DebugNode = { id: 1002 };

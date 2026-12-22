@@ -2,7 +2,7 @@
  * @fileoverview Computed Behavior Tests
  */
 
-import { deferred, flushPromiseHandlers } from '@tests/utils/test-helpers';
+import { deferred, flushPromiseHandlers, silenceConsoleError } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
 import { scheduler } from '@/core/scheduler';
 import {
@@ -281,7 +281,7 @@ describe('Computed', () => {
     });
 
     it('bumps version when recovering from an error to the previously cached value', () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const shouldFail = atom(false, { sync: true });
       const computedInstance = computed(
         () => {
@@ -439,7 +439,7 @@ describe('Computed', () => {
 
   describe('errors & error propagation', () => {
     it('should capture and expose computation errors', () => {
-      const consoleError = vi.spyOn(console, 'error').mockImplementation(() => {});
+      const consoleError = silenceConsoleError();
       const computedInstance = computed(
         () => {
           throw new Error('computation_failed');
@@ -530,7 +530,7 @@ describe('Computed', () => {
     });
 
     it('should recover from system error (ReferenceError) and maintain tracking context integrity', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
 
       const computed1 = computed(() => {
         throw new ReferenceError('Mock ReferenceError');
@@ -613,7 +613,7 @@ describe('Computed', () => {
     });
 
     it('should surface error state when lazy:false computation throws', () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const computedInstance = computed(
         () => {
           throw new Error('eager_failure');
@@ -626,7 +626,7 @@ describe('Computed', () => {
     });
 
     it('should clear error state when computation recovers from error', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       let shouldFail = true;
       const source = atom(0);
       const computedInstance = computed(() => {
@@ -658,7 +658,7 @@ describe('Computed', () => {
     });
 
     it('should clear lastError when downstream catches upstream computed error', () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const failing = computed(() => {
         throw new Error('upstream_error');
       });
@@ -699,7 +699,7 @@ describe('Computed', () => {
     });
 
     it('separates pendingValue, errorFallback, and cyclePolicy orthogonally', () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const pendingOnly = computed(() => new Promise<number>(() => {}), { pendingValue: -1 });
       expect(pendingOnly.value).toBe(-1);
 
@@ -852,7 +852,7 @@ describe('Computed', () => {
     });
 
     it('should call onError and set REJECTED state on async rejection', async () => {
-      vi.spyOn(console, 'error').mockImplementation(() => {});
+      silenceConsoleError();
       const onErrorSpy = vi.fn();
       const request = deferred<string>();
       const computedInstance = computed(() => request.promise, {

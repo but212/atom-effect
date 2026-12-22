@@ -137,7 +137,9 @@ describe('Atom', () => {
 
         // The cascade is cut off at the scheduler's flush limit instead of running forever.
         expect(errorSpy).toHaveBeenCalled();
-        expect(String(errorSpy.mock.calls[0]?.[0])).toMatch(/Maximum flush iterations/);
+        expect(String(errorSpy.mock.calls[0]?.[0])).toMatch(
+          /Maximum flush iterations \(\d+\) exceeded during synchronous atom notification/
+        );
         expect(someAtom.peek()).toBe(1 + SCHEDULER_CONFIG.MAX_FLUSH_ITERATIONS);
 
         // The atom is still usable once the runaway subscriber is detached.

@@ -1,3 +1,5 @@
+import { vi } from 'vitest';
+
 export function deferred<T>() {
   let resolve!: (value: T) => void;
   let reject!: (reason?: unknown) => void;
@@ -12,3 +14,5 @@ export async function flushPromiseHandlers(): Promise<void> {
   await Promise.resolve();
   await Promise.resolve();
 }
+
+export const silenceConsoleError = () => vi.spyOn(console, 'error').mockImplementation(() => {});

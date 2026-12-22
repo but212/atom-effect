@@ -7,8 +7,6 @@ import { describe, test } from 'vitest';
 import { atom, effect, untracked } from '../../dist';
 import { benchEffectOptions, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
-const _benchEffectOptions = benchEffectOptions;
-
 describe('Atoms: Core Operations', () => {
   const creationCases = [
     { name: 'baseline: plain object creation', create: (i: number) => ({ value: i }) },
@@ -50,7 +48,7 @@ describe('Atoms: Core Operations', () => {
         {
           beforeAll: () => {
             activeEffects = atoms.map((someAtom) =>
-              effect(() => keep(someAtom.value), _benchEffectOptions)
+              effect(() => keep(someAtom.value), benchEffectOptions)
             );
           },
           afterAll: () => {
@@ -72,7 +70,7 @@ describe('Atoms: Core Operations', () => {
         {
           beforeAll: () => {
             activeEffects = atoms.map((someAtom) =>
-              effect(() => keep(someAtom.value), _benchEffectOptions)
+              effect(() => keep(someAtom.value), benchEffectOptions)
             );
           },
           afterAll: () => {

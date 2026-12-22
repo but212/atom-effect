@@ -15,8 +15,6 @@ import {
   REPEATS,
 } from '../utils/setup.js';
 
-const _benchEffectOptions = benchEffectOptions;
-
 describe('Cold Start: First Evaluation', () => {
   test('cold start evaluation comparison', async ({ bench }) => {
     await bench.compare(
@@ -53,7 +51,7 @@ describe('Cold Start: First Evaluation', () => {
       bench(`[Atom] effect creation + first run + dispose (x${REPEATS})`, () => {
         for (let i = 0; i < REPEATS; i++) {
           const someAtom = atom(i);
-          const effectInstance = effect(() => keep(someAtom.value), _benchEffectOptions);
+          const effectInstance = effect(() => keep(someAtom.value), benchEffectOptions);
           effectInstance.dispose();
         }
       }),
@@ -69,7 +67,7 @@ describe('Steady State: Repeated Operations', () => {
     let warmSink = 0;
     const effectInstance = effect(() => {
       warmSink = warmComputed.value;
-    }, _benchEffectOptions);
+    }, benchEffectOptions);
 
     try {
       await bench.compare(
@@ -136,7 +134,7 @@ describe('Warm Cache: Computed & Effect', () => {
 
   test('warm effect repeated trigger', async ({ bench }) => {
     const source = atom(0);
-    const warmEffect = effect(() => keep(source.value), _benchEffectOptions);
+    const warmEffect = effect(() => keep(source.value), benchEffectOptions);
     keep(warmEffect); // prevent DCE
 
     try {

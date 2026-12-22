@@ -7,8 +7,6 @@ import { describe, test } from 'vitest';
 import { atom, computed, effect } from '../../dist';
 import { benchEffectOptions, keep, microBenchOptions, REPEATS } from '../utils/setup.js';
 
-const _benchEffectOptions = benchEffectOptions;
-
 describe('Effects: Life-cycle & Propagation', () => {
   test('lifecycle comparison', async ({ bench }) => {
     const lifecycleAtom = atom(0);
@@ -25,7 +23,7 @@ describe('Effects: Life-cycle & Propagation', () => {
       }),
       bench(`creation & disposal (x${REPEATS})`, () => {
         for (let i = 0; i < REPEATS; i++) {
-          const effectInstance = effect(lifecycleFn, _benchEffectOptions);
+          const effectInstance = effect(lifecycleFn, benchEffectOptions);
           effectInstance.dispose();
         }
       }),
@@ -69,7 +67,7 @@ describe('Effects: Life-cycle & Propagation', () => {
           beforeAll: () => {
             activeEffect = effect(() => {
               executionValue = comp.value;
-            }, _benchEffectOptions);
+            }, benchEffectOptions);
           },
           afterAll: () => {
             activeEffect.dispose();
@@ -90,7 +88,7 @@ describe('Effects: Life-cycle & Propagation', () => {
           return () => {
             cleaned++;
           };
-        }, _benchEffectOptions);
+        }, benchEffectOptions);
 
         for (let i = 0; i < REPEATS; i++) someAtom.value++;
         effectInstance.dispose();
