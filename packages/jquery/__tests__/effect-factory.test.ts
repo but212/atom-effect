@@ -1,12 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
-import {
-  registerMapEffect,
-  registerReactiveEffect,
-  withBatchedEffects,
-} from '@/core/effect-factory';
-import * as registry from '@/core/registry';
+import { registerMapEffect, registerReactiveEffect, withBatchedEffects } from '@/effect-factory';
 import $ from '@/index';
-import { createDeferred, setupDOMCleanup, silenceDebugError } from '../utils/test-helpers';
+import * as registry from '@/registry';
+import { createDeferred, setupDOMCleanup, silenceDebugError } from './utils/test-helpers';
 
 describe('Effect Factory', () => {
   const { appendToBody } = setupDOMCleanup();

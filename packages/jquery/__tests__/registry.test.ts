@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
-import * as registry from '@/core/registry';
 import $, { cleanup, disableAutoCleanup, enableAutoCleanup } from '@/index';
-import { setupDOMCleanup, silenceConsoleError, silenceDebugError } from '../utils/test-helpers';
+import { disablejQueryOverrides, enablejQueryOverrides } from '@/jquery-patch';
+import * as registry from '@/registry';
+import { setupDOMCleanup, silenceConsoleError, silenceDebugError } from './utils/test-helpers';
 
 describe('Binding Registry', () => {
   const { appendToBody } = setupDOMCleanup();

@@ -19,10 +19,10 @@ import {
   bindText,
   bindVisibility,
   mountComponent,
-} from '@/bindings/chainable';
-import { bindChecked, createInputBinding } from '@/bindings/input-binding';
-import { applyListBinding } from '@/bindings/list';
-import { cleanupTree } from '@/core/registry';
+} from '@/chainable';
+import { bindChecked, createInputBinding } from '@/input-binding';
+import { applyListBinding } from '@/list';
+import { cleanupTree } from '@/registry';
 import type {
   AsyncReactiveValue,
   BindingOptions,

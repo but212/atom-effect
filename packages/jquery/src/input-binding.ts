@@ -13,8 +13,8 @@
 
 import { type EffectObject, effect, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
-import { rawOff, rawOn } from '@/core/jquery-patch';
-import { onCleanup } from '@/core/registry';
+import { rawOff, rawOn } from '@/jquery-patch';
+import { onCleanup } from '@/registry';
 import type { ValOptions, WritableAtom } from '@/types';
 import { debug } from '@/utils/debug';
 

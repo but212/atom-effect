@@ -15,7 +15,7 @@
 import { type EffectObject, effect, isPromise, untracked } from '@but212/atom-effect';
 import { shallowEqual } from '@but212/atom-effect-utils';
 import $ from 'jquery';
-import { cleanupTree, onCleanup } from '@/core/registry';
+import { cleanupTree, onCleanup } from '@/registry';
 import type { ListKey, ListKeyFn, ListOptions, ReadonlyAtom } from '@/types';
 import { debug } from '@/utils/debug';
 import { sanitizeHtml } from '@/utils/sanitize';

@@ -1,7 +1,7 @@
 import $ from 'jquery';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { bindOn } from '@/bindings/chainable';
-import { setupDOMCleanup, silenceConsoleWarn } from '../utils/test-helpers';
+import { bindOn } from '@/chainable';
+import { setupDOMCleanup, silenceConsoleWarn } from './utils/test-helpers';
 import '@/index';
 
 describe('Chainable Methods', () => {

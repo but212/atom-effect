@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { injectKeyToHtml, type ListContext, resolveEventTarget } from '@/bindings/list';
-import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
-import * as registry from '@/core/registry';
 import $ from '@/index';
-import { createDeferred, setupDOMCleanup, silenceConsoleWarn } from '../utils/test-helpers';
+import { disablejQueryOverrides, enablejQueryOverrides } from '@/jquery-patch';
+import { injectKeyToHtml, type ListContext, resolveEventTarget } from '@/list';
+import * as registry from '@/registry';
+import { createDeferred, setupDOMCleanup, silenceConsoleWarn } from './utils/test-helpers';
 
 describe('$.atomList (Integration)', () => {
   const EXPANDO = 'data-test-expando';

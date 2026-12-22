@@ -8,7 +8,7 @@
 
 import { batch } from '@but212/atom-effect';
 import $ from 'jquery';
-import { cleanupDescendants, runRemovalTransaction } from '@/core/registry';
+import { cleanupDescendants, runRemovalTransaction } from '@/registry';
 import type { PatchOptions } from '@/types';
 
 /** Calls the original unpatched `$.fn.on`, bypassing event auto-batching. @internal */

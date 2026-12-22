@@ -21,7 +21,7 @@ import {
 } from '@but212/atom-effect';
 import $ from 'jquery';
 
-import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
+import { disablejQueryOverrides, enablejQueryOverrides } from '@/jquery-patch';
 import { registerJQueryPlugin } from '@/plugin';
 import type { AEJConfig } from '@/types';
 import { debug } from '@/utils/debug';
@@ -29,14 +29,14 @@ import { debug } from '@/utils/debug';
 registerJQueryPlugin();
 
 // Ships the `JQuery`/`JQueryStatic` augmentations in the emitted declarations.
-export type {} from './global';
+export type {} from '@/global';
 
 import {
   cleanupTree,
   configureAutoCleanup,
   disableAutoCleanup,
   enableAutoCleanup,
-} from './core/registry';
+} from '@/registry';
 
 export function initAEJ(config: AEJConfig = {}): void {
   const { patch = true, autoCleanup = true } = config;
@@ -62,7 +62,7 @@ $(() => {
   if (!currentWindow.AEJ_NO_AUTO_INIT) initAEJ();
 });
 
-export { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
+export { disablejQueryOverrides, enablejQueryOverrides } from '@/jquery-patch';
 export { disableAutoCleanup, enableAutoCleanup };
 
 /**

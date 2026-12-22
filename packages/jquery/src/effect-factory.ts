@@ -8,7 +8,7 @@
  */
 
 import { effect, isAtom, isPromise, untracked } from '@but212/atom-effect';
-import { onCleanup } from '@/core/registry';
+import { onCleanup } from '@/registry';
 import type { AsyncReactiveValue } from '@/types';
 import { debug } from '@/utils/debug';
 

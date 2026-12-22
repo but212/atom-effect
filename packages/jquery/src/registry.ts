@@ -8,15 +8,6 @@
  */
 
 import {
-  getNodeType,
-  getParentNode,
-  getRootNode,
-  getSelector,
-  isNodeConnected,
-  nodeContains,
-} from '@/utils';
-import { debug } from '@/utils/debug';
-import {
   type CleanupTask,
   cleanupSubtree,
   cleanupSubtreeDescendants,
@@ -28,7 +19,16 @@ import {
   isShadowRoot,
   registerCleanupTask,
   registerShadowChain,
-} from './node-cleanup';
+} from '@/node-cleanup';
+import {
+  getNodeType,
+  getParentNode,
+  getRootNode,
+  getSelector,
+  isNodeConnected,
+  nodeContains,
+} from '@/utils';
+import { debug } from '@/utils/debug';
 
 export { hasBind };
 

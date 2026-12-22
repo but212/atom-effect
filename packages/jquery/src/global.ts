@@ -32,8 +32,8 @@ import type {
   ListOptions,
   PrimitiveValue,
   ValOptions,
-} from './types';
-import type { debug } from './utils/debug';
+} from '@/types';
+import type { debug } from '@/utils/debug';
 
 declare global {
   interface Window {

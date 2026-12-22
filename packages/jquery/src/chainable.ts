@@ -12,14 +12,10 @@
 
 import { batch, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
-import { bindChecked, createInputBinding } from '@/bindings/input-binding';
-import {
-  registerMapEffect,
-  registerReactiveEffect,
-  withBatchedEffects,
-} from '@/core/effect-factory';
-import { rawOff, rawOn } from '@/core/jquery-patch';
-import { cleanupDescendants, cleanupTree, onCleanup, setTeardown } from '@/core/registry';
+import { registerMapEffect, registerReactiveEffect, withBatchedEffects } from '@/effect-factory';
+import { bindChecked, createInputBinding } from '@/input-binding';
+import { rawOff, rawOn } from '@/jquery-patch';
+import { cleanupDescendants, cleanupTree, onCleanup, setTeardown } from '@/registry';
 import type {
   AsyncReactiveValue,
   BindingOptions,
