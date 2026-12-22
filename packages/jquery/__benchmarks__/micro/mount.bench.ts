@@ -4,7 +4,27 @@
 
 import { describe, test } from 'vitest';
 import $, { cleanup } from '../../dist';
-import { buildDeepTree, microBenchOptions, withContainer } from '../utils/setup';
+import { microBenchOptions, withContainer } from '../utils/setup';
+
+const buildDeepTree = (
+  container: HTMLElement,
+  depth: number,
+  breadth: number,
+  onNode?: (node: HTMLElement, depthIndex: number, breadthIndex: number) => void
+): void => {
+  let currentLevel: HTMLElement[] = [container];
+  for (let depthIndex = 0; depthIndex < depth; depthIndex++) {
+    const nextLevel: HTMLElement[] = [];
+    for (const parent of currentLevel) {
+      for (let breadthIndex = 0; breadthIndex < breadth; breadthIndex++) {
+        const child = parent.appendChild(document.createElement('div'));
+        nextLevel.push(child);
+        onNode?.(child, depthIndex, breadthIndex);
+      }
+    }
+    currentLevel = nextLevel;
+  }
+};
 
 interface CounterProps {
   initialCount: number;

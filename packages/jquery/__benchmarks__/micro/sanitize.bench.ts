@@ -1,4 +1,5 @@
 import { describe, test } from 'vitest';
+// Internal module import: sanitize helpers and sanitizeCache are not re-exported from ../../dist.
 import {
   isDangerousCssValue,
   isDangerousUrl,

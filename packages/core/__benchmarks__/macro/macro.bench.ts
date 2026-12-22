@@ -7,16 +7,48 @@ import { describe, test } from 'vitest';
 import { atom, atomLens, batch, computed, effect } from '../../dist';
 import {
   benchEffectOptions,
-  type DataGridRow,
-  generateGridData,
-  generateSearchCorpus,
-  generateTodosBySizeKey,
   keep,
   macroBenchOptions,
   memoryBenchOptions,
   REPEATS,
-  type TodoItem,
 } from '../utils/setup.js';
+
+interface TodoItem {
+  id: number;
+  text: string;
+  completed: boolean;
+}
+
+interface DataGridRow {
+  id: number;
+  name: string;
+  department: string;
+}
+
+const SIZES = { small: 10, medium: 100, large: 1000 } as const;
+type SizeKey = keyof typeof SIZES;
+
+const generateGridData = (rows: number): DataGridRow[] => {
+  const departments = ['Engineering', 'Sales', 'Marketing', 'HR', 'Finance'];
+  const names = ['Alice', 'Bob', 'Charlie', 'David', 'Eve', 'Frank', 'Grace', 'Henry'];
+  return Array.from({ length: rows }, (_, i) => ({
+    id: i + 1,
+    name: `${names[i % names.length]} ${Math.floor(i / names.length)}`,
+    department: departments[i % departments.length] ?? 'Engineering',
+  }));
+};
+
+const generateTodosBySizeKey = (size: SizeKey): TodoItem[] =>
+  Array.from({ length: SIZES[size] }, (_, i) => ({
+    id: i + 1,
+    text: `Todo item ${i + 1}`,
+    completed: i % 3 === 0,
+  }));
+
+const generateSearchCorpus = (size: SizeKey): string[] => {
+  const words = ['apple', 'banana', 'cherry', 'date', 'elderberry', 'fig', 'grape', 'honeydew'];
+  return Array.from({ length: SIZES[size] }, (_, i) => `${words[i % words.length]} item ${i}`);
+};
 
 // --- Domain Helpers ---
 const filterTodos = (todos: TodoItem[], filter: 'all' | 'active' | 'completed') =>

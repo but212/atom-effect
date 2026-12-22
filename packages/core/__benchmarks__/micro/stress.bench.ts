@@ -5,17 +5,13 @@
 
 import { describe, test } from 'vitest';
 import { atom, computed } from '../../dist';
-import { keep, microBenchOptions } from '../utils/setup.js';
+import { buildComputedChain, keep, microBenchOptions } from '../utils/setup.js';
 
 describe('Stress Tests: Extreme Scale (1000)', () => {
   test('extreme scale propagation comparison', async ({ bench }) => {
     // 1 to 1 (Depth 1000)
     const depthSource = atom(0);
-    let depthTarget = computed(() => depthSource.value);
-    for (let i = 0; i < 1000; i++) {
-      const previousComputed = depthTarget;
-      depthTarget = computed(() => previousComputed.value + 1);
-    }
+    const depthTarget = buildComputedChain(depthSource, 1001);
     keep(depthTarget.value); // Initial computation
 
     // 1 to N (Fan Out 1000)
