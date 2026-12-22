@@ -7,6 +7,10 @@
 
 ### Core
 
+#### Added
+
+- **Exports**: Exported `shallowEqual` (moved from removed `@but212/atom-effect-utils`); `isPromise` is now implemented directly in `@but212/atom-effect`.
+
 #### Changed
 
 - **BREAKING** **Scheduler**: `globalScheduler.schedule()` returns `void` and throws `SchedulerError` on invalid jobs in `IS_DEV` (was `Result<void, Error>`); aggregate execution overflow is reported as `SchedulerError` with `code: 'ERR_AGGREGATE_EXECUTION_LIMIT'` (was `AggregateExecutionLimitError`). See [MIGRATION.md](./MIGRATION.md#core-scheduler-is_dev-composelens-and-error-_tag-changes) for when it throws.
@@ -56,6 +60,7 @@
 
 #### Removed
 
+- **BREAKING** **Package**: Removed `@but212/atom-effect-utils`; import `isPromise` and `shallowEqual` from `@but212/atom-effect` instead. `Equal`, `Merge`, `Prettify`, `UnionToIntersection`, and `mergeValues` are no longer publicly exported.
 - **BREAKING** **Result**: Removed `Result.isErr()`; check `!result.ok` instead.
 - **BREAKING** **SlotBuffer**: Removed `dispose()` alias; use `clear()` directly.
 

@@ -48,3 +48,15 @@ export function isComputed(targetValue: unknown): targetValue is ComputedAtom {
 export function isEffect(targetValue: unknown): targetValue is EffectObject {
   return isBranded(targetValue, BrandFlags.Effect);
 }
+
+/**
+ * Determines whether a value is a Promise or a Thenable.
+ */
+export function isPromise<T = unknown>(value: unknown): value is PromiseLike<T> {
+  return (
+    value instanceof Promise ||
+    (value !== null &&
+      (typeof value === 'object' || typeof value === 'function') &&
+      typeof (value as { then?: unknown }).then === 'function')
+  );
+}

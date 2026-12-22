@@ -10,7 +10,6 @@ Operational mandates for AI agents working on the `atom-effect` monorepo.
 
 - **`packages/core`**: The core reactive engine (Atoms, Computeds, Effects).
 - **`packages/jquery`**: jQuery bindings with automatic lifecycle management and security sanitization.
-- **`packages/utils`**: Shared utility types, equality/merge helpers, and internal type guards.
 - **`packages/configs`**: Shared build and test configurations.
 
 ## 3. Core Commands

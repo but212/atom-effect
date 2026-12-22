@@ -75,9 +75,7 @@
     "@vitest/coverage-v8": "catalog:test",
     "playwright": "catalog:test"
   },
-  "dependencies": {
-    "@but212/atom-effect-utils": "workspace:*"
-  },
+  "dependencies": {},
   "peerDependencies": {},
   "optionalDependencies": {}
 }

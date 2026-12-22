@@ -7,8 +7,8 @@
  * budgets and automated resource cleanup.
  */
 
-import { isPromise } from '@but212/atom-effect-utils';
 import { EffectError, invokeErrorHandler, wrapError } from '@/errors';
+import { isPromise } from '@/guards';
 import {
   BRAND,
   BrandFlags,

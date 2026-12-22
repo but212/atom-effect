@@ -1,12 +1,12 @@
 # Migration Guide
 
-Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effect-jquery`, and `@but212/atom-effect-utils`, newest first. Every section mirrors the matching entry in [CHANGELOG.md](./CHANGELOG.md).
+Breaking changes and upgrade steps for `@but212/atom-effect` and `@but212/atom-effect-jquery`, newest first. Every section mirrors the matching entry in [CHANGELOG.md](./CHANGELOG.md).
 
 | Version    | Package | Breaking change                                                                                                                  |
 | ---------- | ------- | -------------------------------------------------------------------------------------------------------------------------------- |
 | v0.36.0    | Core    | `globalScheduler.schedule()` returns `void`; `IS_DEV` static evaluation; `composeLens` and error `_tag` removed                  |
 | v0.36.0    | jQuery  | `.atomForm()`, `atomBind({ form })`, `FormOptions`, `refreshFormBinding()` removed                                               |
-| v0.36.0    | Utils   | `Result.isErr()` and `SlotBuffer.dispose()` removed                                                                              |
+| v0.36.0    | Utils   | `@but212/atom-effect-utils` removed (`isPromise`, `shallowEqual` moved to `@but212/atom-effect`); `Result.isErr()` and `SlotBuffer.dispose()` removed |
 | v0.35.0    | jQuery  | `$.route`, `$.atomFetch`, `$.useAtomComponent`, `$.provideAtom`, `$.injectAtom` and their types removed                          |
 | v0.35.0    | jQuery  | `$.atomNav` removed                                                                                                              |
 | v0.35.0    | jQuery  | `$.atomLens`, `$.composeLens`, `$.lensFor`, `$.mergeLenses`, `$.mergeAtoms`, `$.isComputed`, `$.isEffect`, `$.untracked` removed |
@@ -33,8 +33,9 @@ Breaking changes and upgrade steps for `@but212/atom-effect`, `@but212/atom-effe
 - `.atomForm()`, `atomBind({ form })`, `FormOptions`, and `refreshFormBinding()` are removed; use `.atomVal()` and `.atomChecked()` for two-way form control bindings.
 - The deprecated `DisposableWritableAtom` type alias is removed; use `WritableAtom`.
 
-### Utils: `Result.isErr()` and `SlotBuffer.dispose()` removed
+### Utils: Package removal and `Result` / `SlotBuffer` changes
 
+- `@but212/atom-effect-utils` is removed; import `isPromise` and `shallowEqual` from `@but212/atom-effect` instead. `Equal`, `Merge`, `Prettify`, `UnionToIntersection`, and `mergeValues` are no longer publicly exported.
 - `Result.isErr()` is removed; narrow `Err` by checking `!result.ok`.
 - `SlotBuffer.prototype.dispose()` is removed; call `buffer.clear()` directly.
 
