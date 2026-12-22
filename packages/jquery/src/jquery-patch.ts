@@ -8,6 +8,7 @@
 
 import { batch } from '@but212/atom-effect';
 import $ from 'jquery';
+import { hasChildNodes } from '@/dom-guard';
 import { cleanupDescendants, runRemovalTransaction } from '@/registry';
 import type { PatchOptions } from '@/types';
 
@@ -141,7 +142,7 @@ export function enablejQueryOverrides(options: PatchOptions = {}): void {
 
     $.fn.empty = function (this: JQuery) {
       for (const element of this) {
-        if (element?.hasChildNodes()) {
+        if (element && hasChildNodes(element)) {
           cleanupDescendants(element);
         }
       }

@@ -22,7 +22,8 @@ import type {
   ReadonlyAtom,
   WritableAtom,
 } from '@but212/atom-effect';
-import type { debug } from '@/utils';
+import type { debug } from '@/debug';
+import type { CleanupRoot } from '@/registry';
 
 /**
  * Role: Lifecycle Teardown
@@ -231,15 +232,18 @@ export interface AEJConfig {
    * Configuration for the automated MutationObserver cleanup system.
    * Set to false to manage reactive resource disposal manually.
    */
-  autoCleanup?: boolean | { root: Element | ShadowRoot | DocumentFragment };
+  autoCleanup?: boolean | { root: CleanupRoot };
 }
 
 export type { EffectCleanup, ReadonlyAtom, WritableAtom };
 
 declare global {
+  var __ATOM_DEBUG__: boolean | undefined;
+
   interface Window {
     $: JQueryStatic;
     jQuery: JQueryStatic;
+    AEJ_NO_AUTO_INIT?: boolean;
   }
 
   /**

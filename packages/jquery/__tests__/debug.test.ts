@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { getSelector } from '@/dom-guard';
 import $ from '@/index';
-import { getSelector } from '@/utils';
 import { setupDOMCleanup } from './test-helpers';
 
 describe('Debug Module (Black-box)', () => {

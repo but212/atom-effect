@@ -15,10 +15,10 @@
 import { type EffectObject, effect, isPromise, untracked } from '@but212/atom-effect';
 import { shallowEqual } from '@but212/atom-effect-utils';
 import $ from 'jquery';
-import { cleanupTree, onCleanup } from '@/registry';
+import { debug } from '@/debug';
+import { cleanupDescendants, cleanupTree, onCleanup } from '@/registry';
 import { sanitizeHtml } from '@/sanitize';
 import type { ListKey, ListKeyFn, ListOptions, ReadonlyAtom } from '@/types';
-import { debug } from '@/utils';
 
 interface ListSnapshot<T> {
   key: ListKey;
@@ -240,7 +240,9 @@ function commitRemoval<T>(listContext: ListContext<T>, nodes: Node[]): void {
   }
 }
 
-const HTML_TAG_START_REGEXP = /^\s*<([a-zA-Z][^\s/>]*)/;
+const HTML_OPENING_TAG_REGEXP = /^\s*<([a-zA-Z][^\s/>]*)((?:[^>"']|"[^"]*"|'[^']*')*)>/;
+const QUOTED_ATTR_VALUE_REGEXP = /"[^"]*"|'[^']*'/g;
+const DATA_ATOM_KEY_ATTR_REGEXP = /(?:\s|"|')data-atom-key(?:\s*=|\s|\/|$)/i;
 const HTML_ESCAPE_REGEXP = /[&"'<>]/g;
 const HTML_ESCAPE_MAP: Record<string, string> = {
   '&': '&amp;',
@@ -252,10 +254,13 @@ const HTML_ESCAPE_MAP: Record<string, string> = {
 
 /** Injects 'data-atom-key' attribute directly into an HTML string's root element. */
 export function injectKeyToHtml(html: string, key: string): string {
-  const match = html.match(HTML_TAG_START_REGEXP);
+  const match = html.match(HTML_OPENING_TAG_REGEXP);
   if (!match) return html;
 
-  const insertIndex = match[0].length;
+  const existingAttrs = (match[2] ?? '').replace(QUOTED_ATTR_VALUE_REGEXP, '""');
+  if (DATA_ATOM_KEY_ATTR_REGEXP.test(existingAttrs)) return html;
+
+  const insertIndex = html.indexOf(match[1] ?? '', match.index ?? 0) + (match[1]?.length ?? 0);
   const escapedKey = key.replace(HTML_ESCAPE_REGEXP, (ch) => HTML_ESCAPE_MAP[ch] ?? ch);
   return `${html.slice(0, insertIndex)} data-atom-key="${escapedKey}"${html.slice(insertIndex)}`;
 }
@@ -326,10 +331,16 @@ function handleEmpty<T>(
       removeNode(ctx, listSnapshot.node);
     }
   } else {
+    const container = $container[0];
     for (const listSnapshot of snapshots) {
-      for (const node of listSnapshot.node) cleanupTree(node);
+      for (const node of listSnapshot.node) {
+        if (node.parentNode !== container) cleanupTree(node);
+      }
     }
-    $container.empty();
+    if (container) {
+      cleanupDescendants(container);
+      container.replaceChildren();
+    }
   }
 
   if (empty) {
@@ -440,6 +451,7 @@ function placeItems<T>(
         }
       }
     }
+    cleanupDescendants(container);
     container.replaceChildren(documentFragment);
   } else {
     let next: Node | null = null;
@@ -465,6 +477,20 @@ function placeItems<T>(
       }
     }
   }
+
+  // Commit snapshots and key index before bind/onAdd callbacks so delegated
+  // events triggered synchronously inside lifecycle hooks resolve immediately.
+  ctx.snapshots = [];
+  const snapshotKeyToIndex = new Map<ListKey, number>();
+  for (const slot of slots) {
+    if (slot?.nodes) {
+      if (!snapshotKeyToIndex.has(slot.key)) {
+        snapshotKeyToIndex.set(slot.key, ctx.snapshots.length);
+      }
+      ctx.snapshots.push({ key: slot.key, item: slot.item, node: slot.nodes });
+    }
+  }
+  ctx.keyToIndex = snapshotKeyToIndex;
 
   const { onAdd, bind, update } = options;
 
@@ -581,6 +607,11 @@ export function applyListBinding<T>(
 
   let prevItems: T[] | undefined;
 
+  if (events) {
+    setupEvents(ctx, events);
+  }
+  instances.set(element, ctx);
+
   ctx.reactiveEffect = effect(() => {
     // Accessing .value establishes the reactive dependency.
     const items = source.value;
@@ -588,10 +619,12 @@ export function applyListBinding<T>(
 
     untracked(() => {
       if (items === prevItems) return;
-      prevItems = items;
 
       handleEmpty(ctx, count, empty);
-      if (count === 0) return;
+      if (count === 0) {
+        prevItems = items;
+        return;
+      }
 
       const isInitial = ctx.snapshots.length === 0 && ctx.removingNodes.size === 0;
 
@@ -622,27 +655,9 @@ export function applyListBinding<T>(
         }
       }
       placeItems(ctx, diff, options, isInitial);
-
-      // Snapshot current state and dense key-to-snapshot indices for the next O(N) diff cycle.
-      ctx.snapshots = [];
-      const snapshotKeyToIndex = new Map<ListKey, number>();
-      for (const slot of diff.slots) {
-        if (slot?.nodes) {
-          if (!snapshotKeyToIndex.has(slot.key)) {
-            snapshotKeyToIndex.set(slot.key, ctx.snapshots.length);
-          }
-          ctx.snapshots.push({ key: slot.key, item: slot.item, node: slot.nodes });
-        }
-      }
-      ctx.keyToIndex = snapshotKeyToIndex;
+      prevItems = items;
     });
   });
-
-  if (events) {
-    setupEvents(ctx, events);
-  }
-
-  instances.set(element, ctx);
 }
 
 /**

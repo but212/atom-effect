@@ -1126,6 +1126,18 @@ describe('$.atomList (Integration)', () => {
           expected: '<!DOCTYPE html><div></div>',
           exact: true,
         },
+        {
+          desc: 'self-closing boolean data-atom-key attribute',
+          input: '<div data-atom-key/>',
+          expected: '<div data-atom-key/>',
+          exact: true,
+        },
+        {
+          desc: 'data-atom-key immediately after quoted attribute value',
+          input: '<div id="a"data-atom-key="existing"></div>',
+          expected: '<div id="a"data-atom-key="existing"></div>',
+          exact: true,
+        },
       ])('handles $desc', ({ input, expected, exact }) => {
         const result = injectKeyToHtml(input, 'my-key');
         if (exact) {

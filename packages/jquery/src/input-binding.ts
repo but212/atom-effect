@@ -13,10 +13,10 @@
 
 import { type EffectObject, effect, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
+import { debug } from '@/debug';
 import { rawOff, rawOn } from '@/jquery-patch';
 import { onCleanup } from '@/registry';
 import type { ValOptions, WritableAtom } from '@/types';
-import { debug } from '@/utils';
 
 type FormElement = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 
@@ -272,28 +272,49 @@ export function bindChecked(element: HTMLElement, atom: WritableAtom<boolean>): 
   }
 
   const $element = $(element);
+  let disposed = false;
+  let reactiveEffect: EffectObject | undefined;
 
   const onChange = () => {
-    if (atom.peek() !== element.checked) {
-      atom.value = element.checked;
-      syncRadios(element);
+    if (disposed) return;
+    try {
+      if (atom.peek() !== element.checked) {
+        atom.value = element.checked;
+        syncRadios(element);
+      }
+    } catch (error) {
+      debug.warn('[atom-binding]', 'checked syncToAtom failed:', error);
     }
   };
 
   rawOn($element, 'change.atomRadioSync', onChange);
   onCleanup(element, () => {
-    rawOff($element, 'change.atomRadioSync', onChange);
+    if (disposed) return;
+    disposed = true;
+    try {
+      reactiveEffect?.dispose();
+    } finally {
+      rawOff($element, 'change.atomRadioSync', onChange);
+    }
   });
 
-  const fx = effect(() => {
+  // The initial evaluation can synchronously dispose the binding.
+  const runningEffect = effect(() => {
+    if (disposed) return;
     const isChecked = !!atom.value;
+    if (disposed) return;
     untracked(() => {
-      if (element.checked !== isChecked) {
-        element.checked = isChecked;
-        debug.domUpdated('[atom-binding]', element, 'checked', isChecked);
-        if (isChecked) syncRadios(element);
+      try {
+        if (element.checked !== isChecked) {
+          element.checked = isChecked;
+          debug.domUpdated('[atom-binding]', element, 'checked', isChecked);
+          if (isChecked) syncRadios(element);
+        }
+      } catch (error) {
+        debug.warn('[atom-binding]', 'checked syncToDom failed:', error);
       }
     });
   });
-  onCleanup(element, () => fx.dispose());
+  if (disposed) runningEffect.dispose();
+  else reactiveEffect = runningEffect;
 }

@@ -33,6 +33,8 @@ import {
   bindVisibility,
   mountComponent,
 } from '@/chainable';
+import { debug } from '@/debug';
+import { getNodeType } from '@/dom-guard';
 import { bindChecked, createInputBinding } from '@/input-binding';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/jquery-patch';
 import { applyListBinding } from '@/list';
@@ -55,7 +57,17 @@ import type {
   ValOptions,
   WritableAtom,
 } from '@/types';
-import { atomEachElement, debug } from '@/utils';
+
+function atomEachElement(
+  jqueryCollection: JQuery,
+  callback: (element: HTMLElement) => void
+): JQuery {
+  for (let i = 0, len = jqueryCollection.length; i < len; i++) {
+    const node = jqueryCollection[i];
+    if (node && getNodeType(node) === Node.ELEMENT_NODE) callback(node as HTMLElement);
+  }
+  return jqueryCollection;
+}
 
 function bindKeyMap<V>(
   $collection: JQuery,

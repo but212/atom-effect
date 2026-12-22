@@ -1,6 +1,7 @@
 import $ from 'jquery';
 import { describe, expect, expectTypeOf, it, vi } from 'vitest';
-import { bindOn, registerMapEffect, registerReactiveEffect, withBatchedEffects } from '@/chainable';
+import { bindOn } from '@/chainable';
+import { registerMapEffect, registerReactiveEffect, withBatchedEffects } from '@/effect-runner';
 import * as registry from '@/registry';
 import {
   createDeferred,

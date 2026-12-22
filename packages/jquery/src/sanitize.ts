@@ -14,7 +14,13 @@
  * each cycle to prevent state corruption during recursive sanitization (e.g., srcdoc).
  */
 
-import { debug, elementProto, getLocalName, getNodeType, getParentNode, nodeProto } from '@/utils';
+import {
+  captureNativeDom,
+  getLocalName,
+  getNodeType,
+  getParentNode,
+  type NativeDom,
+} from '@/dom-guard';
 
 const URL_ATTRIBUTES = new Set([
   'href',
@@ -134,80 +140,7 @@ const REGEX = {
   CSS_CLEAN: /\/\*[\s\S]*?\*\//g,
 } as const;
 
-interface NativeDom {
-  docCreateElement: (this: Document, tagName: string) => HTMLElement;
-  docCreateTreeWalker: (this: Document, root: Node, whatToShow: number) => TreeWalker;
-  elAttributesGet: (this: Element) => NamedNodeMap;
-  elInnerHtmlGet: (this: Element) => string;
-  elInnerHtmlSet: (this: Element, html: string) => void;
-  elSetAttribute: (this: Element, name: string, value: string) => void;
-  elRemoveAttribute: (this: Element, name: string) => void;
-  nodeAppendChild: <T extends Node>(this: Node, node: T) => T;
-  nodeFirstChildGet: (this: Node) => Node | null;
-  nodeReplaceChild: <T extends Node>(this: Node, node: Node, child: T) => T;
-  nodeTextContentGet: (this: Node) => string | null;
-  nodeTextContentSet: (this: Node, value: string | null) => void;
-  templateContentGet: (this: HTMLTemplateElement) => DocumentFragment;
-  walkerNextNode: (this: TreeWalker) => Node | null;
-}
-
-const validatedNativeDom: NativeDom | null = (() => {
-  const docProto = typeof Document === 'undefined' ? undefined : Document.prototype;
-  const templateProto =
-    typeof HTMLTemplateElement === 'undefined' ? undefined : HTMLTemplateElement.prototype;
-  const walkerProto = typeof TreeWalker === 'undefined' ? undefined : TreeWalker.prototype;
-
-  const elInnerHtml = elementProto
-    ? Object.getOwnPropertyDescriptor(elementProto, 'innerHTML')
-    : undefined;
-  const nodeTextContent = nodeProto
-    ? Object.getOwnPropertyDescriptor(nodeProto, 'textContent')
-    : undefined;
-  const elAttributesGet = elementProto
-    ? Object.getOwnPropertyDescriptor(elementProto, 'attributes')?.get
-    : undefined;
-  const nodeFirstChildGet = nodeProto
-    ? Object.getOwnPropertyDescriptor(nodeProto, 'firstChild')?.get
-    : undefined;
-  const templateContentGet = templateProto
-    ? Object.getOwnPropertyDescriptor(templateProto, 'content')?.get
-    : undefined;
-
-  if (
-    docProto?.createElement &&
-    docProto.createTreeWalker &&
-    elAttributesGet &&
-    elInnerHtml?.get &&
-    elInnerHtml.set &&
-    elementProto?.setAttribute &&
-    elementProto.removeAttribute &&
-    nodeProto?.appendChild &&
-    nodeFirstChildGet &&
-    nodeProto.replaceChild &&
-    nodeTextContent?.get &&
-    nodeTextContent.set &&
-    templateContentGet &&
-    walkerProto?.nextNode
-  ) {
-    return {
-      docCreateElement: docProto.createElement,
-      docCreateTreeWalker: docProto.createTreeWalker,
-      elAttributesGet,
-      elInnerHtmlGet: elInnerHtml.get,
-      elInnerHtmlSet: elInnerHtml.set,
-      elSetAttribute: elementProto.setAttribute,
-      elRemoveAttribute: elementProto.removeAttribute,
-      nodeAppendChild: nodeProto.appendChild,
-      nodeFirstChildGet,
-      nodeReplaceChild: nodeProto.replaceChild,
-      nodeTextContentGet: nodeTextContent.get,
-      nodeTextContentSet: nodeTextContent.set,
-      templateContentGet,
-      walkerNextNode: walkerProto.nextNode,
-    };
-  }
-  return null;
-})();
+const validatedNativeDom: NativeDom | null = captureNativeDom();
 
 function requireNativeDom(): NativeDom {
   if (!validatedNativeDom) {
@@ -519,7 +452,7 @@ export const sanitizeCache: Pick<typeof defaultPolicyCache, 'clear' | 'has' | 's
  * Sanitizes an HTML string based on the default security policy.
  *
  * When to use:
- * - Mandatory before injecting untrusted content via `atomHtml` or jQuery's `html()`.
+ * - Mandatory before injecting untrusted content via `atomHtml`.
  * - Establishing a security boundary between reactive state and the DOM.
  *
  * Caution:
@@ -568,14 +501,17 @@ export const isDangerousUrl = (attr: string, urlValue: string): boolean => {
   return (key === 'srcdoc' || URL_ATTRIBUTES.has(key)) && isDangerousUri(urlValue);
 };
 
+export type BlockedBindingReason = 'handler' | 'prop' | 'protocol';
+
 /**
  * Filters unsafe keys (`on*` handlers, `srcdoc`, and dangerous DOM properties)
- * from a reactive binding map.
+ * from a reactive binding map without coupling to caller-layer logging.
  * @internal
  */
 export function filterSafeBindingMap<T>(
   map: Record<string, T>,
-  isProperty: boolean
+  isProperty: boolean,
+  onBlocked?: (reason: 'handler' | 'prop', name: string) => void
 ): Map<string, T> {
   const safeMap = new Map<string, T>();
 
@@ -583,11 +519,11 @@ export function filterSafeBindingMap<T>(
     const lowerCaseName = name.toLowerCase();
 
     if (lowerCaseName.startsWith('on')) {
-      debug.warn('[atom-binding]', `Blocked handler: "${name}".`);
+      onBlocked?.('handler', name);
       continue;
     }
     if (lowerCaseName === 'srcdoc' || (isProperty && DANGEROUS_PROPS.has(name))) {
-      debug.warn('[atom-binding]', `Blocked prop: "${name}".`);
+      onBlocked?.('prop', name);
       continue;
     }
 
@@ -599,12 +535,14 @@ export function filterSafeBindingMap<T>(
 
 /**
  * Checks whether a reactive attribute or property value violates URL or CSS policies.
+ * Fails closed (`true`) if value coercion throws.
  * @internal
  */
 export function isUnsafeBindingValue(
   name: string,
   value: unknown,
-  caseInsensitiveStyle: boolean
+  caseInsensitiveStyle: boolean,
+  onBlocked?: (reason: 'protocol' | 'prop', name: string) => void
 ): boolean {
   let inspectable: string;
   if (typeof value === 'string') {
@@ -620,17 +558,18 @@ export function isUnsafeBindingValue(
     try {
       inspectable = String(value);
     } catch {
-      return false;
+      onBlocked?.('prop', name);
+      return true;
     }
   }
 
   if (isDangerousUrl(name, inspectable)) {
-    debug.warn('[atom-binding]', `Blocked protocol: "${name}".`);
+    onBlocked?.('protocol', name);
     return true;
   }
   const isStyle = caseInsensitiveStyle ? name.toLowerCase() === 'style' : name === 'style';
   if (isStyle && isDangerousCssValue(inspectable)) {
-    debug.warn('[atom-binding]', `Blocked prop: "${name}".`);
+    onBlocked?.('prop', name);
     return true;
   }
   return false;

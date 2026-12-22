@@ -2,20 +2,20 @@
  * @module Chainable Bindings
  *
  * Responsibility:
- * Extends the jQuery prototype (`$.fn`) with reactive binding methods, enabling
- * a declarative and chainable API for connecting DOM elements to atoms.
- *
- * Design Intent:
- * Provides a familiar jQuery-style interface that abstracts away the complexity
- * of reactive synchronization and automated lifecycle management.
+ * Provides single-element DOM binding adapters connecting reactive sources to
+ * DOM mutations, events, form bindings, and component lifecycles.
+ * (`$.fn` registration lives in `index.ts`.)
  */
 
-import { batch, effect, isAtom, isPromise, untracked } from '@but212/atom-effect';
+import { batch, untracked } from '@but212/atom-effect';
 import $ from 'jquery';
+import { debug } from '@/debug';
+import { registerMapEffect, registerReactiveEffect, withBatchedEffects } from '@/effect-runner';
 import { bindChecked, createInputBinding } from '@/input-binding';
 import { rawOff, rawOn } from '@/jquery-patch';
 import { cleanupDescendants, cleanupTree, onCleanup, setTeardown } from '@/registry';
 import {
+  type BlockedBindingReason,
   filterSafeBindingMap,
   isDangerousCssValue,
   isUnsafeBindingValue,
@@ -28,223 +28,9 @@ import type {
   CssBindings,
   PrimitiveValue,
 } from '@/types';
-import { debug } from '@/utils';
 
-interface BatchedTask {
-  isReactive: boolean;
-  run: () => void;
-}
-
-let activeCollector: BatchedTask[] | null = null;
-
-/**
- * Resolves the current value of a source (atom, function, or static value).
- * @internal
- */
-const getSourceValue = <T>(source: AsyncReactiveValue<T>): T | Promise<T> => {
-  if (isAtom(source)) return source.value;
-  if (typeof source === 'function') return (source as () => T | Promise<T>)();
-  return source;
-};
-
-/**
- * Logic: Monotonic Async Race Protection
- *
- * Strategy:
- * Assigns an incrementing ID to each update. If a promise resolves after a
- * newer update has started, the stale result is discarded to prevent UI flicker.
- *
- * @internal
- */
-function createAsyncRunner<T>(element: Element, debugType: string, updater: (value: T) => void) {
-  let activeVersion = 0;
-  let isDisposed = false;
-  let isCleanupRegistered = false;
-
-  const runUpdate = (targetValue: T, isAsync: boolean) => {
-    if (isDisposed) return;
-    untracked(() => {
-      try {
-        updater(targetValue);
-        debug.domUpdated(
-          '[atom-binding]',
-          element,
-          isAsync ? `${debugType} (async)` : debugType,
-          targetValue
-        );
-      } catch (error) {
-        debug.error(
-          '[atom-binding]',
-          `Updater failed: "${debugType}"${isAsync ? '' : ' (static)'}`,
-          error
-        );
-      }
-    });
-  };
-
-  return (value: T | Promise<T>) => {
-    const version = ++activeVersion;
-
-    if (!isPromise(value)) {
-      runUpdate(value, false);
-      return;
-    }
-
-    if (!isCleanupRegistered) {
-      onCleanup(element, () => {
-        isDisposed = true;
-      });
-      isCleanupRegistered = true;
-    }
-
-    value.then(
-      (resolved) => {
-        if (version === activeVersion) {
-          runUpdate(resolved, true);
-        }
-      },
-      (error) => {
-        if (version === activeVersion && !isDisposed) {
-          debug.error('[atom-binding]', `Updater failed: "${debugType}"`, error);
-        }
-      }
-    );
-  };
-}
-
-const isReactiveSource = (source: unknown): boolean =>
-  isAtom(source) || typeof source === 'function';
-
-function scheduleEffect(
-  element: Element,
-  hasReactive: boolean,
-  name: string,
-  run: () => void
-): void {
-  if (activeCollector) {
-    activeCollector.push({ isReactive: hasReactive, run });
-    return;
-  }
-  if (hasReactive) {
-    const fx = effect(run, { name });
-    onCleanup(element, () => fx.dispose());
-  } else {
-    run();
-  }
-}
-
-function registerEffect<T>(
-  element: Element,
-  hasReactive: boolean,
-  collect: () => T | Promise<T>,
-  updater: (value: T) => void,
-  debugType: string
-): void {
-  const runner = createAsyncRunner(element, debugType, updater);
-  scheduleEffect(element, hasReactive, debugType, () => runner(collect()));
-}
-
-/**
- * Logic: Reactive Value Binding
- * Establishes a reactive effect between a single source and a DOM element.
- *
- * Lifecycle: Resource Linking
- * The created effect is automatically registered with the global `registry`
- * and bound to the element's lifecycle for synchronous disposal.
- *
- * @internal
- */
-export function registerReactiveEffect<T>(
-  element: Element,
-  source: AsyncReactiveValue<T>,
-  updater: (value: T) => void,
-  debugType: string
-): void {
-  registerEffect(
-    element,
-    isReactiveSource(source),
-    () => getSourceValue(source),
-    updater,
-    debugType
-  );
-}
-
-/**
- * Optimization: Multi-Source Reactive Binding
- * Establishes a reactive effect between a map of sources and a DOM element.
- *
- * Optimization: Single-pass Collection
- * Replaces multiple array methods (map/filter/forEach) with a single for-loop
- * to reduce memory allocation and GC pressure during state changes.
- *
- * @internal
- */
-export function registerMapEffect<T>(
-  element: Element,
-  sourceMap: Record<string, AsyncReactiveValue<T>> | Map<string, AsyncReactiveValue<T>>,
-  updater: (map: Map<string, T>) => void,
-  debugType: string
-): void {
-  const entries =
-    sourceMap instanceof Map ? Array.from(sourceMap.entries()) : Object.entries(sourceMap);
-
-  const hasReactive = entries.some(([, source]) => isReactiveSource(source));
-
-  const collect = () => {
-    const resolvedMap = new Map<string, T>();
-    const promises: Promise<void>[] = [];
-
-    for (const [key, source] of entries) {
-      const value = getSourceValue(source);
-
-      if (isPromise(value)) {
-        promises.push(
-          (value as Promise<T>).then((resolvedValue) => {
-            resolvedMap.set(key, resolvedValue);
-          })
-        );
-      } else {
-        resolvedMap.set(key, value as T);
-      }
-    }
-
-    if (promises.length > 0) {
-      return Promise.all(promises).then(() => resolvedMap);
-    }
-    return resolvedMap;
-  };
-
-  registerEffect(element, hasReactive, collect, updater, debugType);
-}
-
-export function withBatchedEffects(element: Element, collect: () => void): void {
-  const tasks: BatchedTask[] = [];
-  const previousCollector = activeCollector;
-  activeCollector = tasks;
-  try {
-    collect();
-  } finally {
-    activeCollector = previousCollector;
-  }
-
-  if (tasks.length === 0) return;
-
-  const hasReactive = tasks.some((task) => task.isReactive);
-
-  // Constraint: Binding Isolation
-  // A source that throws while being read must not stop its siblings, matching
-  // the behavior of chained bindings that each own a separate effect.
-  const runAll = () => {
-    for (let i = 0; i < tasks.length; i++) {
-      try {
-        tasks[i]?.run();
-      } catch (error) {
-        debug.error('[atom-binding]', 'Updater failed: "batch"', error);
-      }
-    }
-  };
-
-  scheduleEffect(element, hasReactive, 'batch', runAll);
+function warnBlockedBinding(reason: BlockedBindingReason, name: string): void {
+  debug.warn('[atom-binding]', `Blocked ${reason}: "${name}".`);
 }
 
 export function bindText<T = unknown>(
@@ -258,6 +44,7 @@ export function bindText<T = unknown>(
     (rawValue) => {
       const textContent = formatter ? formatter(rawValue) : String(rawValue ?? '');
       if (element.textContent !== textContent) {
+        cleanupDescendants(element);
         element.textContent = textContent;
       }
     },
@@ -350,7 +137,9 @@ export function bindCss(element: HTMLElement, cssMap: CssBindings): void {
         const cssValueString = desc.unit ? `${value}${desc.unit}` : String(value);
 
         if (previousStyles.get(desc.property) !== cssValueString) {
-          if (!isDangerousCssValue(cssValueString)) {
+          if (isDangerousCssValue(cssValueString)) {
+            warnBlockedBinding('prop', desc.property);
+          } else {
             style.setProperty(desc.kebab, cssValueString);
           }
           previousStyles.set(desc.property, cssValueString);
@@ -370,7 +159,7 @@ function bindSafeMap<T, V>(
   applyValue: (name: string, value: V) => void,
   getInitialValue?: (name: string) => V
 ): void {
-  const safeMap = filterSafeBindingMap(sourceMap, isProperty);
+  const safeMap = filterSafeBindingMap(sourceMap, isProperty, warnBlockedBinding);
   const previousValues = new Map<string, V>();
   if (getInitialValue) {
     for (const name of safeMap.keys()) {
@@ -384,7 +173,7 @@ function bindSafeMap<T, V>(
     (states) => {
       for (const [name, rawValue] of states) {
         const value = normalizeValue(name, rawValue);
-        if (isUnsafeBindingValue(name, value, !isProperty)) continue;
+        if (isUnsafeBindingValue(name, value, !isProperty, warnBlockedBinding)) continue;
         if (previousValues.has(name) && previousValues.get(name) === value) continue;
 
         applyValue(name, value);
@@ -480,12 +269,17 @@ export function bindOn(
       rawOn($element, eventOrMap, listener);
       onCleanup(element, () => rawOff($element, eventOrMap, listener));
     } else {
+      // Capture the off method paired with the on() call so patch toggles cannot leak wrapped listeners.
+      const activeOff = $.fn.off as (...args: unknown[]) => JQuery;
       $element.on(eventOrMap, handler);
-      onCleanup(element, () => $element.off(eventOrMap, handler));
+      onCleanup(element, () => activeOff.call($element, eventOrMap, handler));
     }
   } else {
-    $element.on(eventOrMap);
-    onCleanup(element, () => $element.off(eventOrMap));
+    // Snapshot the event map so later caller mutations cannot affect unbinding.
+    const mapSnapshot = { ...eventOrMap };
+    const activeOff = $.fn.off as (...args: unknown[]) => JQuery;
+    $element.on(mapSnapshot);
+    onCleanup(element, () => activeOff.call($element, mapSnapshot));
   }
 }
 
