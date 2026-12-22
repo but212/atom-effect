@@ -6,11 +6,11 @@ Benchmarking suite for `@but212/atom-effect-jquery` to measure DOM binding perfo
 
 | Category | Key Metric | Value | Technical Context |
 | -------------------- | -------------------------- | ------------- | ------------------------------------ |
-| **Text Binding** | Update (100el × 50) | 1.7K ops/sec | Direct text node synchronization |
-| **Class Binding** | Toggle (100el × 100) | 1.8K ops/sec | Class list manipulation |
-| **List Render** | Reconciliation (100 items) | 3.0K ops/sec | Keyed 3-pass reconciliation |
-| **Input (DOM→Atom)** | 100 events | 4.0K ops/sec | Direct event-to-atom synchronization |
-| **Todo App** | Full workflow | 13.7K ops/sec | Batch-optimized workflow execution |
+| **Text Binding** | Update (100el × 50) | 1.5K ops/sec | Direct text node synchronization |
+| **Class Binding** | Toggle (100el × 100) | 1.6K ops/sec | Class list manipulation |
+| **List Render** | Reconciliation (100 items) | 2.8K ops/sec | Keyed 3-pass reconciliation |
+| **Input (DOM→Atom)** | 100 events | 4.4K ops/sec | Direct event-to-atom synchronization |
+| **Todo App** | Full workflow | 22.4K ops/sec | Batch-optimized workflow execution |
 
 ---
 
@@ -50,9 +50,9 @@ pnpm bench:macro
 
 Located in `__benchmarks__/micro/`, these test individual binding operations in isolation:
 
-- **Binding**: `atomText`, `atomHtml`, `atomClass`, `atomCss`, `atomAttr`, `atomProp`, `atomShow/Hide`, `atomBind`.
-- **List**: `atomList` initial render, append, removal, shuffle, and bind callbacks.
-- **Input**: `atomVal`, `atomChecked`, and debounced updates.
+- **Binding**: `atomText`, `atomHtml`, `atomClass`, `atomCss`, `atomShow`, `atomBind`.
+- **List**: `atomList` initial render, append, removal, and bind callbacks.
+- **Input**: `atomVal` and `atomChecked`.
 
 ### Macro-Benchmarks
 
@@ -87,7 +87,7 @@ Located in `__benchmarks__/macro/`, these test combined DOM scenarios:
 
 ## Latest Results
 
-**Version**: v0.34.0
+**Version**: v0.35.0
 **Last Updated**: 2026-06-20
 **Environment**:
 
@@ -101,11 +101,11 @@ Located in `__benchmarks__/macro/`, these test combined DOM scenarios:
 
 | Benchmark | Result | Technical Context |
 | ----------------------------------- | ------------- | -------------------------------------------------- |
-| atomText update (100el × 50) | 1.7K ops/sec | Frequency for 5,000 total text node updates |
-| atomClass toggle (100el × 100) | 1.8K ops/sec | Frequency for 10,000 total class list toggles |
-| atomList reconciliation (100 items) | 3.0K ops/sec | Frequency for 100-item reconciliation cycles |
-| atomVal DOM→Atom (100 events) | 4.0K ops/sec | Frequency for 100 sequential input events |
-| Todo full workflow | 13.7K ops/sec | Frequency for combined CRUD operations |
+| atomText update (100el × 50) | 1.5K ops/sec | Frequency for 5,000 total text node updates |
+| atomClass toggle (100el × 100) | 1.6K ops/sec | Frequency for 10,000 total class list toggles |
+| atomList reconciliation (100 items) | 2.8K ops/sec | Frequency for 100-item reconciliation cycles |
+| atomVal DOM→Atom (100 events) | 4.4K ops/sec | Frequency for 100 sequential input events |
+| Todo full workflow | 22.4K ops/sec | Frequency for combined CRUD operations |
 
 ## Contributing Benchmarks
 
@@ -119,7 +119,7 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md) for further details.
 ## Detailed Results
 
 **Last Updated**: 2026-06-20
-**Version**: v0.34.0
+**Version**: v0.35.0
 
 - **Node.js**: v22.x
 - **Browser**: Chromium (via Vitest browser mode)
@@ -136,86 +136,85 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md) for further details.
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ---------------------------------------------------------- | ------------ | --------- | -------- |
-| Native: create 100 text nodes | 8,335.92 | 0.1266 | 0.3000 |
-| jQuery: create 100 text elements | 2,290.65 | 0.4907 | 1.7000 |
-| atom-effect: create 100 text bindings (atomText) | 1,676.28 | 0.6582 | 3.2000 |
-| atom-effect: create 100 HTML bindings (atomHtml) | 1,022.82 | 1.0689 | 4.4300 |
-| Native: update text (100 elements x 50 updates) | 209.08 | 5.1185 | 14.6000 |
-| jQuery: update text (100 elements x 50 updates) | 94.06 | 11.1055 | 20.0120 |
-| atom-effect: update text (100 elements x 50 updates) | 1,687.47 | 0.6530 | 2.1000 |
-| atom-effect: update html (100 elements x 20 updates) | 1,011.52 | 1.0409 | 3.1000 |
-| atom-effect: toggle class (100 elements x 100 toggles) | 1,782.25 | 0.6134 | 2.5000 |
-| atom-effect: update CSS (100 elements x 50 updates) | 1,426.35 | 0.7611 | 4.1000 |
-| atom-effect: toggle visibility (100 elements x 50 toggles) | 985.99 | 1.0680 | 2.6400 |
+| Native: create 100 text nodes | 7,848.54 | 0.1430 | 0.4000 |
+| jQuery: create 100 text elements | 2,116.10 | 0.5213 | 2.8560 |
+| atom-effect: create 100 text bindings (atomText) | 1,530.45 | 0.7233 | 3.4000 |
+| atom-effect: create 100 HTML bindings (atomHtml) | 888.91 | 1.2116 | 4.4250 |
+| Native: update text (100 elements x 50 updates) | 189.58 | 5.6720 | 16.9070 |
+| jQuery: update text (100 elements x 50 updates) | 85.68 | 12.3660 | 26.6020 |
+| atom-effect: update text (100 elements x 50 updates) | 1,503.42 | 0.7296 | 3.4500 |
+| atom-effect: update html (100 elements x 20 updates) | 906.98 | 1.1579 | 3.3000 |
+| atom-effect: toggle class (100 elements x 100 toggles) | 1,584.88 | 0.6821 | 2.0750 |
+| atom-effect: update CSS (100 elements x 50 updates) | 1,327.39 | 0.8212 | 4.3000 |
+| atom-effect: toggle visibility (100 elements x 50 toggles) | 915.25 | 1.1419 | 3.5750 |
 
 #### Bindings: Two-way (Input/Checked)
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ----------------------------------------------------------- | ------------ | --------- | -------- |
 | atom → DOM: input val (100 inputs x 100 updates) | 181.06 | 5.5230 | 11.3000 |
-| checkbox toggle (100 elements x 100 toggles) | 795.42 | 1.3727 | 8.6720 |
+| checkbox toggle (100 elements x 100 toggles) | 734.89 | 1.4566 | 8.2280 |
 | textarea val (100 textareas x 100 updates) | 198.49 | 5.0380 | 9.8000 |
-| select single option (100 selects x 100 updates) | 243.24 | 4.2756 | 11.4670 |
-| select multiple options (100 selects x 50 updates) | 210.55 | 5.3835 | 23.7300 |
-| radio check toggle (100 radio groups x 100 updates) | 164.18 | 6.4215 | 13.4900 |
-| sequential chain calls (text+class+css+show) x 100 elements | 504.61 | 2.0733 | 6.3180 |
-| unified atomBind (text+class+css+show) x 100 elements | 581.24 | 1.8354 | 7.5000 |
+| select single option (100 selects x 100 updates) | 221.20 | 4.6509 | 11.2000 |
+| select multiple options (100 selects x 50 updates) | 187.86 | 5.9175 | 19.2270 |
+| radio check toggle (100 radio groups x 100 updates) | 144.92 | 7.1000 | 13.2000 |
+| sequential chain calls (text+class+css+show) x 100 elements | 490.73 | 2.1311 | 6.5310 |
+| unified atomBind (text+class+css+show) x 100 elements | 543.97 | 1.9324 | 7.1000 |
 
 #### List Rendering: atomList
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ------------------------------------------------------------ | ------------ | --------- | -------- |
-| jQuery: manual render 1000 items | 2,124.00 | 0.5137 | 1.4000 |
-| atom-effect: atomList render 1000 items | 292.86 | 3.6813 | 11.7120 |
-| atom-effect: atomList render 1000 items (with bind callback) | 92.53 | 11.2480 | 22.0100 |
+| jQuery: manual render 1000 items | 1,854.80 | 0.5896 | 1.6080 |
+| atom-effect: atomList render 1000 items | 259.87 | 4.0947 | 11.4680 |
+| atom-effect: atomList render 1000 items (with bind callback) | 78.84 | 13.0625 | 24.6140 |
 | Reconciliation: append 10 items to 100 | 2,615.22 | 0.3824 | 0.8000 |
 | Reconciliation: prepend 10 items to 100 | 2,653.00 | 0.3769 | 0.8000 |
-| Reconciliation: full shuffle 100 items | 2,014.93 | 0.5392 | 1.2000 |
-| Reconciliation: remove 50 items | 3,011.09 | 0.3848 | 0.8000 |
+| Reconciliation: remove 50 items | 2,805.19 | 0.4024 | 1.1150 |
 
 #### Mounting: Component Lifecycle
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ------------------------------------------------------- | ------------ | --------- | -------- |
-| atomMount initial setup (100 elements) | 1,354.02 | 0.8161 | 5.2750 |
-| atomMount replacement (1 element x 100 re-mounts) | 2,726.01 | 0.4064 | 0.8000 |
-| atomUnmount (100 elements) | 1,327.55 | 0.8269 | 3.7830 |
+| atomMount initial setup (100 elements) | 1,253.80 | 0.8632 | 2.7100 |
+| atomMount replacement (1 element x 100 re-mounts) | 2,455.35 | 0.4422 | 0.9000 |
+| atomUnmount (100 elements) | 1,172.19 | 0.9171 | 3.2900 |
 
 #### Sanitize: Safe Content & Vulnerability checks
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | -------------------------------------------------------- | ------------- | --------- | -------- |
 | sanitize medium safe HTML | 13,236,766.87 | 0.0001 | 0.0000 |
-| scrub blacklisted tags (script, iframe) | 77,885.68 | 0.0116 | 0.1000 |
-| scrub inline event attributes (onerror, onload, onclick) | 59,219.22 | 0.0152 | 0.1000 |
-| scrub recursively nested srcdoc payloads | 57,025.48 | 0.0155 | 0.1000 |
-| check safe vs unsafe URLs (100 runs) | 69,400.10 | 0.0128 | 0.1000 |
-| check safe vs unsafe CSS values (100 runs) | 64,416.16 | 0.0137 | 0.1000 |
-| mitigate complex DOM Clobbering payload | 70,008.77 | 0.0128 | 0.1000 |
+| scrub blacklisted tags (script, iframe) | 58,627.03 | 0.0152 | 0.1000 |
+| scrub inline event attributes (onerror, onload, onclick) | 63,278.90 | 0.0141 | 0.1000 |
+| scrub recursively nested srcdoc payloads | 50,936.51 | 0.0172 | 0.1000 |
+| check safe vs unsafe URLs (100 runs) | 61,034.85 | 0.0144 | 0.1000 |
+| check safe vs unsafe CSS values (100 runs) | 51,942.78 | 0.0166 | 0.1000 |
+| mitigate complex DOM Clobbering payload | 61,655.13 | 0.0143 | 0.1000 |
 
 #### Input Bindings: Event Propagation
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ------------------------------------------------------ | ------------ | --------- | -------- |
-| Standard input event propagation (100 events) | 4,006.47 | 0.2882 | 0.4000 |
-| IME Composition input overhead (50 composition cycles) | 3,113.21 | 0.3971 | 0.5000 |
-| Checkbox change event propagation (100 changes) | 7,190.85 | 0.1850 | 0.3000 |
+| Standard input event propagation (100 events) | 4,442.26 | 0.2597 | 0.4000 |
+| IME Composition input overhead (50 composition cycles) | 3,127.21 | 0.3895 | 0.6330 |
+| Checkbox change event propagation (100 changes) | 7,186.17 | 0.1943 | 0.3000 |
 
 #### Effect Factory: Binding Initialization
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ---------------------------------------------------------------- | ------------ | --------- | -------- |
-| Map reactive binding setup (atomClass with 5 keys x 20 elements) | 6,119.77 | 0.2275 | 0.7000 |
+| Map reactive binding setup (atomClass with 5 keys x 20 elements) | 5,318.16 | 0.2553 | 1.0000 |
 | Asynchronous path updates (10 elements x 50 updates) | 155.45 | 6.4359 | 6.7450 |
 
 #### Patch: jQuery method overrides overhead
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ---------------------------------------------------- | ------------ | --------- | -------- |
-| text() - Patch disabled (Native jQuery, 1000 calls) | 1,689.65 | 0.6401 | 0.8380 |
-| text() - Patch enabled (Reactive jQuery, 1000 calls) | 1,132.42 | 0.9739 | 2.2180 |
-| html() - Patch disabled (Native jQuery, 1000 calls) | 626.51 | 2.2305 | 6.8840 |
-| html() - Patch enabled (Reactive jQuery, 1000 calls) | 654.40 | 1.6018 | 6.0280 |
+| text() - Patch disabled (Native jQuery, 1000 calls) | 1,730.78 | 0.6373 | 0.8000 |
+| text() - Patch enabled (Reactive jQuery, 1000 calls) | 1,076.24 | 1.2990 | 2.3100 |
+| html() - Patch disabled (Native jQuery, 1000 calls) | 585.98 | 1.7817 | 6.1170 |
+| html() - Patch enabled (Reactive jQuery, 1000 calls) | 598.94 | 1.7372 | 6.1250 |
 
 #### List Diffing: Reconciliation computation overhead (1000 items)
 
@@ -231,8 +230,8 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md) for further details.
 
 | Benchmark Case | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | -------------------------------------------------------- | ------------ | --------- | -------- |
-| cleanup() - non-reactive 1000 elements tree scan | 1,108.98 | 0.9753 | 2.9500 |
-| cleanup() - reactive 1000 elements tree (mixed bindings) | 275.33 | 3.8573 | 10.1000 |
+| cleanup() - non-reactive 1000 elements tree scan | 1,106.77 | 0.9791 | 3.3790 |
+| cleanup() - reactive 1000 elements tree (mixed bindings) | 242.48 | 4.3860 | 11.6440 |
 
 ---
 
@@ -242,15 +241,15 @@ Refer to [CONTRIBUTING.md](../../../CONTRIBUTING.md) for further details.
 
 | Scenario | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | ------------------------------------------------------------------------------------ | ------------ | --------- | -------- |
-| Full Workflow (small): Add(20) → Toggle(10) → Filter(active) → Delete(5) → All | 13,743.44 | 0.0562 | 0.2000 |
+| Full Workflow (small): Add(20) → Toggle(10) → Filter(active) → Delete(5) → All | 22,411.74 | 0.0355 | 0.1000 |
 | Full Workflow (large): Add(100) → Toggle(50) → Filter(active) → Delete(25) → All | 28,354.55 | 0.0290 | 0.1000 |
-| Filter Toggling (500 items -> toggle active/completed/all 10 times) | 429.44 | 2.5447 | 8.7440 |
+| Filter Toggling (500 items -> toggle active/completed/all 10 times) | 475.97 | 2.2674 | 8.8780 |
 
 #### Dashboard & Reactive Topology
 
 | Scenario | ops/sec (Hz) | Mean (ms) | p99 (ms) |
 | --------------------------------------------------------------- | ------------ | --------- | -------- |
-| 100 widgets batch update (50 rounds) | 57.24 | 17.8165 | 28.9480 |
-| Mount/Unmount 100 components (10 cycles) | 32.23 | 31.9620 | 54.4100 |
-| Deep Propagation: 10-level Chain → 100 DOM Widgets (50 updates) | 1,132.29 | 0.9454 | 4.1680 |
-| Fan-out: 1 Atom → 100 Computed → 100 DOM Bindings | 1,046.26 | 1.0112 | 4.9130 |
+| 100 widgets batch update (50 rounds) | 65.27 | 15.6917 | 29.7600 |
+| Mount/Unmount 100 components (10 cycles) | 39.06 | 26.6158 | 50.2000 |
+| Deep Propagation: 10-level Chain → 100 DOM Widgets (50 updates) | 1,289.41 | 0.8529 | 2.1680 |
+| Fan-out: 1 Atom → 100 Computed → 100 DOM Bindings | 1,174.85 | 0.9026 | 3.5460 |
