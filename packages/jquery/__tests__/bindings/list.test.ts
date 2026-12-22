@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { injectKeyToHtml, type ListContext } from '@/bindings/list/dom';
-import { resolveEventTarget } from '@/bindings/list/index';
+import { injectKeyToHtml, type ListContext, resolveEventTarget } from '@/bindings/list';
+import { disablejQueryOverrides, enablejQueryOverrides } from '@/core/jquery-patch';
 import * as registry from '@/core/registry';
 import $ from '@/index';
 import { createDeferred, setupDOMCleanup, silenceConsoleWarn } from '../utils/test-helpers';
@@ -471,6 +471,53 @@ describe('$.atomList (Integration)', () => {
       await $.nextTick();
 
       expect(registry.hasBind(itemEl)).toBe(false);
+    });
+
+    it('should clean up child node bindings on empty without onRemove even when jQuery overrides are disabled', async () => {
+      disablejQueryOverrides();
+      try {
+        const list = $.atom(['item1']);
+
+        $container.atomList(list, {
+          key: (item) => item,
+          render: (item) => `<span class="item">${item}</span>`,
+        });
+        await $.nextTick();
+
+        const $item = $container.find('.item');
+        const itemEl = $item[0] as HTMLElement;
+        $item.atomText($.atom('initial'));
+        await $.nextTick();
+        expect(registry.hasBind(itemEl)).toBe(true);
+
+        list.value = [];
+        await $.nextTick();
+
+        expect(registry.hasBind(itemEl)).toBe(false);
+      } finally {
+        enablejQueryOverrides();
+      }
+    });
+
+    it('should remove trailing sibling nodes on ForceReplace when the first node was already detached', async () => {
+      const list = $.atom([{ id: 1, text: 'a' }]);
+
+      $container.atomList(list, {
+        key: (item) => item.id,
+        render: (item) =>
+          `<span class="first">${item.text}</span><em class="second">${item.text}</em>`,
+      });
+      await $.nextTick();
+
+      $container.find('.first')[0]?.remove();
+      expect($container.find('.second').length).toBe(1);
+
+      list.value = [{ id: 1, text: 'b' }];
+      await $.nextTick();
+
+      expect($container.find('.first').text()).toBe('b');
+      expect($container.find('.second').length).toBe(1);
+      expect($container.find('.second').text()).toBe('b');
     });
 
     it('should replace element with native DOM and invoke onAdd when ForceReplace occurs', async () => {
@@ -1001,6 +1048,34 @@ describe('$.atomList (Integration)', () => {
       const result = resolveEventTarget(ctx, element, $container[0] as HTMLElement);
       // Should be null because snapshots[0] is undefined
       expect(result).toBeNull();
+    });
+
+    it('ListContext resolveEventTarget does not coerce non-canonical keys to numeric keys', () => {
+      const $container = $('<div>');
+      const ctx: ListContext<string> = {
+        snapshots: [
+          { key: 0, item: 'zero', node: [] },
+          { key: 1, item: 'one', node: [] },
+        ],
+        removingNodes: new Set(),
+        keyToIndex: new Map<string | number, number>([
+          [0, 0],
+          [1, 1],
+        ]),
+        $emptyElement: null,
+        reactiveEffect: undefined,
+        $container,
+        onRemove: undefined,
+      };
+
+      const element = document.createElement('div');
+      for (const badKey of ['', '   ', '01']) {
+        element.setAttribute('data-atom-key', badKey);
+        expect(resolveEventTarget(ctx, element, $container[0] as HTMLElement)).toBeNull();
+      }
+
+      element.setAttribute('data-atom-key', '0');
+      expect(resolveEventTarget(ctx, element, $container[0] as HTMLElement)?.item).toBe('zero');
     });
 
     it('ListContext resolveEventTarget should work with SVGElement', () => {
