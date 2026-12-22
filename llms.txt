@@ -13,4 +13,3 @@
 - [Migration Guide](MIGRATION.md)
 - [Core Benchmarks](packages/core/docs/BENCHMARKS.md)
 - [jQuery Benchmarks](packages/jquery/docs/BENCHMARKS.md)
-- [Utilities Benchmarks](packages/utils/docs/BENCHMARKS.md)
