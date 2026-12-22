@@ -256,6 +256,16 @@ class ReactiveScheduler {
     this.schedule(job);
   }
 
+  #notifyOverflow(dropped: readonly SchedulerJob[], error: SchedulerError): void {
+    console.error(error);
+    if (!this.#onOverflowCallback) return;
+    try {
+      this.#onOverflowCallback(dropped.length, dropped.slice());
+    } catch {
+      /* Suppress */
+    }
+  }
+
   /**
    * Logic: Overflow Settlement
    * Shared tail of every overflow: reports the error, empties both queues,
@@ -268,20 +278,12 @@ class ReactiveScheduler {
    * until a clean drain re-arms recovery.
    */
   #settleOverflow(dropped: readonly SchedulerJob[], error: SchedulerError): void {
-    console.error(error);
-
     this.#activeJobBuffer.size = 0;
     this.#activeJobBuffer.items.length = 0;
     this.#standbyJobBuffer.size = 0;
     this.#standbyJobBuffer.items.length = 0;
 
-    if (this.#onOverflowCallback) {
-      try {
-        this.#onOverflowCallback(dropped.length, dropped.slice());
-      } catch {
-        /* Suppress */
-      }
-    }
+    this.#notifyOverflow(dropped, error);
 
     if (!this.#overflowRetryUsed && dropped.length > 0) {
       this.#overflowRetryUsed = true;
@@ -423,16 +425,15 @@ class ReactiveScheduler {
 
   /** @internal - Reports overflow from synchronous atom flush loops through the shared overflow hook. */
   reportSyncOverflow(job: SchedulerJob, error: SchedulerError): void {
-    console.error(error);
-    if (this.#onOverflowCallback && !this.#inSyncOverflow) {
-      this.#inSyncOverflow = true;
-      try {
-        this.#onOverflowCallback(1, [job]);
-      } catch {
-        /* Suppress */
-      } finally {
-        this.#inSyncOverflow = false;
-      }
+    if (this.#inSyncOverflow || !this.#onOverflowCallback) {
+      console.error(error);
+      return;
+    }
+    this.#inSyncOverflow = true;
+    try {
+      this.#notifyOverflow([job], error);
+    } finally {
+      this.#inSyncOverflow = false;
     }
   }
 

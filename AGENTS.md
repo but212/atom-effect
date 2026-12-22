@@ -40,6 +40,6 @@ Before completing any task, ensure:
 ## 6. Documentation Index
 
 - **Project Context (architecture, mental model, runtime behavior)**: [context.md](./context.md) — Core, jQuery
-- **jQuery Security Architecture**: [context.md §2.4](./context.md#24-security--sanitization-architecture)
+- **jQuery Security Architecture**: [context.md §4.3](./context.md#43-security--sanitization-architecture)
 - **jQuery Patterns & API**: [packages/jquery/README.md](./packages/jquery/README.md)
 - **Conventions**: [docs/convention.md](./docs/convention.md) — Git, Naming, Code Documentation, Markdown
