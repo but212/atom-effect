@@ -16,7 +16,7 @@ import $ from 'jquery';
 import { rawOff, rawOn } from '@/jquery-patch';
 import { onCleanup } from '@/registry';
 import type { ValOptions, WritableAtom } from '@/types';
-import { debug } from '@/utils/debug';
+import { debug } from '@/utils';
 
 type FormElement = HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement;
 

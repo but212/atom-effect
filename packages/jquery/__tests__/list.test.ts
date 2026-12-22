@@ -3,7 +3,7 @@ import $ from '@/index';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/jquery-patch';
 import { injectKeyToHtml, type ListContext, resolveEventTarget } from '@/list';
 import * as registry from '@/registry';
-import { createDeferred, setupDOMCleanup, silenceConsoleWarn } from './utils/test-helpers';
+import { createDeferred, setupDOMCleanup, silenceConsoleWarn } from './test-helpers';
 
 describe('$.atomList (Integration)', () => {
   const EXPANDO = 'data-test-expando';

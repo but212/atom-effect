@@ -1,6 +1,6 @@
 import $ from 'jquery';
 import { afterEach, vi } from 'vitest';
-import { debug } from '@/utils/debug';
+import { debug } from '@/utils';
 
 export const silenceConsoleError = () => vi.spyOn(console, 'error').mockImplementation(() => {});
 

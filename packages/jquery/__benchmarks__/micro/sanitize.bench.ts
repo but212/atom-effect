@@ -5,7 +5,7 @@ import {
   isDangerousUrl,
   sanitizeCache,
   sanitizeHtml,
-} from '../../src/utils/sanitize';
+} from '../../src/sanitize';
 import { microBenchOptions } from '../utils/setup';
 
 describe('Sanitize: Safe Content & Vulnerability checks', () => {

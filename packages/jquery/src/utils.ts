@@ -2,7 +2,8 @@
  * @module AEJUtilities
  *
  * Responsibility:
- * Provides low-level utility primitives for DOM inspection.
+ * Provides low-level utility primitives for DOM inspection and console/visual
+ * diagnostics for reactive jQuery bindings.
  *
  * Design Intent:
  * Provides stateless, high-performance helpers that abstract away browser
@@ -142,3 +143,81 @@ export function atomEachElement(
   }
   return jqueryCollection;
 }
+
+const ATTR_MARKER = 'data-atom-debug';
+const animations = new WeakMap<Element, Animation>();
+
+function triggerVisualHighlight(element: Element): void {
+  if (typeof element.animate !== 'function') return;
+
+  animations.get(element)?.cancel();
+
+  if (!element.hasAttribute(ATTR_MARKER)) {
+    element.setAttribute(ATTR_MARKER, '');
+  }
+
+  const highlightAnimation = element.animate(
+    [
+      { outline: '2px solid rgba(255, 68, 68, 0.9)', outlineOffset: '1px' },
+      { outline: '0px solid transparent', outlineOffset: '1px' },
+    ],
+    {
+      duration: 500,
+      easing: 'ease-out',
+    }
+  );
+
+  animations.set(element, highlightAnimation);
+  highlightAnimation.onfinish = () => animations.delete(element);
+}
+
+const globalScope = globalThis as {
+  __ATOM_DEBUG__?: boolean;
+  process?: { env?: { NODE_ENV?: string } };
+};
+const env = globalScope.process?.env?.NODE_ENV;
+let isEnabled =
+  globalScope.__ATOM_DEBUG__ === undefined
+    ? env !== 'production' && env !== undefined
+    : Boolean(globalScope.__ATOM_DEBUG__);
+
+/**
+ * Global diagnostic system for inspecting reactive behavior.
+ *
+ * @public
+ */
+export const debug = {
+  get enabled(): boolean {
+    return isEnabled;
+  },
+  set enabled(value: boolean) {
+    isEnabled = value;
+  },
+
+  warn(prefix: string, message: string, ...rest: unknown[]): void {
+    console.warn(`${prefix} ${message}`, ...rest);
+  },
+
+  error(prefix: string, message: string, cause: unknown): void {
+    console.error(`${prefix} ${message}`, cause);
+  },
+
+  domUpdated(
+    prefix: string,
+    target: Element | JQuery | null | undefined,
+    type: string,
+    value: unknown
+  ): void {
+    if (!isEnabled || !target) return;
+
+    const element =
+      target && typeof target === 'object' && 'jquery' in target
+        ? (target as JQuery)[0]
+        : (target as Element);
+
+    if (element instanceof Element && element.isConnected) {
+      console.log(`${prefix} DOM updated: ${getSelector(element)}.${type} =`, value);
+      triggerVisualHighlight(element);
+    }
+  },
+};

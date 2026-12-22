@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
 import $ from '@/index';
 import { disablejQueryOverrides, enablejQueryOverrides } from '@/jquery-patch';
-import { setupDOMCleanup } from './utils/test-helpers';
+import { setupDOMCleanup } from './test-helpers';
 
 describe('jQuery Patch (Lifecycle & Events)', () => {
   const { appendToBody } = setupDOMCleanup();

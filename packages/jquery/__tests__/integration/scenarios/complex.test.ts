@@ -1,7 +1,7 @@
 import type { WritableAtom } from '@but212/atom-effect';
 import { describe, expect, it } from 'vitest';
 import $ from '@/index';
-import { setupDOMCleanup } from '../../utils/test-helpers';
+import { setupDOMCleanup } from '../../test-helpers';
 
 describe('Complex App Scenarios', () => {
   const { appendToBody } = setupDOMCleanup();

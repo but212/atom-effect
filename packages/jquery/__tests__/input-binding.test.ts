@@ -1,7 +1,7 @@
 import $ from 'jquery';
 import { describe, expect, it, vi } from 'vitest';
 import type { EqualFn } from '@/types';
-import { setupDOMCleanup } from './utils/test-helpers';
+import { setupDOMCleanup } from './test-helpers';
 import '@/index';
 
 describe('Input Bindings (Two-way)', () => {

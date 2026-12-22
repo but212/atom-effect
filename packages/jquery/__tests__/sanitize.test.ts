@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import $ from '@/index';
-import { isDangerousCssValue, isDangerousUrl, sanitizeCache, sanitizeHtml } from '@/utils/sanitize';
+import { isDangerousCssValue, isDangerousUrl, sanitizeCache, sanitizeHtml } from '@/sanitize';
 import { setupDOMCleanup } from './test-helpers';
 
 // ─── Security Test Kit ───────────────────────────────────────────────────────
@@ -381,8 +381,8 @@ describe('Atom-Effect: Security Specification', () => {
     it('should fail closed when required native DOM operations are unavailable', async () => {
       vi.stubGlobal('TreeWalker', undefined);
       const withoutWalker = (await import(
-        /* @vite-ignore */ new URL('../../src/utils/sanitize.ts?no-walker', import.meta.url).href
-      )) as typeof import('@/utils/sanitize');
+        /* @vite-ignore */ new URL('../src/sanitize.ts?no-walker', import.meta.url).href
+      )) as typeof import('@/sanitize');
       const payload = '<script>alert(1)</script><img src=x onerror=alert(1)>';
       expect(() => withoutWalker.sanitizeHtml(payload)).toThrow(TypeError);
       expect(withoutWalker.sanitizeCache.has(payload)).toBe(false);
@@ -390,8 +390,8 @@ describe('Atom-Effect: Security Specification', () => {
       vi.unstubAllGlobals();
       vi.stubGlobal('Document', undefined);
       const withoutDocument = (await import(
-        /* @vite-ignore */ new URL('../../src/utils/sanitize.ts?no-document', import.meta.url).href
-      )) as typeof import('@/utils/sanitize');
+        /* @vite-ignore */ new URL('../src/sanitize.ts?no-document', import.meta.url).href
+      )) as typeof import('@/sanitize');
       expect(() => withoutDocument.sanitizeHtml('<p>Hello</p>')).toThrow(TypeError);
       expect(withoutDocument.sanitizeCache.has('<p>Hello</p>')).toBe(false);
     });

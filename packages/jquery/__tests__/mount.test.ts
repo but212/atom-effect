@@ -1,7 +1,7 @@
 import $ from 'jquery';
 import { describe, expect, it, vi } from 'vitest';
 import '@/index';
-import { setupDOMCleanup } from './utils/test-helpers';
+import { setupDOMCleanup } from './test-helpers';
 
 describe('Atom Mount (Component Lifecycle)', () => {
   const { appendToBody } = setupDOMCleanup();

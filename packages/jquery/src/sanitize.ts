@@ -14,8 +14,7 @@
  * each cycle to prevent state corruption during recursive sanitization (e.g., srcdoc).
  */
 
-import { elementProto, getLocalName, getNodeType, getParentNode, nodeProto } from '@/utils';
-import { debug } from '@/utils/debug';
+import { debug, elementProto, getLocalName, getNodeType, getParentNode, nodeProto } from '@/utils';
 
 const URL_ATTRIBUTES = new Set([
   'href',

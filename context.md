@@ -21,7 +21,7 @@ Only the most recent monotonic session token may commit state; superseded tokens
 
 - **Core — Async `computed()`**: Session-locked state machine; stale async results are discarded. `.value` throws `ComputedError` while pending unless `pendingValue` is set (which is returned instead).
 - **Core — `effect()` async cleanups**: Starting an execution invalidates earlier async cleanup sessions. A cleanup resolved by an older or disposed session cannot overwrite the current cleanup; it runs immediately and is discarded. Async rejections after disposal are ignored.
-- **jQuery — `createAsyncRunner` (`effect-factory.ts`)**: Monotonic `activeVersion` applies only the most recent Promise resolution; pending resolutions register cleanup hooks and are discarded after disposal. Patched `.detach()` preserves pending updates with the binding.
+- **jQuery — `createAsyncRunner` (`chainable.ts`)**: Monotonic `activeVersion` applies only the most recent Promise resolution; pending resolutions register cleanup hooks and are discarded after disposal. Patched `.detach()` preserves pending updates with the binding.
 
 ## 2. Push-Pull Graph, Batching & Execution Budgets
 
@@ -88,7 +88,7 @@ Pending removals cancel if ownership or connectivity is restored before teardown
 
 - **`atomList` async removal (`commitRemoval`)**: Tracks **node identity, not key**. Entering `onRemove` strips `data-atom-key`; if any pending node is re-bound live carrying `data-atom-key` before resolution, `commitRemoval` aborts teardown. Applies to persistent `Element`/`jQuery`/`DocumentFragment` renders only (string `render` rebuilds via `replaceChildren` each cycle).
 - **`atomList` reconciliation**: 3-pass pipeline — (1) head/tail fast-forward, (2) middle-range diff via persistent key map, (3) reverse-order `insertBefore`; cold start concatenates sanitized HTML, parses with `$.parseHTML()`, and inserts via `replaceChildren`. Duplicate keys log a warning and render fresh nodes without dropping data (superseded nodes tear down via `onRemove`). Disposing/replacing a list synchronously cleans snapshot and pending-removal nodes.
-- **DOM registry & `MutationObserver` (`node-cleanup.ts`, `registry.ts`)**: `nodeTasks` (`WeakMap<Element, CleanupTask[]>`) stores per-element cleanup tasks; `shadowRoots` (`WeakMap<Element, ShadowRoot>`) independently tracks managed Shadow hosts. Bound elements carry `_aes-bound` / `_aes-has-shadow` (`getElementsByClassName` O(1) early exit). Global observer on configured `root` (default `document.body`) defers `cleanupTree()` to a microtask; re-insertion before delivery aborts cleanup. Owners can idempotently unregister their cleanup task without affecting a newer manager. `cleanupTree()` traverses both open and closed `ShadowRoot`s.
+- **DOM registry & `MutationObserver` (`registry.ts`)**: `nodeTasks` (`WeakMap<Element, CleanupTask[]>`) stores per-element cleanup tasks; `shadowRoots` (`WeakMap<Element, ShadowRoot>`) independently tracks managed Shadow hosts. Bound elements carry `_aes-bound` / `_aes-has-shadow` (`getElementsByClassName` O(1) early exit). Global observer on configured `root` (default `document.body`) defers `cleanupTree()` to a microtask; re-insertion before delivery aborts cleanup. Owners can idempotently unregister their cleanup task without affecting a newer manager. `cleanupTree()` traverses both open and closed `ShadowRoot`s.
 
 ## 4. Execution & Security Boundaries
 
