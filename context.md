@@ -27,7 +27,7 @@ Only the most recent monotonic session token may commit state; superseded tokens
 
 ### 2.1 Propagation Lifecycle & Monomorphism
 
-Deterministic push-pull graph of three node roles. Nodes are flat data records with fixed field layouts; transitions live in modular functions (`base.ts`, `tracker.ts`).
+Deterministic push-pull graph of three node roles. Nodes are flat data records with fixed field layouts; transitions live in modular functions (`internal/subscription.ts`, `internal/tracking.ts`, `internal/primitives.ts`, `guards.ts`).
 
 | Role | Factory | Input | Output | Characteristic |
 | :--- | :--- | :--- | :--- | :--- |
@@ -66,7 +66,7 @@ Scheduler overflow paths share `console.error` + suppressed `onOverflow` dispatc
 
 ### 2.5 `SlotBuffer<T>` Contract (Core)
 
-Ordered collection (`packages/core/src/slot-buffer.ts`) for reactive dependency tracking:
+Ordered collection (`packages/core/src/internal/slot-buffer.ts`) for reactive dependency tracking:
 
 - **Lock-deferred compaction**: Unlocked `remove()` compacts immediately (`length === size`); removals during locked iteration mask slots as `null` and defer `compact()` until lock count reaches zero.
 - **Iteration safety**: Traversal is not snapshot-isolated; callbacks must not rely on items added/removed mid-pass being visited.
@@ -95,7 +95,7 @@ Pending removals cancel if ownership or connectivity is restored before teardown
 ### 4.1 Error Boundary Model (Core)
 
 - **Synchronous boundaries**: Argument validation (`.subscribe()`, `scheduler.schedule()`, `batch()` in `IS_DEV`) and budget checks (`validateEffectBudget()`, `scheduler.incrementFlushExecutionCount()`) throw `AtomError` / `EffectError` / `SchedulerError` (or `TypeError` in `batch()`) directly. `Executable.execute()` is uniformly `void`.
-- **`errorFallback` & circularity**: Ordinary computation failures are caught internally, returning `errorFallback` (if set) and recording `lastError` until the next successful recomputation. Circular derivations (`RECOMPUTING | CHECKING_DIRTY`) throw `ComputedError` unless `cyclePolicy: 'fallback'` is set. `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged.
+- **`errorFallback` & circularity**: Ordinary computation failures are caught internally, returning `errorFallback` (if set) and recording `lastError` until the next successful recomputation. Circular derivations (`RECOMPUTING | CHECKING_DIRTY`) throw `ComputedError` unless `cyclePolicy: 'fallback'` is set (which returns `errorFallback` directly on re-entry as a base case without entering `REJECTED`, recording `lastError`, or tracking the cyclic back-edge). `RangeError`, `ReferenceError`, and `SyntaxError` escape unchanged synchronously; inside async settlement (`deferIfStale()`), they converge to `REJECTED` wrapped in `ComputedError` (`cause` preserved) to avoid unhandled rejections.
 - **Asynchronous scheduler isolation**: Failed flush jobs wrap in `SchedulerError` and log — never unhandled rejections.
 - **`serializeError(error)`**: Serializes `Error` values and recursively copies objects/arrays (including top-level non-`Error` objects/arrays), replacing active circular ancestor references with `[Circular Reference]`; primitives, `null`, and `undefined` return unchanged.
 

@@ -8,7 +8,7 @@
  */
 
 import { isPromise } from '@but212/atom-effect-utils';
-import { isSessionStale } from '@/base';
+import { EffectError, invokeErrorHandler, wrapError } from '@/errors';
 import {
   BRAND,
   BrandFlags,
@@ -18,13 +18,13 @@ import {
   IS_DEV,
   SCHEDULER_CONFIG,
   UNINITIALIZED_EPOCH,
-} from '@/constants';
-import { debug } from '@/debug';
-import { EffectError, invokeErrorHandler, wrapError } from '@/errors';
-import { generateId } from '@/runtime';
-import { isSchedulerOverflowError, runInFlushScope, scheduler } from '@/scheduler';
-import type { SlotBuffer } from '@/slot-buffer';
-import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from '@/tracker';
+} from '@/internal/constants';
+import { debug } from '@/internal/debug';
+import { generateId } from '@/internal/primitives';
+import { isSchedulerOverflowError, runInFlushScope, scheduler } from '@/internal/scheduler';
+import type { SlotBuffer } from '@/internal/slot-buffer';
+import { isSessionStale } from '@/internal/subscription';
+import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from '@/internal/tracking';
 import type {
   DependencyId,
   DependencyLink,
@@ -46,8 +46,8 @@ interface EffectRecord extends EffectObject, Subscriber, TrackerNode {
   flags: number;
   readonly id: DependencyId;
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _trackEpoch: number;
   _trackCount: number;
+  _seenDeps: Set<ReactiveRecord> | null;
   _sessionId: number;
   _nextEpoch: number;
 
@@ -266,8 +266,8 @@ function createEffectRecord(effectCallback: EffectFunction, options?: EffectOpti
   node.flags = options?.sync ? FLAGS.EFFECT_SYNC : 0;
   (node as { id: DependencyId }).id = generateId();
   node._depSlots = null;
-  node._trackEpoch = 0;
   node._trackCount = 0;
+  node._seenDeps = null;
   node._sessionId = 0;
   node._nextEpoch = UNINITIALIZED_EPOCH;
 

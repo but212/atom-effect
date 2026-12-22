@@ -19,7 +19,7 @@ import {
   effect,
   isComputed,
 } from '@/index';
-import { scheduler } from '@/scheduler';
+import { scheduler } from '@/internal/scheduler';
 import type { ReactiveRecord } from '@/types';
 
 describe('Computed', () => {
@@ -423,18 +423,49 @@ describe('Computed', () => {
   });
 
   describe('lastError', () => {
-    it('should prevent dependency leakage through meta-state access', () => {
-      const dependency = atom(0);
-      const child = computed(() => dependency.value);
-      const parent = computed(() => child.lastError !== null);
+    it('tracks meta-state reactively when an evaluated node transitions between resolved and rejected', () => {
+      const shouldFail = atom(false);
+      const child = computed(() => {
+        if (shouldFail.value) throw new Error('boom');
+        return 1;
+      });
+      expect(child.value).toBe(1);
 
       const spy = vi.fn();
-      const tracker = computed(() => parent.lastError !== null);
+      const tracker = computed(() => child.lastError !== null);
       tracker.subscribe(spy);
-      tracker.value;
+      expect(tracker.value).toBe(false);
 
-      dependency.value = 1;
-      expect(spy).not.toHaveBeenCalled();
+      shouldFail.value = true;
+      expect(spy).toHaveBeenCalledTimes(1);
+      expect(child.lastError).toBeNull();
+      expect(() => child.value).toThrow(ComputedError);
+      expect(tracker.value).toBe(true);
+    });
+
+    it('converges system errors thrown inside deferIfStale() into REJECTED state instead of unhandled rejection', async () => {
+      const failingDep = computed(() => {
+        throw new ReferenceError('boom');
+      });
+      const asyncNode = computed(
+        async () => {
+          try {
+            void failingDep.value;
+          } catch {
+            // Swallow sync system error so asyncNode enters PENDING while keeping failingDep tracked.
+          }
+          return 1;
+        },
+        { pendingValue: 0 }
+      );
+
+      expect(asyncNode.value).toBe(0);
+      expect(asyncNode.state).toBe(AsyncState.PENDING);
+
+      await flushPromiseHandlers();
+
+      expect(asyncNode.state).toBe(AsyncState.REJECTED);
+      expect(asyncNode.lastError?.cause).toBeInstanceOf(ReferenceError);
     });
   });
 
@@ -727,7 +758,8 @@ describe('Computed', () => {
         () => selfCycleFallback.value + 1,
         { errorFallback: 0, cyclePolicy: 'fallback' }
       );
-      expect(selfCycleFallback.value).toBe(0);
+      // Re-entry returns errorFallback (0) as the recursive base case -> 0 + 1 = 1
+      expect(selfCycleFallback.value).toBe(1);
 
       // @ts-expect-error cyclePolicy: 'fallback' requires errorFallback
       computed(() => 1, { cyclePolicy: 'fallback' });

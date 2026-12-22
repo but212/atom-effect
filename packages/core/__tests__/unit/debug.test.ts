@@ -209,8 +209,8 @@ describe('Debug System', () => {
     });
 
     it('ProdDebugController behaves as expected when dev mode is production', async () => {
-      vi.doMock('@/constants', async () => {
-        const actual = await vi.importActual<Record<string, unknown>>('@/constants');
+      vi.doMock('@/internal/constants', async () => {
+        const actual = await vi.importActual<Record<string, unknown>>('@/internal/constants');
         return {
           ...actual,
           IS_DEV: false,
@@ -219,7 +219,7 @@ describe('Debug System', () => {
 
       try {
         // @ts-expect-error
-        const debugModule = await import('@/debug?prod=2');
+        const debugModule = await import('@/internal/debug?prod=2');
         const prodDebug = debugModule.debug;
 
         expect(prodDebug.isEnabled).toBe(false);
@@ -235,7 +235,7 @@ describe('Debug System', () => {
         expect(prodDebug.trackUpdate(1)).toBeUndefined();
         expect(prodDebug.trackEvaluationFailure(1)).toBeUndefined();
       } finally {
-        vi.doUnmock('@/constants');
+        vi.doUnmock('@/internal/constants');
       }
     });
   });

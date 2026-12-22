@@ -12,7 +12,7 @@
  * V8 de-optimization in high-frequency hot paths.
  */
 
-import { trackingContext } from '@/base';
+import { SchedulerError } from '@/errors';
 import {
   ERROR_CODES,
   ERROR_MESSAGES,
@@ -21,10 +21,10 @@ import {
   SCHEDULER_CONFIG,
   SCHEDULER_STATE,
   UNINITIALIZED_EPOCH,
-} from '@/constants';
-import { SchedulerError } from '@/errors';
-import { nextSmi } from '@/runtime';
-import type { JobBuffer, SchedulerJob } from '@/types';
+} from '@/internal/constants';
+import { nextSmi } from '@/internal/primitives';
+import { trackingContext } from '@/internal/tracking';
+import type { JobBuffer, RollbackPhase, SchedulerJob } from '@/types';
 
 const NO_RESTORE_ERROR = Symbol('no-restore-error');
 
@@ -453,7 +453,7 @@ class ReactiveScheduler {
   recordRollback(
     target: object,
     restore: () => void,
-    isDerived = false,
+    phase: RollbackPhase = 'source',
     preVersion?: number,
     onPostRestore?: (preVersions: ReadonlyMap<object, number>) => void
   ): void {
@@ -468,7 +468,7 @@ class ReactiveScheduler {
 
     if (frame.atoms.has(target) || frame.derived.has(target)) return;
 
-    const bucket = isDerived ? frame.derived : frame.atoms;
+    const bucket = phase === 'derived' ? frame.derived : frame.atoms;
     bucket.set(target, restore);
     if (preVersion !== undefined) {
       frame.preVersions.set(target, preVersion);

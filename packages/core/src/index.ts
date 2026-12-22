@@ -12,16 +12,7 @@
 
 export { isPromise } from '@but212/atom-effect-utils';
 export { atom } from '@/atom';
-export { untracked } from '@/base';
 export { computed } from '@/computed';
-export {
-  AsyncState,
-  BRAND,
-  BrandFlags,
-  IS_DEV,
-  SCHEDULER_CONFIG,
-} from '@/constants';
-export { debug as runtimeDebug } from '@/debug';
 export { effect } from '@/effect';
 export type { AtomErrorJSON } from '@/errors';
 export {
@@ -32,16 +23,20 @@ export {
   SchedulerError,
   serializeError,
 } from '@/errors';
-export type { LensCloneable, Paths, PathValue } from '@/lens';
+export { isAtom, isComputed, isEffect, isWritable } from '@/guards';
 export {
-  atomLens,
-  getPathValue,
-  LENS_CLONE,
-  mergeLenses,
-  setDeepValue,
-} from '@/lens';
-export { isAtom, isComputed, isEffect, isWritable } from '@/runtime';
-export { aeNextTick, batch, scheduler as globalScheduler } from '@/scheduler';
+  AsyncState,
+  BRAND,
+  BrandFlags,
+  IS_DEV,
+  SCHEDULER_CONFIG,
+} from '@/internal/constants';
+export { debug as runtimeDebug } from '@/internal/debug';
+export { getPathValue, setDeepValue } from '@/internal/optics';
+export { aeNextTick, batch, scheduler as globalScheduler } from '@/internal/scheduler';
+export { untracked } from '@/internal/tracking';
+export type { LensCloneable, Paths, PathValue } from '@/lens';
+export { atomLens, LENS_CLONE, mergeLenses } from '@/lens';
 export type {
   AsyncStateType,
   AtomOptions,

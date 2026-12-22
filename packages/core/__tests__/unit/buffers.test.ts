@@ -3,17 +3,22 @@
  */
 
 import { describe, expect, it, vi } from 'vitest';
-import { trackingContext } from '@/base';
 import { atom } from '@/index';
-import { SlotBuffer } from '@/slot-buffer';
-import { isDepsDirty, startTracking, trackDependency, truncateDepsFrom } from '@/tracker';
+import { SlotBuffer } from '@/internal/slot-buffer';
+import {
+  isDepsDirty,
+  startTracking,
+  trackDependency,
+  trackingContext,
+  truncateDepsFrom,
+} from '@/internal/tracking';
 import type { DependencyLink, ReactiveRecord, TrackerNode } from '@/types';
 
 function createTestTracker(): TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } {
   const tracker: TrackerNode & { ensureDepSlots(): SlotBuffer<DependencyLink> } = {
     _depSlots: null,
-    _trackEpoch: 0,
     _trackCount: 0,
+    _seenDeps: null,
     addDependency(dependency: ReactiveRecord): void {
       trackDependency(tracker, dependency, () => {});
     },
@@ -37,7 +42,6 @@ describe('ReactiveTracker Dependency Buffer', () => {
       id,
       version: 1,
       flags: 0,
-      _lastSeenEpoch: -1,
       subscribe: vi.fn(() => vi.fn()),
     };
     return mock as ReactiveRecord;

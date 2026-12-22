@@ -14,7 +14,7 @@
  * not prevent the garbage collection of reactive nodes.
  */
 
-import { BRAND, BrandFlags, DEBUG_CONFIG, IS_DEV, LOG_PREFIX } from '@/constants';
+import { BRAND, BrandFlags, DEBUG_CONFIG, IS_DEV, LOG_PREFIX } from '@/internal/constants';
 import type { DependencyId, IdentifiableNode } from '@/types';
 
 /**

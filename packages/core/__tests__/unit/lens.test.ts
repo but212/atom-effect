@@ -1,6 +1,5 @@
 import { expectBatchRollback } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
-import { FLAGS } from '@/constants';
 import {
   aeNextTick,
   atom,
@@ -14,6 +13,7 @@ import {
   mergeLenses,
   type WritableAtom,
 } from '@/index';
+import { FLAGS } from '@/internal/constants';
 import type { ReactiveRecord } from '@/types';
 
 function createMergedLensFixture() {

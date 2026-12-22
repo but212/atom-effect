@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SlotBuffer } from '@/slot-buffer';
+import { SlotBuffer } from '@/internal/slot-buffer';
 
 const filledBuffer = (count: number): SlotBuffer<number> => {
   const slotBuffer = new SlotBuffer<number>();

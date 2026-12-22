@@ -4,8 +4,8 @@
 
 import { silenceConsoleError, silenceConsoleWarn } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
-import { FLAGS, SCHEDULER_CONFIG } from '@/constants';
 import { AtomError, aeNextTick, atom, batch, computed, globalScheduler } from '@/index';
+import { FLAGS, SCHEDULER_CONFIG } from '@/internal/constants';
 import type { ReactiveRecord } from '@/types';
 
 describe('Atom', () => {

@@ -20,18 +20,24 @@
  */
 
 import { type Equal, mergeValues, shallowEqual } from '@but212/atom-effect-utils';
+import { BRAND, BrandFlags, FLAGS, IS_DEV, LOG_PREFIX } from '@/internal/constants';
+import { debug } from '@/internal/debug';
+import {
+  getPathValueTrusted,
+  hasForbiddenPathKey,
+  LENS_CLONE,
+  type LensCloneable,
+  setDeepValueTrusted,
+} from '@/internal/optics';
+import { bumpVersion, generateId } from '@/internal/primitives';
+import { batch, scheduler } from '@/internal/scheduler';
+import type { SlotBuffer } from '@/internal/slot-buffer';
 import {
   isComputedSubscriber,
   nodeNotifySubscribers,
   nodeSubscribe,
-  trackingContext,
-  untracked,
-} from '@/base';
-import { BRAND, BrandFlags, FLAGS, IS_DEV, LOG_PREFIX, UNINITIALIZED_EPOCH } from '@/constants';
-import { debug } from '@/debug';
-import { generateId, nextSmi } from '@/runtime';
-import { batch, scheduler } from '@/scheduler';
-import type { SlotBuffer } from '@/slot-buffer';
+} from '@/internal/subscription';
+import { trackingContext, untracked } from '@/internal/tracking';
 import type {
   DependencyId,
   MergedDependencyValue,
@@ -48,13 +54,7 @@ import type {
  */
 type StringKeyToNumber<S extends string> = S extends `${infer N extends number}` ? N : S;
 
-/** Symbol protocol for cloning class instances updated through a lens. */
-export const LENS_CLONE: unique symbol = Symbol.for('atom-effect/lens-clone') as never;
-
-/** Implement this protocol when lens updates need to preserve private state or internal slots. */
-export interface LensCloneable<T extends object = object> {
-  [LENS_CLONE](): T;
-}
+export { LENS_CLONE, type LensCloneable };
 
 /**
  * Logic: Broad Index Detection
@@ -150,165 +150,6 @@ export type PathValue<T, P extends string> =
               ? NonNullable<T>[StringKeyToNumber<P> & keyof NonNullable<T>]
               : never;
 
-/**
- * Security: Prototype Pollution Guard
- * Blacklists keys that could be exploited to modify object prototypes.
- */
-const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
-
-/**
- * Returns true if any segment in `parts` is a forbidden prototype-pollution key.
- * @internal
- */
-function hasForbiddenPathKey(parts: readonly string[]): boolean {
-  for (let i = 0; i < parts.length; i++) {
-    const part = parts[i];
-    if (part !== undefined && FORBIDDEN_KEYS.has(part)) return true;
-  }
-  return false;
-}
-
-/**
- * Optimization: Structural Sharing
- * Creates a shallow copy of the container and applies the update.
- * Supports Arrays, Maps, and plain Objects while preserving prototypes.
- * @internal
- */
-type CloneContainer = Record<string, unknown> | unknown[] | Map<string, unknown>;
-
-function cloneAndSet(container: CloneContainer, key: string, value: unknown): object {
-  const objectPrototype = Object.getPrototypeOf(container);
-  if (objectPrototype === Object.prototype) {
-    const clone = { ...container } as Record<string, unknown>;
-    clone[key] = value;
-    return clone;
-  }
-  if (Array.isArray(container)) {
-    const clonedArray = container.slice();
-    (clonedArray as unknown as Record<string, unknown>)[key] = value;
-    return clonedArray;
-  }
-  if (container instanceof Map) {
-    return new Map(container).set(key, value);
-  }
-  if (objectPrototype === null) {
-    const clone = Object.assign(Object.create(null), container) as Record<string, unknown>;
-    clone[key] = value;
-    return clone;
-  }
-  const cloneMethod = Reflect.get(container, LENS_CLONE);
-  let clonedObject: Record<string, unknown>;
-  if (typeof cloneMethod === 'function') {
-    const cloneResult: unknown = Reflect.apply(cloneMethod, container, []);
-    if (
-      cloneResult === container ||
-      cloneResult === null ||
-      typeof cloneResult !== 'object' ||
-      Object.getPrototypeOf(cloneResult) !== objectPrototype
-    ) {
-      throw new TypeError('Lens clone hook must return a fresh object with the same prototype.');
-    }
-    clonedObject = cloneResult as Record<string, unknown>;
-  } else {
-    clonedObject = Object.assign(Object.create(objectPrototype), container);
-  }
-  clonedObject[key] = value;
-  return clonedObject;
-}
-
-/**
- * Logic: Immutable Deep Update (fast iterative path for pre-validated keys)
- * @internal
- */
-function setDeepValueTrusted(
-  targetObject: unknown,
-  keys: readonly string[],
-  value: unknown,
-  guardNonMap = false
-  // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic value
-): any {
-  const len = keys.length;
-  if (len === 0) return value;
-  if (targetObject == null || typeof targetObject !== 'object') return targetObject;
-
-  // Iterative descent to check equality before allocating any clones
-  const containers: unknown[] = new Array(len);
-  let curr: unknown = targetObject;
-  for (let i = 0; i < len; i++) {
-    if (curr == null || typeof curr !== 'object') return targetObject;
-    const k = keys[i];
-    if (k === undefined) return targetObject;
-    if (curr instanceof Map) {
-      containers[i] = curr;
-      curr = curr.get(k);
-    } else {
-      if (guardNonMap && FORBIDDEN_KEYS.has(k)) return targetObject;
-      containers[i] = curr;
-      curr = (curr as Record<string, unknown>)[k];
-    }
-  }
-
-  if (Object.is(curr, value)) return targetObject;
-
-  let nextVal: unknown = value;
-  for (let i = len - 1; i >= 0; i--) {
-    const k = keys[i] as string;
-    nextVal = cloneAndSet(containers[i] as CloneContainer, k, nextVal);
-  }
-  return nextVal;
-}
-
-/**
- * Logic: Immutable Deep Update
- * @internal
- */
-export function setDeepValue(
-  targetObject: unknown,
-  keys: string[],
-  index: number,
-  value: unknown
-  // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic value
-): any {
-  const slice = index === 0 ? keys : keys.slice(index);
-  return setDeepValueTrusted(targetObject, slice, value, true);
-}
-
-/**
- * Logic: Deep Read (fast path for pre-validated keys)
- * @internal
- */
-function getPathValueTrusted(
-  sourceObject: unknown,
-  parts: readonly string[],
-  guardNonMap = false
-  // biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic path value
-): any {
-  let resolvedValue = sourceObject;
-  for (let i = 0; i < parts.length; i++) {
-    if (resolvedValue == null) return undefined;
-    const part = parts[i] as string;
-    if (resolvedValue instanceof Map) {
-      resolvedValue = resolvedValue.get(part);
-    } else {
-      if (guardNonMap && FORBIDDEN_KEYS.has(part)) return undefined;
-      resolvedValue =
-        typeof resolvedValue === 'object' || typeof resolvedValue === 'function'
-          ? (resolvedValue as Record<string, unknown>)[part]
-          : Object(resolvedValue)[part as keyof object];
-    }
-  }
-  return resolvedValue;
-}
-
-/**
- * Logic: Deep Read
- * @internal
- */
-// biome-ignore lint/suspicious/noExplicitAny: returns type-erased dynamic path value
-export function getPathValue(sourceObject: unknown, parts: string[]): any {
-  return getPathValueTrusted(sourceObject, parts, true);
-}
-
 interface DerivedWritableStrategy<T> {
   read(): T;
   peek(): T;
@@ -320,7 +161,7 @@ interface DerivedWritableStrategy<T> {
 }
 
 interface UpstreamSubscriber extends Subscriber {
-  isComputed: boolean;
+  readonly isComputed: boolean;
 }
 
 interface DerivedWritableRecord<T>
@@ -343,29 +184,40 @@ interface DerivedWritableRecord<T>
   _sources?: readonly WritableAtom<unknown>[] | undefined;
 }
 
-function attachUpstream<T>(node: DerivedWritableRecord<T>, forPull: boolean): void {
-  if (node._detachUpstream !== null) {
-    if (forPull && node._upstreamSub && !node._upstreamSub.isComputed) {
-      node._upstreamSub.isComputed = true;
-      node._strategy.promoteSync();
-      node.flags |= FLAGS.DIRTY;
-    }
-    return;
-  }
-
-  const sub: UpstreamSubscriber = {
-    isComputed: false,
+function createUpstreamSubscriber<T>(
+  node: DerivedWritableRecord<T>,
+  isComputed: boolean
+): UpstreamSubscriber {
+  return {
+    isComputed,
     execute: () => markDerivedDirty(node),
     onNotify: () => {
       markDerivedDirty(node);
       flushDerivedNotifications(node);
     },
   };
+}
+
+function attachUpstream<T>(node: DerivedWritableRecord<T>, forPull: boolean): void {
+  if (node._detachUpstream !== null) {
+    if (forPull && node._upstreamSub && !node._upstreamSub.isComputed) {
+      const prevDetach = node._detachUpstream;
+      const sub = createUpstreamSubscriber(node, true);
+      const nextDetach = node._strategy.attach(sub);
+      node._upstreamSub = sub;
+      node._detachUpstream = nextDetach;
+      prevDetach();
+      node._strategy.promoteSync();
+      node.flags |= FLAGS.DIRTY;
+    }
+    return;
+  }
+
+  const sub = createUpstreamSubscriber(node, forPull);
   const detach = node._strategy.attach(sub);
   node._upstreamSub = sub;
   node._detachUpstream = detach;
   if (forPull) {
-    sub.isComputed = true;
     node._strategy.promoteSync();
   }
 }
@@ -382,9 +234,14 @@ function detachUpstream<T>(node: DerivedWritableRecord<T>): void {
 
 function demoteUpstream<T>(node: DerivedWritableRecord<T>): void {
   if (node._pullSubCount === 0 && node._upstreamSub?.isComputed) {
-    node._upstreamSub.isComputed = false;
+    const prevDetach = node._detachUpstream;
+    const sub = createUpstreamSubscriber(node, false);
+    const nextDetach = node._strategy.attach(sub);
+    node._upstreamSub = sub;
+    node._detachUpstream = nextDetach;
     node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
     node._strategy.demoteSync();
+    prevDetach?.();
   }
 }
 
@@ -417,10 +274,10 @@ function recordDerivedRollback<T>(node: DerivedWritableRecord<T>): void {
       if ((node.flags & FLAGS.DISPOSED) !== 0) return;
       node._value = prevValue;
       // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
-      node.version = nextSmi(node.version);
+      bumpVersion(node);
       node.flags = (node.flags & ~(FLAGS.ASYNC_MASK | FLAGS.DIRTY)) | prevFlags;
     },
-    true,
+    'derived',
     node.version
   );
 }
@@ -430,7 +287,7 @@ function evaluateDerived<T>(node: DerivedWritableRecord<T>): T {
   const strategy = node._strategy;
   const nextValue = untracked(() => strategy.read());
   if ((node.flags & FLAGS.ASYNC_MASK) === FLAGS.IDLE || !strategy.equals(nextValue, node._value)) {
-    node.version = nextSmi(node.version);
+    bumpVersion(node);
     node._value = nextValue;
   }
   node.flags = (node.flags & ~(FLAGS.DIRTY | FLAGS.IDLE)) | FLAGS.RESOLVED;
@@ -614,7 +471,6 @@ function createDerivedWritable<T>(
   node.flags = FLAGS.DIRTY | FLAGS.IDLE;
   (node as { id: DependencyId }).id = generateId();
   node.version = 0;
-  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
   node._subscriberSlots = null;
   (node as { [BRAND]: number })[BRAND] = brand;
 

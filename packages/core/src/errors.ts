@@ -11,7 +11,7 @@
  * and persistent diagnostics.
  */
 
-import { ERROR_MESSAGES } from '@/constants';
+import { ERROR_MESSAGES } from '@/internal/constants';
 
 /**
  * Provides a structured JSON representation of an `AtomError` for cross-context

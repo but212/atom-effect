@@ -6,10 +6,10 @@ import {
   silenceConsoleWarn,
 } from '@tests/utils/test-helpers';
 import { describe, expect, it, vi } from 'vitest';
-import { trackingContext } from '@/base';
-import { SCHEDULER_STATE } from '@/constants';
-import { atom, atomLens, computed, effect, SCHEDULER_CONFIG, SchedulerError } from '@/index';
-import { aeNextTick, batch, runInFlushScope, scheduler } from '@/scheduler';
+import { atom, atomLens, computed, effect, SchedulerError } from '@/index';
+import { SCHEDULER_CONFIG, SCHEDULER_STATE } from '@/internal/constants';
+import { aeNextTick, batch, runInFlushScope, scheduler } from '@/internal/scheduler';
+import { trackingContext } from '@/internal/tracking';
 
 describe('Scheduler Engine', () => {
   const setupOverflowLoop = (maxIterations = 10) => {

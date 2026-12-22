@@ -8,11 +8,11 @@
  *
  * Design Intent:
  * Implements a pull-based, lazy evaluation strategy using bitmask state
- * transitions, version-aware resolution, and shared `tracker.ts` primitives.
+ * transitions, version-aware resolution, and shared `subscription.ts` / `tracking.ts` primitives.
  */
 
 import { isPromise } from '@but212/atom-effect-utils';
-import { isSessionStale, nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/base';
+import { ComputedError, invokeErrorHandler, isSystemError, wrapError } from '@/errors';
 import {
   AsyncState,
   BRAND,
@@ -21,15 +21,23 @@ import {
   ERROR_MESSAGES,
   FLAGS,
   IS_DEV,
-  UNINITIALIZED_EPOCH,
   UNSET,
-} from '@/constants';
-import { debug } from '@/debug';
-import { ComputedError, invokeErrorHandler, isSystemError, wrapError } from '@/errors';
-import { generateId, nextSmi } from '@/runtime';
-import { scheduler } from '@/scheduler';
-import { SlotBuffer } from '@/slot-buffer';
-import { isDepsDirty, runTracked, trackDependency, truncateDepsFrom } from '@/tracker';
+} from '@/internal/constants';
+import { debug } from '@/internal/debug';
+import { bumpVersion, generateId } from '@/internal/primitives';
+import { scheduler } from '@/internal/scheduler';
+import type { SlotBuffer } from '@/internal/slot-buffer';
+import { isSessionStale, nodeNotifySubscribers, nodeSubscribe } from '@/internal/subscription';
+import {
+  isDepsDirty,
+  restoreDeps,
+  runTracked,
+  snapshotDeps,
+  syncDepsAfterRollback,
+  trackDependency,
+  trackingContext,
+  truncateDepsFrom,
+} from '@/internal/tracking';
 import type {
   AsyncStateType,
   ComputedAtom,
@@ -65,12 +73,11 @@ interface ComputedRecord<T>
   flags: number;
   readonly id: DependencyId;
   version: number;
-  _lastSeenEpoch: number;
   _error: Error | null;
   _subscriberSlots: SlotBuffer<SubscriberTarget<T>> | null;
   _depSlots: SlotBuffer<DependencyLink> | null;
-  _trackEpoch: number;
   _trackCount: number;
+  _seenDeps: Set<ReactiveRecord> | null;
   _sessionId: number;
 
   _value: T;
@@ -111,6 +118,9 @@ function checkComputedValueState<T>(node: ComputedRecord<T>): T {
   }
 
   if ((flags & STATE_MASKS.CYCLIC_OR_RECOMPUTING_MASK) !== 0) {
+    if ((flags & FLAGS.CYCLE_POLICY_FALLBACK) !== 0 && node._errorFallback !== UNSET) {
+      return node._errorFallback;
+    }
     throw new ComputedError(ERROR_MESSAGES.COMPUTED_CIRCULAR_DEPENDENCY, {
       code: ERROR_CODES.CIRCULAR_DEPENDENCY,
     });
@@ -155,15 +165,7 @@ function recordComputedRollback<T>(node: ComputedRecord<T>): void {
   const prevError = node._error;
   const prevAsyncState = flags & FLAGS.ASYNC_MASK;
   const prevSessionId = node._sessionId;
-  const slots = node._depSlots;
-  let prevDeps: Array<{ node: ReactiveRecord; version: number }> | null = null;
-  if (slots && slots.length > 0) {
-    prevDeps = [];
-    for (let i = 0; i < slots.length; i++) {
-      const link = slots.at(i);
-      if (link) prevDeps.push({ node: link.node, version: link.version });
-    }
-  }
+  const prevDeps = snapshotDeps(node);
   scheduler.recordRollback(
     node,
     () => {
@@ -175,7 +177,7 @@ function recordComputedRollback<T>(node: ComputedRecord<T>): void {
       node._value = prevValue;
       node._error = prevError;
       // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
-      node.version = nextSmi(node.version);
+      bumpVersion(node);
       node.flags =
         (node.flags & ~(FLAGS.ASYNC_MASK | FLAGS.DIRTY | FLAGS.FORCE_COMPUTE)) |
         prevAsyncState |
@@ -194,66 +196,16 @@ function recordComputedRollback<T>(node: ComputedRecord<T>): void {
           }
         });
       }
-      const currentSlots = node._depSlots;
-      if (!prevDeps) {
-        if (currentSlots && currentSlots.length > 0) {
-          truncateDepsFrom(node, 0);
-          node.flags |= FLAGS.DIRTY;
-        }
-        return;
-      }
-      let depsMatch = currentSlots !== null && currentSlots.length === prevDeps.length;
-      if (depsMatch && currentSlots) {
-        for (let i = 0; i < prevDeps.length; i++) {
-          const link = currentSlots.at(i);
-          const prev = prevDeps[i];
-          if (!link || !prev || link.node !== prev.node) {
-            depsMatch = false;
-            break;
-          }
-          link.version = prev.version;
-        }
-      }
-      if (!depsMatch) {
-        let skippedDisposed = false;
-        truncateDepsFrom(node, 0);
-        node._trackEpoch = 0;
-        node._trackCount = 0;
+      const allRestored = restoreDeps(node, prevDeps, node);
+      if (!allRestored) {
         node.flags |= FLAGS.DIRTY;
-        for (let i = 0; i < prevDeps.length; i++) {
-          const prev = prevDeps[i];
-          if (!prev) continue;
-          if ((prev.node.flags & FLAGS.DISPOSED) !== 0) {
-            skippedDisposed = true;
-            continue;
-          }
-          const unsubscribe = prev.node.subscribe(node);
-          node._depSlots ??= new SlotBuffer<DependencyLink>();
-          node._depSlots.push({
-            node: prev.node,
-            version: prev.version,
-            unsubscribeCallback: unsubscribe,
-          });
-        }
-        if (!skippedDisposed) {
-          node.flags = (node.flags & ~FLAGS.DIRTY) | prevDirty;
-        }
       }
     },
-    true,
+    'derived',
     node.version,
     (preVersions) => {
       if ((node.flags & FLAGS.DISPOSED) !== 0) return;
-      const slotsAfter = node._depSlots;
-      if (!slotsAfter) return;
-      for (let i = 0; i < slotsAfter.length; i++) {
-        const link = slotsAfter.at(i);
-        if (!link) continue;
-        const preVersion = preVersions.get(link.node);
-        if (preVersion !== undefined && link.version === preVersion) {
-          link.version = link.node.version;
-        }
-      }
+      syncDepsAfterRollback(node, preVersions);
     }
   );
 }
@@ -299,8 +251,17 @@ function handleComputedAsync<T>(node: ComputedRecord<T>, promise: Promise<T>): v
   nodeNotifySubscribers(node, undefined, undefined);
 
   const deferIfStale = (): boolean => {
-    if ((node.flags & FLAGS.DIRTY) !== 0 || isDepsDirty(node, true)) {
+    if ((node.flags & FLAGS.DIRTY) !== 0) {
       markComputedDirty(node, true);
+      return true;
+    }
+    try {
+      if (isDepsDirty(node, true)) {
+        markComputedDirty(node, true);
+        return true;
+      }
+    } catch (error) {
+      handleComputedError(node, error, ERROR_MESSAGES.COMPUTED_ASYNC_COMPUTATION_FAILED);
       return true;
     }
     return false;
@@ -327,7 +288,7 @@ function handleComputedError<T>(node: ComputedRecord<T>, error: unknown, message
   node.flags = (node.flags & ~(STATE_MASKS.LIFECYCLE_MASK | FLAGS.RECOMPUTING)) | FLAGS.REJECTED;
 
   const wrappedError = isCycleError(error) ? error : wrapError(error, ComputedError, message);
-  node.version = nextSmi(node.version);
+  bumpVersion(node);
   node._error = wrappedError;
 
   invokeErrorHandler(node._onErrorCallback as ((error: unknown) => void) | null, wrappedError);
@@ -340,7 +301,7 @@ function finalizeComputedResolution<T>(node: ComputedRecord<T>, value: T): void 
 
   const asyncState = flags & FLAGS.ASYNC_MASK;
   if (asyncState !== FLAGS.RESOLVED || !node._isEqual(node._value, value)) {
-    node.version = nextSmi(node.version);
+    bumpVersion(node);
   }
 
   node._value = value;
@@ -396,10 +357,21 @@ const computedPrototype = {
       trackComputedRead(node);
       return node._value;
     }
+    let skipTrack = false;
     try {
+      if ((node.flags & STATE_MASKS.CYCLIC_OR_RECOMPUTING_MASK) !== 0) {
+        skipTrack = true;
+      }
       return checkComputedValueState(node);
+    } catch (error) {
+      if (isCycleError(error)) {
+        skipTrack = true;
+      }
+      throw error;
     } finally {
-      trackComputedRead(node);
+      if (!skipTrack) {
+        trackComputedRead(node);
+      }
     }
   },
   peek<T>(this: ComputedRecord<T>): T {
@@ -482,12 +454,11 @@ export function computed<T>(
     (options?.cyclePolicy === 'fallback' ? FLAGS.CYCLE_POLICY_FALLBACK : 0);
   (node as { id: DependencyId }).id = generateId();
   node.version = 0;
-  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
   node._error = null;
   node._subscriberSlots = null;
   node._depSlots = null;
-  node._trackEpoch = 0;
   node._trackCount = 0;
+  node._seenDeps = null;
   node._sessionId = 0;
 
   node._value = undefined as T;

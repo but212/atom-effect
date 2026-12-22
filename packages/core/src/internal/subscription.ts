@@ -1,31 +1,24 @@
 /**
- * @module BaseEngine
+ * @module Subscription
  *
  * Responsibility:
- * Orchestrates the fundamental reactive primitives, including tracking context
- * management, dependency registration, and subscription propagation.
+ * Single writer for subscriber storage, `HAS_COMPUTED_SUB` flag maintenance,
+ * notification dispatch (with error isolation and untracked execution), and
+ * async session staleness checks.
  *
- * Design Intent:
- * Provides the low-level orchestration required for glitch-free propagation
- * and efficient memory management. Decouples node implementation from
- * tracking and notification logic to ensure architectural purity.
+ * Invariant:
+ * `subscriber.isComputed` is immutable for the lifetime of a subscription.
+ * Callers that switch push/pull mode (e.g. `lens.ts`) must unsubscribe and
+ * re-subscribe with a new listener instead of mutating `isComputed` in place.
  */
 
-import { ERROR_MESSAGES, FLAGS, IS_DEV, LOG_PREFIX } from '@/constants';
 import { AtomError } from '@/errors';
-import { SlotBuffer } from '@/slot-buffer';
-import type {
-  DependencySubscriber,
-  SessionNode,
-  SubscribableNode,
-  SubscriberTarget,
-} from '@/types';
+import { FLAGS, IS_DEV, LOG_PREFIX } from '@/internal/constants';
+import { SlotBuffer } from '@/internal/slot-buffer';
+import { untracked } from '@/internal/tracking';
+import type { SessionNode, SubscribableNode, SubscriberTarget } from '@/types';
 
-/**
- * Role: Global singleton orchestrating the current reactive tracking state.
- * @internal
- */
-export const trackingContext: { current: DependencySubscriber | null } = { current: null };
+const NOOP = (): void => {};
 
 /**
  * Returns true if the subscriber target is a pull/computed object listener.
@@ -36,50 +29,8 @@ export function isComputedSubscriber<T>(subscriber: SubscriberTarget<T>): boolea
 }
 
 /**
- * Executes a scope where reactive dependencies are suppressed.
- *
- * When to use:
- * - Accessing atoms without creating an automatic subscription.
- * - Performing side-effects (e.g., logging, DOM analytics) that must not trigger re-runs.
- * - Breaking circular dependencies by performing silent reads.
- *
- * @param callback The non-reactive scope to execute.
- * @returns The value returned by the provided function.
- *
- * @example
- * ```typescript
- * import { untracked, effect, atom } from '@but212/atom-effect';
- *
- * const count = atom(0);
- *
- * effect(() => {
- *   // Re-runs only when 'someOtherAtom' changes, ignoring updates to 'count'
- *   untracked(() => console.log('Current count:', count.value));
- * });
- * ```
- */
-export function untracked<T>(callback: () => T): T {
-  const previous = trackingContext.current;
-  if (previous === null) return callback();
-  trackingContext.current = null;
-  try {
-    return callback();
-  } finally {
-    trackingContext.current = previous;
-  }
-}
-
-const NOOP = (): void => {};
-
-/**
- * Logic: Listener Registration
- * Attaches a subscriber to a reactive node, supporting both functional
- * and object-based listeners.
- *
- * Optimization: Slot-based Storage
- * Utilizes a `SlotBuffer` to support O(1) removal of listeners, which is
- * critical during high-frequency batch notification cycles.
- *
+ * Attaches a subscriber to a reactive node using `SlotBuffer` for O(1) removal.
+ * Single writer for `FLAGS.HAS_COMPUTED_SUB`.
  * @internal
  */
 export function nodeSubscribe<T>(
@@ -88,7 +39,7 @@ export function nodeSubscribe<T>(
 ): () => void {
   const isFunctionListener = typeof listener === 'function';
   if (!isFunctionListener && (listener == null || typeof listener.execute !== 'function')) {
-    throw new AtomError(ERROR_MESSAGES.ATOM_SUBSCRIBER_MUST_BE_FUNCTION);
+    throw new AtomError('Subscriber must be a function or Subscriber object');
   }
 
   if ((node.flags & FLAGS.DISPOSED) !== 0) {
@@ -155,14 +106,8 @@ function dispatchSubscriber<T>(
 }
 
 /**
- * Logic: Subscriber Notification
- * Synchronizes the state change across all attached subscribers.
- *
- * Constraint: Phase Integrity
- * 1. Locks the `SlotBuffer` to prevent index shifts if a subscriber unsubscribes itself.
- * 2. Suppresses reactive tracking during execution to prevent accidental
- *    dependency capture or infinite reactive loops.
- *
+ * Synchronizes a state change across all attached subscribers inside an
+ * `untracked` scope with `SlotBuffer.lock()` held.
  * @internal
  */
 export function nodeNotifySubscribers<T>(
@@ -178,23 +123,14 @@ export function nodeNotifySubscribers<T>(
     slots.lock();
     try {
       const slotsLength = slots.length;
-      let hasComputed = false;
 
       for (let i = 0; i < slotsLength; i++) {
         const subscriber = slots.at(i);
         if (!subscriber) continue;
 
-        const isComputedSub = isComputedSubscriber(subscriber);
-        if (isComputedSub) hasComputed = true;
-
-        if (!computedOnly || isComputedSub) {
+        if (!computedOnly || isComputedSubscriber(subscriber)) {
           dispatchSubscriber(subscriber, newValue, oldValue, computedOnly);
         }
-      }
-
-      // Lazy clear for plain sources whose child lens demoted its mutable `isComputed` flag in place.
-      if (!hasComputed && slots.length === slotsLength) {
-        node.flags &= ~FLAGS.HAS_COMPUTED_SUB;
       }
     } finally {
       slots.unlock();
@@ -204,6 +140,7 @@ export function nodeNotifySubscribers<T>(
 
 /**
  * Returns true if an async session token has been superseded or the node was disposed.
+ * @internal
  */
 export function isSessionStale(node: SessionNode, sessionId: number): boolean {
   return node._sessionId !== sessionId || (node.flags & FLAGS.DISPOSED) !== 0;

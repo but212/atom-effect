@@ -11,7 +11,7 @@
  * as data sources for Computeds, DerivedWritables, and Effects.
  */
 
-import { nodeNotifySubscribers, nodeSubscribe, trackingContext } from '@/base';
+import { AtomError, SchedulerError } from '@/errors';
 import {
   BRAND,
   BrandFlags,
@@ -20,12 +20,13 @@ import {
   IS_DEV,
   UNINITIALIZED_EPOCH,
   UNSET,
-} from '@/constants';
-import { debug } from '@/debug';
-import { AtomError, SchedulerError } from '@/errors';
-import { generateId, nextSmi } from '@/runtime';
-import { scheduler } from '@/scheduler';
-import type { SlotBuffer } from '@/slot-buffer';
+} from '@/internal/constants';
+import { debug } from '@/internal/debug';
+import { bumpVersion, generateId } from '@/internal/primitives';
+import { scheduler } from '@/internal/scheduler';
+import type { SlotBuffer } from '@/internal/slot-buffer';
+import { nodeNotifySubscribers, nodeSubscribe } from '@/internal/subscription';
+import { trackingContext } from '@/internal/tracking';
 import type {
   AtomOptions,
   DependencyId,
@@ -155,7 +156,7 @@ const atomPrototype = {
           if ((node.flags & FLAGS.DISPOSED) !== 0) return;
           node._value = oldValue;
           // Keep version monotonic so unrolled-back effects created inside the batch cannot hit version ABA.
-          node.version = nextSmi(node.version);
+          bumpVersion(node);
           if (wasScheduled) {
             node.flags |= FLAGS.ATOM_NOTIFICATION_SCHEDULED;
             node._pendingPreviousValue = prevPending;
@@ -163,12 +164,12 @@ const atomPrototype = {
             clearScheduledNotification(node);
           }
         },
-        false,
+        'source',
         node.version
       );
     }
     node._value = newValue;
-    node.version = nextSmi(node.version);
+    bumpVersion(node);
 
     if (IS_DEV) debug.trackUpdate(node.id);
 
@@ -214,7 +215,6 @@ export function atom<T>(initialValue: T, options?: AtomOptions<T>): WritableAtom
   const node = Object.create(atomPrototype) as AtomRecord<T>;
   node.flags = options?.sync ? FLAGS.ATOM_SYNC : 0;
   node.version = 0;
-  node._lastSeenEpoch = UNINITIALIZED_EPOCH;
   node._nextEpoch = UNINITIALIZED_EPOCH;
   (node as { id: DependencyId }).id = generateId();
   node._subscriberSlots = null;
