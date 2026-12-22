@@ -12,7 +12,7 @@ allowBuilds:
 catalogs:
   default:
     "@biomejs/biome": 2.6.10
-    rimraf: ^6.1.4
+    rimraf: ^6.1.5
     "@types/node": 26.6.12
   build:
     vite: 8.4.2
