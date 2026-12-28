@@ -41,7 +41,7 @@
     "cross-env": "catalog:build",
     "playwright": "catalog:test",
     "rimraf": "catalog:",
-    "turbo": "2.11.14",
+    "turbo": "2.11.17",
     "typescript": "catalog:build",
     "unplugin-dts": "catalog:build",
     "vite": "catalog:build",
